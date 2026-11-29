@@ -66,9 +66,18 @@ def test_model_registry_routes_distinct_models_per_agent_and_stage() -> None:
     b1 = registry.resolve("action", 1)
     b2 = registry.resolve("action", 2)
     b_search = registry.resolve("search", 1)
+    b_gpt = registry.resolve_assistant("chatgpt", 1)
+    b_claude = registry.resolve_assistant("claude", 1)
     assert (b1.profile_id, b1.profile.requested_model, b1.profile.thinking) == ("reasoner", "test-model", True)
     assert (b2.profile_id, b2.profile.requested_model, b2.profile.thinking) == ("fast_search", "test-search-model", False)
     assert b_search.profile_id == "fast_search" and b_search.client is b2.client and b1.client is b2.client
+    assert b_gpt.client is b1.client and b_claude.client is b1.client
+    assert (b_gpt.profile_id, b_gpt.profile.requested_model, b_gpt.profile.thinking) == (
+        "gpt_assistant", "test-gpt-assistant", True,
+    )
+    assert (b_claude.profile_id, b_claude.profile.requested_model, b_claude.profile.thinking) == (
+        "claude_assistant", "test-claude-assistant", True,
+    )
 
 
 async def _run_with_delays(tmp_path: Path, name: str, delays: dict[str, float],
@@ -118,7 +127,8 @@ async def _run_with_delays(tmp_path: Path, name: str, delays: dict[str, float],
     reg = ModelRegistry(loaded.config, loaded.model_metadata, client_factory=client_for)
     run_dir = tmp_path / f"run-{name}"
     specs, warnings = creation_inputs(loaded)
-    agents = {p.agent_id: person_inputs(p) for p in loaded.personas}
+    has_assistant = bool(loaded.catalog.assistant_app_ids)
+    agents = {p.agent_id: person_inputs(p, has_assistant=has_assistant) for p in loaded.personas}
     host = RunHost(run_dir, loaded, reg, agents, {1: (), 2: ()})
     ident = current_run_identity(loaded, "det")
     await host.start_new(ident, {"input_warnings": warnings, "persona_habit_responses": {}})

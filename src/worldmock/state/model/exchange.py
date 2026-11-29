@@ -18,6 +18,8 @@ PLAN_DAY_PURPOSE = "plan_day"
 MEMORY_DIGEST_PURPOSE = "memory_digest"
 #: 搜索子会话请求与响应的用途标记。
 SEARCH_SESSION_PURPOSE = "search_session"
+#: 个人助手子会话请求与响应的用途标记。
+ASSISTANT_SESSION_PURPOSE = "assistant_session"
 
 #: 行动请求才开放的世界请求工具（start_main_activity）。
 _ACTION_TOOL = START_TOOLS[0]
@@ -59,18 +61,29 @@ def request_tool_names(request: Any) -> list[str]:
 
 @dataclass(frozen=True, slots=True)
 class ModelCallEvidence:
-    """@brief 一次人物或搜索子会话模型调用的请求、响应或失败证据；引擎按属性读取。"""
+    """@brief 一次人物、搜索子会话或个人助手子会话模型调用的请求、响应或失败证据；引擎按属性读取。"""
 
+    #: 所属唤醒唯一标识。
     wakeup_id: str
+    #: 人物编号。
     agent_id: int
+    #: 单次模型调用稳定标识。
     call_id: str
+    #: 证据记录阶段：请求、响应或失败。
     phase: Literal["request", "response", "failure"]
+    #: 当前协议重试轮次编号。
     attempt: int
+    #: 序列化后的模型请求体字典。
     request: dict[str, Any]
+    #: 序列化后的模型响应体字典。
     response: dict[str, Any] | None = None
+    #: 调用失败时的英文错误原因。
     error: str | None = None
+    #: 底层 HTTP 传输层尝试记录元组。
     transport_attempts: tuple[dict[str, Any], ...] = ()
+    #: 非主决策调用的用途分类标记。
     purpose: str | None = None
+    #: 子会话绑定的活动标识。
     activity_id: str | None = None
 
 

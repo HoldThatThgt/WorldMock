@@ -258,3 +258,208 @@ def test_sleep_ends_only_at_its_real_planned_end():
     result=evaluate_wake_reasons(WakeSnapshot(now=500,is_asleep=True,planned_end=500,
         planned_end_is_sleep=True,delivery_arrived=True,reminder_due=True,duty_boundary=True))
     assert result.wake_reasons == ["planned_end"]
+
+
+def test_assistant_call_claims_second_slot_and_allows_in_transit_or_departure(engine_factory):
+    """@brief ask_assistant 占用槽位 2、在途允许发起且不阻断出发，与睡眠或已有副槽位活动互斥且不可暂停。"""
+    from tests.data_paths import MULTI_AGENT_ENVIRONMENT_ROOT
+    from tests.life.conftest import ask_assistant, sleep, submit_barrier
+    from worldmock.simulation_engine.actions.admission import assistant_refusal, present_location
+    from worldmock.state.interaction.actions import ASSISTANT_TOOL
+
+    assert WORLD_SCHEMA_VERSION == 19
+    assistant_call = Call(ASSISTANT_TOOL, "assistant")
+    assert assistant_call.slot == "second"
+
+    idle = world()
+    idle_ctx = Context(idle, 1, open_activities(idle, 1), {"home": "Home", "store": "Store"}, {})
+    assert assistant_refusal(idle_ctx) is None
+
+    in_transit = occupied(running("travel", ActivityKind.TRAVEL, "first"))
+    in_transit.sessions["session"] = SessionState(
+        session_id="session", agent_id=1, kind=SessionKind.TRANSIT, location_id=None,
+        origin_id="home", destination_id="store",
+        status=SessionStatus.ACTIVE, started_at=100, name="去公司的路上",
+    )
+    assert present_location(in_transit, 1) is None
+    transit_ctx = Context(in_transit, 1, open_activities(in_transit, 1), {"home": "Home", "store": "Store"}, {})
+    assert assistant_refusal(transit_ctx) is None
+
+    busy_assistant = occupied(running("assistant", ActivityKind.ASSISTANT, "second"))
+    busy_ctx = Context(busy_assistant, 1, open_activities(busy_assistant, 1), {"home": "Home", "store": "Store"}, {})
+    assert assistant_refusal(busy_ctx) == conflict("second", "Conclude")
+    assert refusal(busy_assistant, [purchase_call("Bread")]) == Blocked(conflict("second", "Conclude"), (SIDE_TOOL,))
+    assert refusal(busy_assistant, [app_call()]) == Blocked(conflict("second", "Conclude"), (SIDE_TOOL,))
+    assert refusal(busy_assistant, [sleep_call()]) == Blocked(
+        Refusal("RESOURCE_CONFLICT", _SLEEP_REASON, "Conclude the second activity first."), (MAIN_TOOL,))
+
+    eng = engine_factory(MULTI_AGENT_ENVIRONMENT_ROOT)
+    submit_barrier(eng, {
+        1: (ASSISTANT_TOOL, ask_assistant("ChatGPT", "出发前顺手问一句")),
+        2: (MAIN_TOOL, sleep(60)),
+    })
+    observed = observe_only(eng, "leave-while-asking")
+    leave_call = observed_call(observed, travel("公司", "步行"))
+    assert leave_call.slot == "first"
+    assert engine_refusal(eng, observed, [leave_call]) is None
+
+    asleep = occupied(running("sleep", ActivityKind.SLEEP, "first"))
+    asleep_ctx = Context(asleep, 1, open_activities(asleep, 1), {"home": "Home", "store": "Store"}, {})
+    assert assistant_refusal(asleep_ctx) == Refusal("RESOURCE_CONFLICT", _SLEEP_REASON)
+
+
+def test_personal_assistant_dynamic_hiding_and_system_rule_toggle():
+    """@brief 无个人助手环境彻底隐藏 ask_assistant 工具与第 23 条系统规则，启用后同步暴露。"""
+    from worldmock.agents.life_agent import _models_for_mode, life_action_tool_names
+    from worldmock.agents.prompt.life_prompt import ASSISTANT_SYSTEM_RULE, life_system_layer
+    from worldmock.state.interaction.actions import ASSISTANT_TOOL
+
+    assert ASSISTANT_TOOL not in _models_for_mode(False)
+    assert ASSISTANT_TOOL in _models_for_mode(True)
+    assert ASSISTANT_TOOL not in life_action_tool_names(False)
+    assert ASSISTANT_TOOL in life_action_tool_names(True)
+
+    hidden_rules = life_system_layer(False)["rules"]
+    enabled_rules = life_system_layer(True)["rules"]
+    assert len(hidden_rules) == 22 and ASSISTANT_SYSTEM_RULE not in hidden_rules
+    assert len(enabled_rules) == 23 and enabled_rules[-1] == ASSISTANT_SYSTEM_RULE
+
+
+def test_due_assistant_blocks_engine_clock_advance_and_host_step(engine_factory):
+    """@brief 存在到期未结算的个人助手活动时，引擎时钟推进直接以 ProtocolError 拒绝。"""
+    from tests.data_paths import MULTI_AGENT_ENVIRONMENT_ROOT
+    from tests.life.conftest import ASSISTANT_TOOL, advance_next, ask_assistant, sleep, submit_barrier
+    from worldmock.foundation.errors import ProtocolError
+
+    engine = engine_factory(MULTI_AGENT_ENVIRONMENT_ROOT)
+    receipt, _ = submit_barrier(engine, {
+        1: (ASSISTANT_TOOL, ask_assistant("ChatGPT", "帮我看看今天上午怎么安排")),
+        2: (MAIN_TOOL, sleep(60)),
+    })
+    assert receipt.committed_agent_ids == (1, 2)
+    while not engine.due_assistants():
+        advance_next(engine)
+    assert engine.scheduling_state().ready_agent_ids == ()
+    next_at = engine.scheduling_state().next_event_at
+    assert next_at is not None
+    tick = int(next_at.timestamp()) - engine.context.state.current_time
+    with pytest.raises(ProtocolError, match="World time cannot advance while a due assistant is pending"):
+        engine.advance(tick, next_at)
+
+
+def test_assistant_fact_guard_footprint_isolation_and_quality_classification(engine_factory):
+    """@brief 个人助手足迹查询严格按人物隔离并剥离内部标识，Fact Guard 拦截越界编号，质量报告单列 assistant_session。"""
+    from tests.data_paths import MULTI_AGENT_ENVIRONMENT_ROOT
+    from tests.life.conftest import (
+        ASSISTANT_TOOL,
+        advance_next,
+        ask_assistant,
+        conclude_request,
+        do_at,
+        pending_names,
+        sleep,
+        stub_day_session,
+        submit_barrier,
+    )
+    from worldmock.foundation.errors import ProtocolError
+    from worldmock.recording_engine.reports.quality import CALL_CLASSES, _call_class
+    from worldmock.state.decisions.barrier import AssistantSessionOutcome
+
+    assert "assistant_session" in CALL_CLASSES
+    assert _call_class({"purpose": "assistant_session", "request": {}}) == "assistant_session"
+
+    engine = engine_factory(MULTI_AGENT_ENVIRONMENT_ROOT)
+    submit_barrier(engine, {
+        1: (MAIN_TOOL, do_at("家", "测试休息")),
+        2: (SIDE_TOOL, purchase("柠檬茶")),
+    })
+    while 1 not in engine.scheduling_state().ready_agent_ids:
+        ready = engine.scheduling_state().ready_agent_ids
+        if ready == (2,):
+            [w2] = engine.prepare_barrier((2,))
+            sb2 = engine.open_sandbox(w2)
+            pending = pending_names(w2.observation)
+            if pending:
+                sb2.dispatch_world_tool("conclude_activity", conclude_request(*pending), f"{w2.wakeup_id}:action:0001")
+            sb2.dispatch_world_tool(MAIN_TOOL, sleep(60), f"{w2.wakeup_id}:action:0002")
+            engine.commit_barrier([sb2.finish_wakeup(None, stub_day_session(w2))])
+        else:
+            advance_next(engine)
+
+    ready_now = engine.scheduling_state().ready_agent_ids
+    wakeups = engine.prepare_barrier(ready_now)
+    outcomes = []
+    from worldmock.state.decisions.suspended import SuspendedLoopState
+
+    for w in wakeups:
+        sb = engine.open_sandbox(w)
+        pending = pending_names(w.observation)
+        if pending:
+            sb.dispatch_world_tool("conclude_activity", conclude_request(*pending), f"{w.wakeup_id}:action:0001")
+        if w.agent_id == 1:
+            aid = f"{w.wakeup_id}:action:0002"
+            res = sb.dispatch_world_tool(ASSISTANT_TOOL, ask_assistant("ChatGPT", "查一下我的消费并推荐饮品"), aid)
+            suspended = SuspendedLoopState(
+                kind="assistant", wakeup_id=w.wakeup_id, action_id=aid, activity_id=res.activity_id,
+                pending_tool_call_id="call-1", turn_used=1, memory_search_count=0,
+                accepted_action_ids=(aid,), pending_memories=(), verified_experiences=(),
+                local_rejection_counts={}, observation_event_id=w.observation["observation_event_id"],
+                observation_parts=dict(w.observation_parts), suspended_at=w.observed_at,
+            )
+            outcomes.append(sb.finish_wakeup(suspended, stub_day_session(w)))
+        else:
+            sb.dispatch_world_tool(MAIN_TOOL, sleep(60), f"{w.wakeup_id}:action:0002")
+            outcomes.append(sb.finish_wakeup(None, stub_day_session(w)))
+    engine.commit_barrier(outcomes)
+
+    while not engine.due_assistants():
+        advance_next(engine)
+    [(task, view)] = engine.due_assistants()
+
+    purchases_a1 = view.query_footprints({
+        "domain": "purchases", "start_date": None, "end_date": None, "keyword": None, "limit": 10, "offset": 0,
+    })
+    assert purchases_a1["total"] == 0 and purchases_a1["items"] == []
+
+    activities_a1 = view.query_footprints({
+        "domain": "activities", "start_date": None, "end_date": None, "keyword": None, "limit": 10, "offset": 0,
+    })
+    assert activities_a1["total"] >= 1
+    for item in activities_a1["items"]:
+        assert not ({"activity_id", "order_id", "payment_app_id", "data"} & set(item))
+
+    invalid_sub = view.validate_submission({
+        "reply": "可以试试。",
+        "referenced_goods_ids": ["ghost-goods"],
+        "referenced_place_ids": ["ghost-place"],
+    })
+    assert invalid_sub["valid"] is False and invalid_sub["error_code"] == "ASSISTANT_FACT_INVALID"
+
+    valid_sub = view.validate_submission({
+        "reply": "可以试试三杯咖啡的柠檬茶。",
+        "referenced_goods_ids": ["lemon-tea"],
+        "referenced_place_ids": ["cafe"],
+    })
+    assert valid_sub["valid"] is True
+
+    with pytest.raises(ProtocolError, match="Fact guard rejected assistant outcome ids"):
+        engine.complete_assistants([
+            AssistantSessionOutcome(
+                action_id=task.action_id, agent_id=1, activity_id=task.activity_id,
+                reply="可以试试。", referenced_goods_ids=("ghost-goods",), referenced_place_ids=(),
+            )
+        ])
+
+    receipt = engine.complete_assistants([
+        AssistantSessionOutcome(
+            action_id=task.action_id, agent_id=1, activity_id=task.activity_id,
+            reply="可以试试三杯咖啡的柠檬茶。",
+            referenced_goods_ids=("lemon-tea",), referenced_place_ids=("cafe",),
+        )
+    ])
+    assert receipt.completed_count == 1
+    completed = engine.context.state.activities[task.activity_id]
+    assert completed.status == "completed" and completed.concluded_at == engine.context.state.current_time
+    assert len(completed.data["answer"]["goods_rows"]) == 1
+    assert len(completed.data["answer"]["place_rows"]) == 1
+    assert engine.context.state.agents[1].assistant_threads["chatgpt"].turn_count == 1

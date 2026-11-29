@@ -209,8 +209,10 @@ class CalendarConfig(InputModel):
         return self
 
 
-#: 认知阶段闭集：主决策、搜索子会话、零点计划、日/月/年回顾。
+#: 常驻必填认知阶段闭集：主决策、搜索子会话、零点计划、日/月/年回顾。
 MODEL_STAGES = ("action", "search", "plan_day", "digest")
+#: 人物级模型覆盖可指定的全部认知阶段闭集（含可选个人助手子会话）。
+OVERRIDE_MODEL_STAGES = ("action", "search", "assistant", "plan_day", "digest")
 
 
 class ModelProfileConfig(InputModel):
@@ -241,28 +243,43 @@ class ModelProfileConfig(InputModel):
 
 
 class ModelStageOverride(InputModel):
-    """@brief 单个人物在四个认知阶段中可覆盖的模型档名称；至少指定一个阶段。"""
+    """@brief 单个人物在五个认知阶段中可覆盖的模型档名称；至少指定一个阶段。"""
 
+    #: 主决策循环覆盖模型档名称。
     action: NonBlankText | None = None
+    #: 搜索子会话覆盖模型档名称。
     search: NonBlankText | None = None
+    #: 个人助手子会话覆盖模型档名称。
+    assistant: NonBlankText | None = None
+    #: 零点当日计划覆盖模型档名称。
     plan_day: NonBlankText | None = None
+    #: 日/月/年记忆回顾覆盖模型档名称。
     digest: NonBlankText | None = None
 
     @model_validator(mode="after")
     def validate_non_empty_override(self) -> ModelStageOverride:
         """@brief 人物覆盖项至少提供一个非空阶段模型档。"""
-        if all(getattr(self, stage) is None for stage in MODEL_STAGES):
+        if all(getattr(self, stage) is None for stage in OVERRIDE_MODEL_STAGES):
             _invalid("agent_overrides entry must set at least one stage")
         return self
 
 
 class ModelRoutingConfig(InputModel):
-    """@brief 认知阶段与人物编号双维模型路由表。"""
+    """@brief 认知阶段、个人助手应用与人物编号三维模型路由表。"""
 
+    #: 主决策循环默认模型档名称。
     action: str = Field(min_length=1, pattern=r"\S")
+    #: 搜索子会话默认模型档名称。
     search: str = Field(min_length=1, pattern=r"\S")
+    #: 个人助手子会话阶段默认模型档名称；无个人助手环境时省略。
+    assistant: NonBlankText | None = None
+    #: 按个人助手应用 app_id 指定的专属模型档映射。
+    assistant_apps: dict[NonBlankText, NonBlankText] = Field(default_factory=dict)
+    #: 零点当日计划默认模型档名称。
     plan_day: str = Field(min_length=1, pattern=r"\S")
+    #: 日/月/年记忆回顾默认模型档名称。
     digest: str = Field(min_length=1, pattern=r"\S")
+    #: 按规范正整数人物编号字符串索引的人物阶段覆盖表。
     agent_overrides: dict[str, ModelStageOverride] = Field(default_factory=dict)
 
     @field_validator("agent_overrides")
@@ -275,12 +292,36 @@ class ModelRoutingConfig(InputModel):
         return value
 
 
+def has_assistant_routing(routing: ModelRoutingConfig) -> bool:
+    """@brief 判断模型路由表是否声明了任何个人助手路由项（阶段默认、应用专属或人物覆盖）。"""
+    return (
+        routing.assistant is not None
+        or bool(routing.assistant_apps)
+        or any(override.assistant is not None for override in routing.agent_overrides.values())
+    )
+
+
+def resolve_assistant_profile_id(routing: ModelRoutingConfig, app_id: str, agent_id: int) -> str | None:
+    """@brief 按「人物级覆盖 -> 应用级路由 -> 阶段默认」三级优先级解析个人助手模型档名称。"""
+    override = routing.agent_overrides.get(str(agent_id))
+    if override is not None and override.assistant is not None:
+        return override.assistant
+    app_profile = routing.assistant_apps.get(app_id)
+    if app_profile is not None:
+        return app_profile
+    return routing.assistant
+
+
 def referenced_profile_ids(routing: ModelRoutingConfig) -> tuple[str, ...]:
-    """@brief 按稳定顺序去重返回默认路由与人物覆盖实际引用的全部模型档名称。"""
+    """@brief 按稳定顺序去重返回默认路由、个人助手应用路由与人物覆盖实际引用的全部模型档名称。"""
     names: list[str] = [getattr(routing, stage) for stage in MODEL_STAGES]
+    if routing.assistant is not None:
+        names.append(routing.assistant)
+    for app_id in sorted(routing.assistant_apps):
+        names.append(routing.assistant_apps[app_id])
     for key in sorted(routing.agent_overrides, key=int):
         override = routing.agent_overrides[key]
-        for stage in MODEL_STAGES:
+        for stage in OVERRIDE_MODEL_STAGES:
             value = getattr(override, stage)
             if value is not None:
                 names.append(value)
@@ -288,18 +329,29 @@ def referenced_profile_ids(routing: ModelRoutingConfig) -> tuple[str, ...]:
 
 
 class RunConfig(InputModel):
-    """@brief 一次多数字人运行的时区、时间、唯一种子、节律与双维模型配置；结构版本为 4。"""
+    """@brief 一次多数字人运行的时区、时间、唯一种子、节律与多维模型配置；结构版本为 5。"""
 
-    schema_version: Literal[4]
+    #: 运行配置文件结构版本号。
+    schema_version: Literal[5]
+    #: 全局确定性随机种子整数。
     seed: int
+    #: 运行场景本地 IANA 时区名称。
     timezone: str = Field(min_length=1)
+    #: 实验开始时刻（整点带偏移日期时间）。
     start_time: datetime
+    #: 实验结束时刻（整点带偏移日期时间）。
     stop_time: datetime
+    #: 长时活动周期性反馈间隔秒数。
     activity_feedback_seconds: int = Field(ge=60, le=86400)
+    #: 无外部事件时的复议唤醒间隔秒数。
     reconsideration_interval_seconds: int = Field(default=5400, gt=0, le=86400)
+    #: 进行中活动播报进展的到期秒数。
     progress_report_interval_seconds: int = Field(default=1800, gt=0)
+    #: 运行特殊日期与排班日历。
     calendar: CalendarConfig
+    #: 命名模型档配置表。
     models: dict[str, ModelProfileConfig]
+    #: 三维认知阶段、个人助手应用与人物模型路由表。
     model_routing: ModelRoutingConfig
 
     @model_validator(mode="after")

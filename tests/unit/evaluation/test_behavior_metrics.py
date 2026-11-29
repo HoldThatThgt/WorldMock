@@ -231,12 +231,14 @@ def test_observation_gate_fails_on_cross_wakeup_or_cross_agent_duplicate() -> No
 
 
 def test_observation_gate_distinct_wakeups_with_distinct_observations_pass() -> None:
-    """@brief 同一秒的两轮唤醒各有 wakeup_id，观察文本不同时门禁通过；search_session 不计入。"""
+    """@brief 同一秒的两轮唤醒各有 wakeup_id，观察文本不同时门禁通过；search_session 与 assistant_session 不计入。"""
     rounds = _same_second([
         _model_request(1, "call-1", ["观察：刚醒，还没有进行中的活动"], wakeup_id="wake-1"),
         _model_request(2, "call-2", ["观察：上一轮开始被拒，仍没有进行中的活动"], wakeup_id="wake-2"),
         _model_request(3, "call-3", ["观察：刚醒，还没有进行中的活动"], wakeup_id="wake-search",
                        purpose="search_session"),
+        _model_request(4, "call-4", ["观察：刚醒，还没有进行中的活动"], wakeup_id="wake-assistant",
+                       purpose="assistant_session"),
     ], _clock(0, 8))
     gate = _report(rounds)["gates"]["observation_repetition"]
     assert gate["value"] == 1 and gate["pass"] is True
@@ -335,13 +337,15 @@ def test_decision_token_median_from_paired_response() -> None:
 
 
 def test_plan_day_requests_are_not_decision_requests() -> None:
-    """@brief 零点计划 plan_day 的请求不是人物决策：不进决策 token 中位数，也不进观察重复门禁（即便文本相同）。"""
+    """@brief plan_day 与 assistant_session 的请求不是人物决策：不进决策 token 中位数，也不进观察重复门禁。"""
     events = [
         _model_request(1, "d1", ["观察 1"]),
         _model_response(2, "d1", 100),
         _model_request(3, "plan-day:1:2026-01-05:attempt:1", ["观察 1"], purpose="plan_day"),
         _model_response(4, "plan-day:1:2026-01-05:attempt:1", 99999),
         _model_request(5, "plan-day:1:2026-01-06:attempt:1", ["观察 1"], purpose="plan_day"),
+        _model_request(6, "act-1:assistant:0001:attempt:1", ["观察 1"], purpose="assistant_session"),
+        _model_response(7, "act-1:assistant:0001:attempt:1", 88888),
     ]
 
     report = _report(events)

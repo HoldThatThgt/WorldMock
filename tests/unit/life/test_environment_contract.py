@@ -40,12 +40,13 @@ def agent():
 
 
 def activity(identity, action, status=ActivityStatus.ACTIVE, app_id="media-app"):
-    """手工活动：interact 缺省用内容 app（占槽位 2），app_id 为 None 时是在地点做事（占槽位 1）；搜索带 app_id，
-    不论有没有 app 都占槽位 2。"""
+    """手工活动：interact 缺省用内容 app（占槽位 2），app_id 为 None 时是在地点做事（占槽位 1）；搜索与个人助手占槽位 2。"""
     kinds = {"sleep": ActivityKind.SLEEP, "interact": ActivityKind.INTERACT,
-             "purchase": ActivityKind.PURCHASE, "travel": ActivityKind.TRAVEL, "search": ActivityKind.SEARCH}
+             "purchase": ActivityKind.PURCHASE, "travel": ActivityKind.TRAVEL,
+             "search": ActivityKind.SEARCH, "assistant": ActivityKind.ASSISTANT}
     terminal = status == ActivityStatus.COMPLETED
-    data = {"action": action, **({"app_id": app_id} if action in {"interact", "search"} else {})}
+    data = {"action": action, **({"app_id": app_id} if action in {"interact", "search", "assistant"} else {}),
+            **({"prompt": "测试提问"} if action == "assistant" else {})}
     first = action in {"sleep", "travel"} or (action == "interact" and app_id is None)
     return ActivityState(
         activity_id=identity, agent_id=1, location_id="home", kind=kinds[action], status=status,
@@ -72,8 +73,8 @@ _START_MODELS = ((StartMainActivityRequest, _MAIN_SLEEP), (StartSideActivityRequ
 
 
 def test_action_contract_and_request_shapes():
-    """五个动作与独立搜索工具；请求只带声明的键，所写名称原样保留。"""
-    assert ACTIVITY_ACTIONS == ("travel", "purchase", "sleep", "interact", "search")
+    """六个动作与独立搜索、个人助手工具；请求只带声明的键，所写名称原样保留。"""
+    assert ACTIVITY_ACTIONS == ("travel", "purchase", "sleep", "interact", "search", "assistant")
     assert MAIN_ACTIVITY_ACTIONS == ("travel", "interact", "sleep")
     assert SIDE_ACTIVITY_ACTIONS == ("purchase", "interact")
     main = StartMainActivityRequest.model_validate({"action": "travel", "target": " Ｈｏｍｅ ", "detail": "步行"})
@@ -120,8 +121,14 @@ def test_two_slots_and_pending_conclusion_occupancy():
     world([activity("stay", "interact", app_id=None), activity("buy", "purchase")])
     world([activity("stay", "interact", app_id=None), activity("look", "search", app_id=None)])
     world([activity("stay", "interact", app_id=None), activity("look", "search", app_id="meituan")])
+    world([activity("walk", "travel"), activity("ask", "assistant", app_id="chatgpt")])
+    world([activity("stay", "interact", app_id=None), activity("ask", "assistant", app_id="chatgpt")])
     with pytest.raises(ValidationError, match="world activity resource claims disagree with the registry"):
         world([activity("look", "search").model_copy(update={"resource_claims": {"first"}})])
+    with pytest.raises(ValidationError, match="world active activities claim the same resource"):
+        world([activity("ask", "assistant", app_id="chatgpt"), activity("buy", "purchase")])
+    with pytest.raises(ValidationError, match="Sleep requires the second activity slot to be empty"):
+        world([activity("sleep", "sleep"), activity("ask", "assistant", app_id="chatgpt")])
     with pytest.raises(ValidationError, match="world active activities claim the same resource"):
         world([activity("look", "search"), activity("buy", "purchase")])
     unknown = activity("look", "search")

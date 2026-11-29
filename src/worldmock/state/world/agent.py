@@ -8,6 +8,7 @@ from pydantic import Field, field_serializer, field_validator, model_validator
 from worldmock.state.planning.errands import ErrandState
 from worldmock.state.planning.schedule import DayPlan
 
+from worldmock.state.decisions.assistant_thread import AssistantThreadState
 from worldmock.state.decisions.day_session import DaySessionState
 from worldmock.state.decisions.suspended import SuspendedLoopState
 from worldmock.state.world.kinds import SessionKind, SessionStatus
@@ -127,10 +128,12 @@ class AgentState(StrictModel):
     body_settled_at: int = Field(ge=0)
     #: 下一次计划唤醒决策时刻（UTC 纪元秒）。
     next_decision_at: int = Field(ge=0)
-    #: 挂起搜索等待恢复时的主循环上下文快照。
+    #: 挂起搜索或个人助手等待恢复时的主循环上下文快照。
     suspended_loop: SuspendedLoopState | None = None
     #: 当日日会话连续上下文状态；跨午夜零点重置与反事实干预时置为 None。
     day_session: DaySessionState | None = None
+    #: 按个人助手应用 app_id 索引的跨日持久化会话历史映射。
+    assistant_threads: dict[str, AssistantThreadState] = Field(default_factory=dict)
     #: 各内容的消费位置与完成轮数映射。
     content_progress: dict[str, ContentProgress] = Field(default_factory=dict)
     #: 上一次决策发生的时刻（UTC 纪元秒）。
@@ -176,6 +179,33 @@ class AgentState(StrictModel):
                     "Agent lodging_stays checkout_epoch for %s must be a positive int", location_id)
                 raise ValueError("lodging_stays checkout_epoch values must be positive integers")
         return value
+
+    @field_validator("assistant_threads", mode="before")
+    @classmethod
+    def validate_assistant_threads_input(cls, value: Any) -> Any:
+        """@brief 核对个人助手会话历史按非空白 app_id 字符串键映射。"""
+        if not isinstance(value, dict):
+            _LOGGER.error("Agent assistant_threads must be a mapping")
+            raise ValueError("assistant_threads must be a mapping")
+        for app_id in value:
+            if not isinstance(app_id, str) or not app_id.strip():
+                _LOGGER.error("Agent assistant_threads app_id key must be a non-blank string")
+                raise ValueError("assistant_threads app_id keys must be non-blank strings")
+        return value
+
+    @model_validator(mode="after")
+    def validate_assistant_thread_keys(self) -> "AgentState":
+        """@brief 核对 assistant_threads 每个键均等于其对应的 thread.app_id。"""
+        for app_id, thread in self.assistant_threads.items():
+            if thread.app_id != app_id:
+                _LOGGER.error(
+                    "Agent %d assistant_threads key %r disagrees with thread.app_id %r",
+                    self.agent_id,
+                    app_id,
+                    thread.app_id,
+                )
+                raise ValueError("assistant_threads key must match thread.app_id")
+        return self
 
     @field_serializer("plan_submitted_dates", "callback_once_keys", when_used="json")
     def serialize_agent_sets(self, value: set[str]) -> list[str]:

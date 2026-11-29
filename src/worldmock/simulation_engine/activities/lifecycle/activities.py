@@ -122,7 +122,10 @@ def advance_activity_shared(activity: ActivityState, agent: AgentState, now: int
         logging.error("Active activity settlement interval is invalid")
         raise ValueError("active activity settlement interval is invalid")
     elapsed = activity.elapsed_seconds + seconds
-    completed = activity.kind != ActivityKind.SEARCH and elapsed >= activity.planned_duration_seconds
+    completed = (
+        activity.kind not in (ActivityKind.SEARCH, ActivityKind.ASSISTANT)
+        and elapsed >= activity.planned_duration_seconds
+    )
     updates = {"last_settled_at": stop, "elapsed_seconds": elapsed}
     if activity.kind == ActivityKind.INTERACT:
         updates["media_position_seconds"] = activity.media_position_seconds + seconds

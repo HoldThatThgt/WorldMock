@@ -230,6 +230,8 @@ async def test_life_agent_regular_wakeup_runs_queries_control_limit_truncation_a
     agent = LifeAgent(inputs)
     assert USER_LAYER_NAMES[-1] == "进度层"
     assert "search_world" in life_action_tool_names()
+    assert "ask_assistant" not in life_action_tool_names()
+    assert "ask_assistant" in life_action_tool_names(True)
     assert "continue_activity" in life_action_tool_names()
     assert life_query_tool_names() == frozenset({"recall_task_summary", "search_memory", "lookup_targets"})
     assert len(life_tool_schema_sha256()) == 64
@@ -318,7 +320,7 @@ async def test_life_agent_search_world_suspend_and_resume_preserves_constant_too
     )
     assert suspended_outcome.status == "suspended"
     saved = suspend_sandbox.finished
-    assert saved is not None and saved.pending_tool_call_id == "sw-call-1"
+    assert saved is not None and saved.kind == "search" and saved.pending_tool_call_id == "sw-call-1"
     assert saved.action_id == "run:wake:1000:v1:a1:action:0002"
     assert saved.activity_id == "act-search-9" and saved.turn_used == 2
     assert saved.local_rejection_counts == {"ACTION_NOT_OFFERED": 1}
@@ -337,7 +339,7 @@ async def test_life_agent_search_world_suspend_and_resume_preserves_constant_too
         mode="resume_search", observation={**_observation(), "current_time": 1300},
         observation_parts={"p": "sha"}, action_seq_start=3,
         day_session=suspended_outcome.day_session,
-        suspended_loop=saved, search_result_payload={"goods_rows": [{"product": "苹果"}]},
+        suspended_loop=saved, resume_result_payload={"goods_rows": [{"product": "苹果"}]},
     )
     resumed_outcome = await agent.decide_wakeup(
         wakeup_2, resume_sandbox, _binding(resume_client, thinking=False, max_turns=2),

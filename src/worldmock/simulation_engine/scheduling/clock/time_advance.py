@@ -10,6 +10,7 @@ from worldmock.foundation.errors import ProtocolError
 from worldmock.foundation.time.readable import _datetime
 from worldmock.recording_engine.events.models import RESOURCE_FLOWS_FIELD, EventDraft
 from worldmock.simulation_engine.activities.content.interact import InteractivityRuntime
+from worldmock.simulation_engine.activities.assistant.assistant_activity import due_assistant_activities
 from worldmock.simulation_engine.activities.lifecycle import activity_control, sessions
 from worldmock.simulation_engine.activities.lifecycle.activities import (
     advance_activity_shared,
@@ -143,11 +144,14 @@ class TimeAdvanceCoordinator:
         return results
 
     def _require_ready_to_advance(self) -> None:
-        """@brief 零点判定、到期搜索或就绪人物未结清时拒绝推进时钟。"""
+        """@brief 零点判定、到期搜索、到期个人助手或就绪人物未结清时拒绝推进时钟。"""
         self._require_midnight_decided()
         if due_search_activities(self.context.state):
             _LOGGER.error("World time cannot advance while a due search is pending")
             raise ProtocolError("World time cannot advance while a due search is pending")
+        if due_assistant_activities(self.context.state):
+            _LOGGER.error("World time cannot advance while a due assistant is pending")
+            raise ProtocolError("World time cannot advance while a due assistant is pending")
         if any(self._ready(agent_id) for agent_id in self.context.state.agents):
             _LOGGER.error("World time cannot advance while an agent decision is due")
             raise ProtocolError("World time cannot advance while an agent decision is due")

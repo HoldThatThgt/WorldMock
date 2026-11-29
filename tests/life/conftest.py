@@ -134,11 +134,12 @@ def stub_day_session(wakeup: AgentWakeupInput):
 
     if wakeup.day_session is not None:
         return wakeup.day_session
-    sys_msg = system_message()
+    has_assistant = "assistant_apps" in wakeup.observation.get("tool_layer", {}).get("callable_index", {})
+    sys_msg = system_message(has_assistant)
     return DaySessionState(
         local_date=wakeup.local_date,
         system_prompt=sys_msg["content"],
-        tools_digest=life_tool_schema_sha256(),
+        tools_digest=life_tool_schema_sha256(has_assistant),
         messages=(sys_msg, {"role": "user", "content": "[]"}),
     )
 
@@ -316,6 +317,7 @@ def submit_barrier(engine: LifeEngine, requests: dict[int, tuple[str, object]], 
         suspended = None
         if res.suspended:
             suspended = SuspendedLoopState(
+                kind="assistant" if tool_name == ASSISTANT_TOOL else "search",
                 wakeup_id=wakeup.wakeup_id, action_id=action_id,
                 activity_id=res.activity_id, pending_tool_call_id="call-1",
                 turn_used=1, memory_search_count=0, accepted_action_ids=(action_id,),
@@ -415,6 +417,7 @@ def use_app(app: str):
 
 
 SEARCH_TOOL = "search_world"
+ASSISTANT_TOOL = "ask_assistant"
 
 
 def search_world(query_text: str, prefer: str | None = None):
@@ -422,6 +425,13 @@ def search_world(query_text: str, prefer: str | None = None):
     from worldmock.state.interaction.requests import SearchWorldRequest
 
     return SearchWorldRequest(query=query_text, prefer=prefer)
+
+
+def ask_assistant(app: str, prompt: str, new_chat: bool = False):
+    """@brief 个人助手咨询请求：app 是助手应用名称原文，prompt 是提问，new_chat 控制是否开启新对话。"""
+    from worldmock.state.interaction.requests import AskAssistantRequest
+
+    return AskAssistantRequest(app=app, prompt=prompt, new_chat=new_chat)
 
 
 def continue_request(reason: str | None = None):

@@ -19,6 +19,8 @@ from worldmock.configuration.inputs.models import (
     ModelMetadata,
     PersonaConfig,
     RunConfig,
+    has_assistant_routing,
+    resolve_assistant_profile_id,
 )
 from worldmock.configuration.persona.persona_card import persona_card
 from worldmock.configuration.persona.persona_text import RenderBudgetExceededError, render_card
@@ -186,8 +188,44 @@ def _validate_agent_overrides(config: RunConfig, personas: tuple[PersonaConfig, 
     known = {str(persona.agent_id) for persona in personas}
     unknown = sorted(set(config.model_routing.agent_overrides) - known, key=int)
     if unknown:
+        _LOGGER.error("agent_overrides references unknown agent_id: %s", unknown[0])
         raise EnvironmentInputError("config.toml", "RUN_CONFIG_INVALID",
                                     f"agent_overrides references unknown agent_id: {unknown[0]}")
+
+
+def validate_assistant_routing(
+    config: RunConfig, personas: tuple[PersonaConfig, ...], catalog: Any,
+) -> None:
+    """@brief 双向核验目录个人助手应用集合与运行配置个人助手模型路由的完备性及无悬空配置。"""
+    routing = config.model_routing
+    assistant_ids: tuple[str, ...] = catalog.assistant_app_ids
+    if not assistant_ids:
+        if has_assistant_routing(routing):
+            reason = "model_routing must omit assistant settings when catalog has no assistant apps"
+            _LOGGER.error(reason)
+            raise EnvironmentInputError("config.toml", "RUN_CONFIG_INVALID", reason)
+        return
+    unknown = sorted(set(routing.assistant_apps) - set(assistant_ids))
+    if unknown:
+        reason = f"model_routing.assistant_apps references unknown assistant app_id: {unknown[0]}"
+        _LOGGER.error(reason)
+        raise EnvironmentInputError("config.toml", "RUN_CONFIG_INVALID", reason)
+    if personas:
+        for persona in personas:
+            for app_id in assistant_ids:
+                if resolve_assistant_profile_id(routing, app_id, persona.agent_id) is None:
+                    reason = (
+                        f"model_routing cannot resolve assistant profile for app {app_id!r} "
+                        f"and agent {persona.agent_id}"
+                    )
+                    _LOGGER.error(reason)
+                    raise EnvironmentInputError("config.toml", "RUN_CONFIG_INVALID", reason)
+        return
+    for app_id in assistant_ids:
+        if routing.assistant is None and app_id not in routing.assistant_apps:
+            reason = f"model_routing cannot resolve assistant profile for app {app_id!r}"
+            _LOGGER.error(reason)
+            raise EnvironmentInputError("config.toml", "RUN_CONFIG_INVALID", reason)
 
 
 def load_environment(root: Path | str, *, metadata_loader: Callable | None = None) -> EnvironmentInputs:
@@ -202,8 +240,9 @@ def load_environment(root: Path | str, *, metadata_loader: Callable | None = Non
     personas = tuple(entry.persona for entry in entries)
     config, config_digest = parse_run_config_file(directory / "config.toml")
     _validate_agent_overrides(config, personas)
-    metadata = _load_config_metadata(config, metadata_loader, load_active_metadata)
     catalog = load_catalog(directory / "catalog", config.seed)
+    validate_assistant_routing(config, personas, catalog)
+    metadata = _load_config_metadata(config, metadata_loader, load_active_metadata)
     homes, initials, workplaces = _resolve_personas_locations(personas, catalog)
     for home_id in homes.values():
         _require_parcel_station(catalog, home_id)

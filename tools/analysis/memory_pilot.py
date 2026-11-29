@@ -284,8 +284,8 @@ def _summary_dishes(summary: str) -> list[str]:
 def decisions(export: PilotExport) -> list[Decision]:
     """@brief 按 decision_started 的次序给出每次唤醒的事件分组。
 
-    回合请求是本唤醒里 purpose 缺失或为 null 的 model_request（排除 search_session、plan_day 与 memory_digest），
-    响应按 caused_by 找到；结果是 caused_by 含本唤醒某条世界请求的受理、结果与拒绝事件，按 event_seq 排列。
+    回合请求是本唤醒里 purpose 缺失或为 null 的 model_request（排除 search_session、assistant_session、plan_day
+    与 memory_digest），响应按 caused_by 找到；结果是 caused_by 含本唤醒某条世界请求的受理、结果与拒绝事件，按 event_seq 排列。
     """
     caused = _caused_index(export)
     own: dict[str, list[dict]] = {}
@@ -1267,7 +1267,7 @@ def _turns(row: Decision) -> int:
 
 
 def _max_react_turns(export: PilotExport) -> int:
-    """@brief 从冻结运行清单 v9 多模型身份解析本人物行动阶段绑定档的回合上限。"""
+    """@brief 从冻结运行清单 v10 多模型身份解析本人物行动阶段绑定档的回合上限。"""
     identity = export.manifest["frozen_run_manifest"]["model_identity"]
     routing = identity["routing"]
     override = (routing.get("agent_overrides") or {}).get(str(export.agent_id)) or {}
@@ -1313,7 +1313,7 @@ def _restarts(export: PilotExport, rows: Sequence[Decision]) -> list[dict]:
 
 
 def _target(export: PilotExport, activity: Mapping, orders: Mapping[str, str]) -> list:
-    """@brief 活动的目标：app、地点内容（系列标题或内容身份）、购买商品、搜索、出行目的地或睡眠。"""
+    """@brief 活动的目标：app、地点内容（系列标题或内容身份）、购买商品、搜索、个人助手、出行目的地或睡眠。"""
     data = activity.get("data") if isinstance(activity.get("data"), Mapping) else {}
     kind = activity.get("kind")
     if kind == "interact" and data.get("app_id"):
@@ -1325,6 +1325,8 @@ def _target(export: PilotExport, activity: Mapping, orders: Mapping[str, str]) -
         return ["purchase", sorted(orders[order] for order in data.get("order_ids") or [])]
     if kind == "search":
         return ["search", data.get("app_id"), data.get("query")]
+    if kind == "assistant":
+        return ["assistant", data.get("app_id"), data.get("prompt")]
     if kind == "travel":
         return ["travel", activity.get("destination_id")]
     return [str(kind)]

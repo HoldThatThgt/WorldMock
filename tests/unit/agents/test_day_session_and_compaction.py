@@ -302,14 +302,14 @@ async def test_cross_midnight_resume_search_starts_fresh_day_session_and_search_
         ToolDispatchResult(accepted=True, terminal_exit=True, suspended=False, tool_message_payload={"ok": True}),
     ])
     suspended = SuspendedLoopState(
-        wakeup_id="w-prev", action_id="w-prev:action:0001", activity_id="act-s",
+        kind="search", wakeup_id="w-prev", action_id="w-prev:action:0001", activity_id="act-s",
         pending_tool_call_id="sw-old", turn_used=1, observation_event_id="obs-0", suspended_at=900,
     )
     w_midnight = AgentWakeupInput(
         wakeup_id="w-prev", run_id="run", agent_id=1, observed_at=1000,
         local_date="2026-01-06", world_state_version=2,
         mode="resume_search", observation=_observation("00:05"), observation_parts={}, action_seq_start=2,
-        day_session=None, suspended_loop=suspended, search_result_payload={"goods_rows": []},
+        day_session=None, suspended_loop=suspended, resume_result_payload={"goods_rows": []},
     )
     out = await agent.decide_wakeup(w_midnight, sb, _binding(client))
     assert [m["role"] for m in client.requests[0]["messages"]] == ["system", "user"]

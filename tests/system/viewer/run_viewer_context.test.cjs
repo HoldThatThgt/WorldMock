@@ -185,9 +185,9 @@ test('tool layer drill-down writes action names in Chinese and keeps categories 
   // 动作的中文表只有这一张：页面的动作请求行经 ViewerContext 用同一个取词函数，工具层没有行的查询也在表里；
   // 表里没有的动作照原值。
   const pairs = [['interact', 'app'], ['interact', 'location'], ['travel', 'location'], ['sleep', 'location'],
-    ['purchase', 'product'], ['purchase', 'app'], ['search', 'app'], ['unknown', 'app']];
+    ['purchase', 'product'], ['purchase', 'app'], ['search', 'app'], ['assistant', 'app'], ['unknown', 'app']];
   assert.deepEqual(pairs.map(([action, kind]) => api.actionWord(action, kind)),
-    ['使用', '做', '出行', '睡觉', '购买', '购买', '搜索', 'unknown']);
+    ['使用', '做', '出行', '睡觉', '购买', '购买', '搜索', '咨询', 'unknown']);
   assert.equal(errors.length, 0);
 });
 
@@ -307,6 +307,29 @@ test('search_session requests classify as search_session and preserve multi-turn
   assert.deepEqual(plain(parsed.blocks.slice(0, 4).map(block => block.role)), ['system', 'user', 'assistant', 'tool']);
 });
 
+test('assistant_session requests classify as assistant_session and preserve multi-turn messages cleanly', () => {
+  const {api, errors} = parser();
+  const assistantReq = {
+    model: 'test-gpt-assistant',
+    messages: [
+      {role: 'system', content: '你是人物手机上的个人助手应用 ChatGPT。'},
+      {role: 'user', content: '{"current_prompt":"今天中午吃什么？","prior_turns":[]}'},
+      {role: 'assistant', content: '', reasoning_content: '先查一下近期饮食足迹。',
+        tool_calls: [{id: 'a-1', type: 'function',
+          function: {name: 'query_memories', arguments: '{"category":"饮食","time":"今天","keyword":null}'}}]},
+      {role: 'tool', tool_call_id: 'a-1', content: '{"结果":[]}'},
+    ],
+    tools: [{type: 'function', function: {name: 'query_memories'}}],
+  };
+  const parsed = api.parseRequest(event(assistantReq, 'assistant_session'));
+  assert.equal(parsed.stage, 'assistant_session');
+  assert.equal(parsed.stageLabel, '个人助手子会话');
+  assert.equal(parsed.warnings.length, 0);
+  assert.equal(errors.length, 0);
+  assert.equal(parsed.blocks[0].rule, 'assistant_session');
+  assert.deepEqual(plain(parsed.blocks.slice(0, 4).map(block => block.role)), ['system', 'user', 'assistant', 'tool']);
+});
+
 test('Unicode character accounting includes each whole message and the tools once', () => {
   const {api} = parser();
   const original = request();
@@ -317,15 +340,16 @@ test('Unicode character accounting includes each whole message and the tools onc
   assert.equal(parsed.toolChars, Array.from(JSON.stringify(original.tools)).length);
 });
 
-test('rule texts describe the day session, layered memory, digests, search_session and eleven tools', () => {
+test('rule texts describe the day session, layered memory, digests, search_session, assistant_session and tools', () => {
   const {api} = parser();
   const {rules} = api;
   assert.ok(rules.memory.fill.includes('折叠摘要'), rules.memory.fill);
   assert.ok(!rules.memory.fill.includes('14,000 字'));
   assert.ok(Object.hasOwn(rules, 'digest'));
   assert.ok(Object.hasOwn(rules, 'search_session'));
+  assert.ok(Object.hasOwn(rules, 'assistant_session'));
   assert.equal(Object.hasOwn(rules, 'reflection'), false);
-  assert.ok(rules.tools.fill.includes('共十一个'), rules.tools.fill);
+  assert.ok(rules.tools.fill.includes('共十一个') && rules.tools.fill.includes('ask_assistant 共十二个'), rules.tools.fill);
   assert.ok(rules.tool.fill.includes('工具层.gate'), rules.tool.fill);
   assert.ok(!rules.persona.steps.some(step => step.join('').includes('看法偏好')));
   assert.ok(!rules.progress.steps.some(step => step.join('').includes('self_note')));
@@ -353,6 +377,9 @@ test('context descriptions name the current modules', () => {
     + 'src/worldmock/agents/life_agent.py · decide_wakeup');
   assert.equal(rules.search_session.source, 'src/worldmock/agents/search/search_session.py · SearchSessionRunner；'
     + 'src/worldmock/simulation_engine/activities/search/search_catalog.py');
+  assert.equal(rules.assistant_session.source,
+    'src/worldmock/agents/assistant/assistant_session.py · AssistantSessionRunner；'
+    + 'src/worldmock/simulation_engine/activities/assistant/assistant_context.py');
   assert.equal(rules.memory_view.source, 'src/worldmock/agents/memory/life_memory.py · render_memory_view、save_step');
   assert.equal(rules.memory_view.fill,
     '工作区 MEMORY.md 由身份、至多五条已核验经历和恒为「暂无人物自述。」的自述段组成，最多四千字符。');

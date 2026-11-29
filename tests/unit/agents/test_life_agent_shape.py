@@ -15,10 +15,15 @@ from pydantic import ValidationError
 
 from tests.integration.runtime.current_contract_fixtures import inputs
 from worldmock.agents.life_agent import LifeAgent, PersonInputs, person_inputs
-from worldmock.agents.protocol.engine_handle import SandboxHandle, SearchCatalogHandle
+from worldmock.agents.protocol.engine_handle import (
+    AssistantContextHandle,
+    SandboxHandle,
+    SearchCatalogHandle,
+)
 from worldmock.configuration.persona.persona_card import persona_card, persona_card_struct
 from worldmock.configuration.persona.persona_text import render_card
 from worldmock.runtime.framework.setup import model_identity
+from worldmock.simulation_engine.activities.assistant.assistant_context import AssistantContextView
 from worldmock.simulation_engine.activities.search.search_catalog import SearchCatalogView
 from worldmock.simulation_engine.decisions.sandbox import AgentSandbox
 from worldmock.state.identity import ModelIdentity
@@ -30,6 +35,9 @@ _SANDBOX_METHODS = {"search_memory", "recall_task_summary", "lookup_targets", "d
                     "record_model_exchange", "compact_snapshot", "finish_wakeup"}
 #: 搜索目录句柄声明的四个同步方法。
 _SEARCH_METHODS = {"search_goods", "inspect_goods_offers", "search_places", "validate_submission"}
+#: 个人助手上下文句柄声明的六个同步方法。
+_ASSISTANT_METHODS = {"query_memories", "query_footprints", "search_goods",
+                      "inspect_goods_offers", "search_places", "validate_submission"}
 
 
 def _identity() -> ModelIdentity:
@@ -63,7 +71,8 @@ def test_person_inputs_take_the_card_and_name_from_the_persona_table_and_the_ide
     frozen = person_inputs(persona)
     card = persona_card(persona)
     assert isinstance(frozen, PersonInputs)
-    assert (frozen.agent_id, frozen.name) == (persona.agent_id, persona.name)
+    assert (frozen.agent_id, frozen.name, frozen.has_assistant) == (persona.agent_id, persona.name, False)
+    assert person_inputs(persona, has_assistant=True).has_assistant is True
     assert frozen.persona_card == render_card(card)
     assert frozen.persona_card_struct == persona_card_struct(card)
     assert set(identity.prompt_sha256s) == {"action", "search"}
@@ -92,6 +101,13 @@ def test_engine_handles_declare_exact_sync_methods_matching_sandbox_and_search_v
     assert search_declared == _SEARCH_METHODS
     for name in sorted(_SEARCH_METHODS):
         proto, impl = getattr(SearchCatalogHandle, name), getattr(SearchCatalogView, name)
+        assert list(inspect.signature(impl).parameters) == list(inspect.signature(proto).parameters), name
+        assert not inspect.iscoroutinefunction(impl) and not inspect.iscoroutinefunction(proto), name
+    assistant_declared = {name for name, value in vars(AssistantContextHandle).items()
+                          if inspect.isfunction(value) and not name.startswith("_")}
+    assert assistant_declared == _ASSISTANT_METHODS
+    for name in sorted(_ASSISTANT_METHODS):
+        proto, impl = getattr(AssistantContextHandle, name), getattr(AssistantContextView, name)
         assert list(inspect.signature(impl).parameters) == list(inspect.signature(proto).parameters), name
         assert not inspect.iscoroutinefunction(impl) and not inspect.iscoroutinefunction(proto), name
 

@@ -67,11 +67,13 @@ def is_pending_conclusion(activity: ActivityState) -> bool:
 
 
 def finished_at(activity: ActivityState, now: int) -> bool:
-    """@brief 活动是否在这一秒做完、要请人物决策：待收尾且结束于这一秒，或是已完成的搜索。"""
+    """@brief 活动是否在这一秒做完、要请人物决策：待收尾且结束于这一秒，或是已完成的搜索或个人助手咨询。"""
     if activity.ended_at != now:
         return False
-    return is_pending_conclusion(activity) or (activity.kind == ActivityKind.SEARCH
-                                               and activity.status == ActivityStatus.COMPLETED)
+    return is_pending_conclusion(activity) or (
+        activity.kind in (ActivityKind.SEARCH, ActivityKind.ASSISTANT)
+        and activity.status == ActivityStatus.COMPLETED
+    )
 
 
 def pending_conclusions(activities: Sequence[ActivityState]) -> tuple[ActivityState, ...]:

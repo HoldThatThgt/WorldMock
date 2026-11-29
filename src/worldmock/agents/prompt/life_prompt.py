@@ -125,11 +125,23 @@ LIFE_SYSTEM_LAYER: dict[str, Any] = {
     ],
 }
 
+#: 启用个人助手应用时追加到生活系统层 rules 末尾的唯一交互规则。
+ASSISTANT_SYSTEM_RULE: str = (
+    "想结合个人情况商量安排、复盘开销作息或请参谋挑商品和去处时，单独调用 ask_assistant，填 app、prompt 与 new_chat："
+    "app 照工具层 callable_index 里 assistant_apps 列出的个人助手应用完整名称写，prompt 写具体问题或追问，"
+    "接着该应用当前对话追问时 new_chat 写 false，换新话题重开对话时写 true。"
+    "ask_assistant 占槽位 2，在地点停留或出行在途都可调用且不阻断出发，与睡眠或槽位 2 已有活动互斥；"
+    "发起后约需 1 到 4 分钟，本次唤醒先挂起等待，个人助手答完后自动收尾并带回自然语言解答及核验过的 "
+    "goods_rows 与 place_rows 恢复到同一对话继续决策，各应用的对话历史跨唤醒与跨零点保留。"
+    "ask_assistant 不会替你下单、出行或改计划，要买、要去或要改计划再按核验结果调用对应工具。"
+)
+
 #: 原生工具的用途说明（只写用途；协议与阶段规则只在系统层）。
 TOOL_DESCRIPTIONS: dict[str, str] = {
     "start_main_activity": "开始一项占槽位 1 的活动：出行、在当前地点做一件事，或睡觉。",
     "start_side_activity": "开始一项占槽位 2 的活动：购买商品，或使用一个内容 app。",
     "search_world": "在手机应用或同城目录中搜索可买商品、报价或地点。",
+    "ask_assistant": "打开手机上的个人助手应用提问或继续追问。",
     "continue_activity": "维持当前正在进行的活动继续推进时间，不开始新活动或更改槽位。",
     "recall_task_summary": "按名称回看一项任务、目标或活动的进展，不改变世界。",
     "report_status": "按活动名写下一两项活动的进展或恢复暂停活动，并写下个人事务的变更。",
@@ -145,9 +157,16 @@ _OBSERVATION_LAYER_KEYS = (("memory_layer", "记忆层"), ("todo_layer", "待办
                            ("environment_layer", "环境层"), ("progress_layer", "进度层"))
 
 
-def system_message() -> dict[str, str]:
+def life_system_layer(has_assistant: bool = False) -> dict[str, Any]:
+    """@brief 按个人助手启用状态返回 22 条或追加个人助手规则后的 23 条生活系统层。"""
+    if not has_assistant:
+        return {**LIFE_SYSTEM_LAYER, "rules": list(LIFE_SYSTEM_LAYER["rules"])}
+    return {**LIFE_SYSTEM_LAYER, "rules": [*LIFE_SYSTEM_LAYER["rules"], ASSISTANT_SYSTEM_RULE]}
+
+
+def system_message(has_assistant: bool = False) -> dict[str, str]:
     """@brief 生活决策的 system 消息：生活系统层的紧凑 JSON。"""
-    return {"role": "system", "content": render_layer_json(LIFE_SYSTEM_LAYER)}
+    return {"role": "system", "content": render_layer_json(life_system_layer(has_assistant))}
 
 
 def life_user_layers(observation: Mapping[str, Any], persona: dict[str, Any]) -> list[dict[str, Any]]:
@@ -188,9 +207,8 @@ def user_message(layers: Sequence[dict[str, Any]]) -> dict[str, str]:
     return {"role": "user", "content": render_layer_json(list(layers))}
 
 
-def life_prompt_sha256() -> str:
-    """@brief 提示指纹：绑定生活系统层与七层 Schema。"""
-
-    templates = {"life": LIFE_SYSTEM_LAYER, "layer_schemas": LAYER_SCHEMAS}
+def life_prompt_sha256(has_assistant: bool = False) -> str:
+    """@brief 提示指纹：绑定当前启用状态的生活系统层与七层 Schema。"""
+    templates = {"life": life_system_layer(has_assistant), "layer_schemas": LAYER_SCHEMAS}
     encoded = json.dumps(templates, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode()).hexdigest()

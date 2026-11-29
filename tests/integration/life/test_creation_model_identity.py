@@ -106,7 +106,7 @@ def test_creation_accepts_actual_config_metadata_and_rejects_retired_keys(tmp_pa
     engine = LifeEngine.create(frozen, tmp_path / "actual-run", identity, actual, {})
     try:
         manifest = engine.context.store.manifest
-        assert manifest["schema_version"] == 9
+        assert manifest["schema_version"] == 10
         assert "stage_model_identity" not in manifest
         assert manifest["model_identity"] == actual.model_dump(mode="json")
         assert manifest["persona_sha256s"] == {str(k): v for k, v in frozen.persona_sha256s.items()}

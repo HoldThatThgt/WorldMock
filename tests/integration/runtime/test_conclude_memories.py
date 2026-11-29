@@ -79,12 +79,13 @@ def _observed(*activities: tuple[str, str]) -> dict:
 
 
 def test_life_tool_surface_never_offers_finish() -> None:
-    """常规生活回合始终开放全部 11 个原生工具，不含 finish。"""
-    schemas, _ = _life_turn_tools(2, False)
+    """常规生活回合隐藏模式开放 11 个原生工具、启用模式开放 12 个原生工具，均不含 finish。"""
+    schemas, _ = _life_turn_tools(False)
     names = {item["function"]["name"] for item in schemas}
     assert "finish" not in names and len(names) == 11
-    assert names == set(life_action_tool_names()) | set(life_query_tool_names())
-    assert set(REQUEST_MODELS) == set(life_action_tool_names())
+    assert names == set(life_action_tool_names(False)) | set(life_query_tool_names())
+    assert set(REQUEST_MODELS) - {"ask_assistant"} == set(life_action_tool_names(False))
+    assert set(REQUEST_MODELS) == set(life_action_tool_names(True))
 
 
 @pytest.mark.asyncio
@@ -188,7 +189,7 @@ def test_views_persist_as_memories_byte_identical_to_the_subject_shape(tmp_path)
 
 def test_only_conclude_activity_carries_memories() -> None:
     """仅 conclude_activity 接受 memories 与 views；report_status 与 pause_activity 拒绝多余字段。"""
-    schemas, models = _life_turn_tools(2, False)
+    schemas, models = _life_turn_tools(False)
     functions = {item["function"]["name"]: item["function"] for item in schemas}
     item_fields = lambda tool: set(functions[tool]["parameters"]["properties"]["items"]["items"]["properties"])
     assert item_fields("conclude_activity") == {"activity_name", "summary", "memories", "views"}
@@ -308,7 +309,7 @@ def test_conclusion_memory_limits_accept_the_boundaries() -> None:
     views = [_view("面馆", "长" * 1000, kind="preference", importance=1.0),
              _view("晚风", "晚风很舒服。", kind="preference", keywords=tuple(f"词{i}" for i in range(12)))]
     arguments = _conclude_args(_WORK, _WAIT, memories=[boundary, []], views=[views, []])
-    _, models = _life_turn_tools(2, False)
+    _, models = _life_turn_tools(False)
     assert validate_single_tool_call(LoopToolCall("conclude_activity", arguments, "c1"), models) is None
     assert sum(len(item.memories) + len(item.views) for item in ConcludeActivityRequest.model_validate(arguments).items) == 8
 

@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping, Sequence
 from typing import Any
-from uuid import uuid4
 
 from pydantic import BaseModel
 
@@ -15,8 +14,10 @@ from worldmock.agents.protocol.agent_loop import (
     LoopConfig,
     LoopStepOutcome,
     LoopToolCall,
+    SubSessionEvidenceCollector,
     build_tool_schema,
     dispatch_tool_safely,
+    submission_rejected,
     tool_message,
     validate_model_request,
     validate_single_tool_call,
@@ -29,60 +30,14 @@ from worldmock.agents.search.search_prompt import (
     search_user_message,
 )
 from worldmock.configuration.model.model_registry import ResolvedModelBinding
-from worldmock.recording_engine.events.models import EventDraft
 from worldmock.state.decisions.barrier import SearchSessionOutcome, SearchTaskSpec
 from worldmock.state.interaction.errors import ErrorItem, host_report
 from worldmock.state.interaction.search_requests import SEARCH_SESSION_MODELS, SubmitSearchResultsRequest
-from worldmock.state.model.exchange import SEARCH_SESSION_PURPOSE, ModelCallEvidence
+from worldmock.state.model.exchange import SEARCH_SESSION_PURPOSE
 
 _SUBMIT_TOOL = "submit_search_results"
 _READ_TOOLS = frozenset({"search_goods", "inspect_goods_offers", "search_places"})
 _BUDGET_EXHAUSTED = "Search session turn budget exhausted"
-
-
-class _SearchEvidenceCollector:
-    """@brief 在内存中收集搜索子会话产生的模型请求与响应事件草稿。"""
-
-    def __init__(self, task: SearchTaskSpec) -> None:
-        """@brief 绑定当前搜索子任务归属身份并初始化请求事件索引。"""
-        self.task = task
-        self.drafts: list[EventDraft] = []
-        self._requests: dict[str, str] = {}
-
-    def record(self, exchange: ModelCallEvidence) -> None:
-        """@brief 把模型交换证据转为带 activity_id 与 search_session 用途标记的事件草稿。"""
-        caused_by: list[str] = []
-        event_id = uuid4().hex
-        if exchange.phase == "request":
-            self._requests[exchange.call_id] = event_id
-        elif exchange.call_id in self._requests:
-            caused_by = [self._requests.pop(exchange.call_id)]
-        data: dict[str, Any] = {
-            "phase": exchange.phase,
-            "call_id": exchange.call_id,
-            "attempt": exchange.attempt,
-            "request": exchange.request if exchange.phase == "request" else None,
-            "response": exchange.response,
-            "error": exchange.error,
-            "purpose": SEARCH_SESSION_PURPOSE,
-        }
-        if isinstance(exchange.response, dict) and "protocol_feedback" in exchange.response:
-            data["protocol_feedback"] = exchange.response["protocol_feedback"]
-        if exchange.phase != "request" and exchange.transport_attempts:
-            data["transport_attempts"] = [dict(item) for item in exchange.transport_attempts]
-        self.drafts.append(EventDraft(
-            event_id=event_id,
-            event_type="model_request" if exchange.phase == "request" else "model_response",
-            occurred_at=0,
-            agent_id=exchange.agent_id,
-            wakeup_id=exchange.wakeup_id,
-            action_id=self.task.action_id,
-            activity_id=self.task.activity_id,
-            caused_by=caused_by,
-            visibility="system",
-            source_kind="model",
-            data=data,
-        ))
 
 
 class SearchSessionRunner:
@@ -95,7 +50,7 @@ class SearchSessionRunner:
         resolved: ResolvedModelBinding,
     ) -> SearchSessionOutcome:
         """@brief 在禁用思考模式下执行搜索子会话直至合法交卷或预算耗尽抛 ProtocolError。"""
-        collector = _SearchEvidenceCollector(task)
+        collector = SubSessionEvidenceCollector(task.action_id, task.activity_id, SEARCH_SESSION_PURPOSE)
         config = LoopConfig(
             scope_id=task.action_id,
             wakeup_id=task.origin_wakeup_id,
@@ -164,7 +119,7 @@ def _execute_search_calls(calls: Sequence[LoopToolCall], catalog: SearchCatalogH
         request = validate_model_request(SEARCH_SESSION_MODELS[call.tool], call.arguments)
         if call.tool == _SUBMIT_TOOL:
             verdict = dispatch_tool_safely(call.tool, index, lambda req=request: catalog.validate_submission(req))
-            if _submission_rejected(verdict):
+            if submission_rejected(verdict):
                 logging.error("Search submission rejected by Fact Guard: %s", verdict)
                 messages.append(tool_message(call.tool_call_id, verdict))
                 return LoopStepOutcome("continue", tuple(messages))
@@ -173,9 +128,3 @@ def _execute_search_calls(calls: Sequence[LoopToolCall], catalog: SearchCatalogH
         payload = dispatch_tool_safely(call.tool, index, lambda h=handler, req=request: h(req))
         messages.append(tool_message(call.tool_call_id, payload))
     return LoopStepOutcome("continue", tuple(messages))
-
-
-def _submission_rejected(verdict: Mapping[str, Any]) -> bool:
-    """@brief 判断 Fact Guard 交卷核验返回值是否携带错误或越界拒信。"""
-    return ("error_code" in verdict or verdict.get("valid") is False or verdict.get("ok") is False
-            or bool(verdict.get("invalid_goods_ids")) or bool(verdict.get("invalid_place_ids")))

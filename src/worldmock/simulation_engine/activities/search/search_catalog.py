@@ -45,7 +45,7 @@ class SearchCatalogView:
     def search_goods(self, request: SearchGoodsRequest | Mapping[str, Any]) -> dict[str, Any]:
         """@brief 按条件分页检索当前作用域内商品与实时可用报价。"""
         req = request if isinstance(request, SearchGoodsRequest) else SearchGoodsRequest.model_validate(request)
-        current_city = _current_city(self._inputs.catalog, self._state, self._task.agent_id)
+        current_city = _anchor_city(self._inputs.catalog, self._task.current_location_id)
         app_filter = _resolve_app_filter(self._inputs.catalog, req.app)
         store_filter = _resolve_store_filter(self._inputs.catalog, req.store, current_city)
         rows = _matching_goods_rows(self._inputs, self._state, self._task, (req, app_filter, store_filter))
@@ -74,7 +74,7 @@ class SearchCatalogView:
         """@brief 按 Fact Guard 白名单校验最终提交的 goods_ids、place_ids 与摘要。"""
         req = (request if isinstance(request, SubmitSearchResultsRequest)
                else SubmitSearchResultsRequest.model_validate(request))
-        here = self._state.agents[self._task.agent_id].location_id
+        here = self._task.current_location_id
         invalid_goods, invalid_places = validate_fact_ids(
             self._inputs.catalog, self._task.scoped_app_id, req.goods_ids, req.place_ids, here)
         if invalid_goods or invalid_places:
@@ -104,9 +104,16 @@ def validate_fact_ids(catalog, scoped_app_id: str | None,
     return bad_goods, bad_places
 
 
-def _current_city(catalog, state: WorldState, agent_id: int) -> str:
-    """@brief 返回当前锚定地点所属城市身份。"""
-    return catalog.locations[state.agents[agent_id].location_id].city_id
+def _anchor_city(catalog, location_id: str) -> str:
+    """@brief 返回锚定地点所属城市身份。"""
+    return catalog.locations[location_id].city_id
+
+
+def _unpack_origin(state: WorldState, origin: int | tuple[int, str]) -> tuple[int, str]:
+    """@brief 解析商品报价起点：支持直接传人物编号或显式传人物编号与锚定地点标识元组。"""
+    if isinstance(origin, int):
+        return origin, state.agents[origin].location_id
+    return origin
 
 
 def _local_stores(catalog, goods_id: str, current_city: str) -> tuple[str, ...]:
@@ -171,7 +178,8 @@ def _matching_goods_rows(inputs: EnvironmentInputs, state: WorldState,
         return []
     catalog = inputs.catalog
     scoped = task.scoped_app_id
-    current_city = _current_city(catalog, state, task.agent_id)
+    anchor_id = task.current_location_id
+    current_city = _anchor_city(catalog, anchor_id)
     rows: list[tuple[tuple, dict[str, Any]]] = []
     for goods_id in sorted(catalog.goods):
         goods = catalog.goods[goods_id]
@@ -188,7 +196,7 @@ def _matching_goods_rows(inputs: EnvironmentInputs, state: WorldState,
             continue
         if not _matches_goods_keywords(catalog, goods, req.keywords, current_city):
             continue
-        row = project_goods_row(inputs, state, task.agent_id, goods_id, scoped)
+        row = project_goods_row(inputs, state, (task.agent_id, anchor_id), goods_id, scoped)
         if req.open_only and not row["available"]:
             continue
         rows.append(((not row["available"], row["price_fen"], goods_id), row))
@@ -213,17 +221,27 @@ def _matches_goods_keywords(catalog, goods, keywords: tuple[str, ...] | list[str
     return any(kw.casefold() in haystack for kw in keywords)
 
 
-def _unavailable_reason(inputs: EnvironmentInputs, state: WorldState, agent_id: int,
-                        goods_id: str, scoped_app_id: str | None) -> str:
-    """@brief 将不可下单的商品状态映射为六句固定中文原因之一。"""
+def _unavailable_reason(
+    inputs: EnvironmentInputs,
+    state: WorldState,
+    origin: int | tuple[int, str],
+    goods_id: str,
+    scoped_app_id: str | None,
+) -> str:
+    """@brief 将不可下单的商品状态映射为固定中文原因（含出行在途目的地门店状态说明）。"""
+    agent_id, anchor_id = _unpack_origin(state, origin)
     catalog = inputs.catalog
-    current_city = _current_city(catalog, state, agent_id)
+    current_city = _anchor_city(catalog, anchor_id)
     sellers = _local_selling_app_ids(catalog, goods_id, current_city)
     if scoped_app_id is not None and scoped_app_id not in sellers:
         return "这个 app 里没有"
     here = admission.present_location(state, agent_id)
     local = datetime.fromtimestamp(state.current_time, ZoneInfo(inputs.config.timezone))
     stores = _local_stores(catalog, goods_id, current_city)
+    if here is None:
+        if any(catalog.locations[sid].is_open(local) for sid in stores):
+            return "当前在途，抵达目的地后可到店或外卖下单"
+        return "当前在途需抵达后下单，且目的地门店此刻未营业"
     if here in stores and not catalog.locations[here].is_open(local):
         return "这家店此刻已打烊"
     if scoped_app_id is not None:
@@ -235,27 +253,34 @@ def _unavailable_reason(inputs: EnvironmentInputs, state: WorldState, agent_id: 
 
 def _next_open_label(inputs: EnvironmentInputs, state: WorldState,
                      task: SearchTaskSpec, goods_id: str) -> str | None:
-    """@brief 为当前打烊商品找出作用域内同城店铺当日接下来最早开放时刻。"""
+    """@brief 为当前打烊商品找出作用域内锚定城市店铺当日接下来最早开放时刻。"""
     catalog = inputs.catalog
-    current_city = _current_city(catalog, state, task.agent_id)
+    current_city = _anchor_city(catalog, task.current_location_id)
     local = datetime.fromtimestamp(state.current_time, ZoneInfo(inputs.config.timezone))
     minute = local.hour * 60 + local.minute
     candidates: list[str] = []
     for sid in _local_stores(catalog, goods_id, current_city):
         if task.scoped_app_id is not None and task.scoped_app_id not in catalog.apps_by_store[sid]:
             continue
-        for start_min, _ in catalog.locations[sid].opening_intervals(local.date()):
+        for starts, _ in catalog.locations[sid].opening_intervals(local.date()):
+            start_min = int(starts[:2]) * 60 + int(starts[3:])
             if start_min > minute:
-                candidates.append(f"{start_min // 60:02d}:{start_min % 60:02d}")
+                candidates.append(starts)
     return min(candidates) if candidates else None
 
 
-def project_goods_row(inputs: EnvironmentInputs, state: WorldState, agent_id: int,
-                      goods_id: str, scoped_app_id: str | None) -> dict[str, Any]:
-    """@brief 与购买报价共用同一判定生成单件商品搜索事实行，禁止自造价格或通道。"""
+def project_goods_row(
+    inputs: EnvironmentInputs,
+    state: WorldState,
+    origin: int | tuple[int, str],
+    goods_id: str,
+    scoped_app_id: str | None = None,
+) -> dict[str, Any]:
+    """@brief 与购买报价共用同一判定生成单件商品搜索或推荐事实行，支持在途目的地城市锚定。"""
+    agent_id, anchor_id = _unpack_origin(state, origin)
     catalog = inputs.catalog
     goods = catalog.goods[goods_id]
-    current_city = _current_city(catalog, state, agent_id)
+    current_city = _anchor_city(catalog, anchor_id)
     sellers = _local_selling_app_ids(catalog, goods_id, current_city)
     base: dict[str, Any] = {
         "goods_id": goods_id, "name": goods.name, "category": goods.category,
@@ -267,7 +292,7 @@ def project_goods_row(inputs: EnvironmentInputs, state: WorldState, agent_id: in
     try:
         offer = quote_goods(inputs, state, agent_id, goods_id, scoped_app_id)
     except BusinessRuleError:
-        reason = _unavailable_reason(inputs, state, agent_id, goods_id, scoped_app_id)
+        reason = _unavailable_reason(inputs, state, (agent_id, anchor_id), goods_id, scoped_app_id)
         base.update(available=False, orderable=False, open_now=False, delivery_seconds=None,
                     reason=reason, unavailable_reason=reason, fulfillment=None, route=None,
                     total_price_fen=goods.price_fen, delivery_fee_fen=None, selling_app_id=None, app_id=None,
@@ -293,14 +318,17 @@ def project_goods_row(inputs: EnvironmentInputs, state: WorldState, agent_id: in
 
 def _inspect_one_goods(inputs: EnvironmentInputs, state: WorldState,
                        task: SearchTaskSpec, goods_id: str) -> dict[str, Any]:
-    """@brief 检查单个商品在本作用域与当前城市内的存在性与履约报价细节。"""
-    here = state.agents[task.agent_id].location_id
-    bad, _ = validate_fact_ids(inputs.catalog, task.scoped_app_id, (goods_id,), (), here)
+    """@brief 检查单个商品在本作用域与锚定城市内的存在性与履约报价细节；在途时附带 buyable_in_transit。"""
+    anchor_id = task.current_location_id
+    bad, _ = validate_fact_ids(inputs.catalog, task.scoped_app_id, (goods_id,), (), anchor_id)
     if bad:
         return {"goods_id": goods_id, "found": False, "error": "Out of scope or unknown goods_id"}
-    row = project_goods_row(inputs, state, task.agent_id, goods_id, task.scoped_app_id)
+    row = project_goods_row(inputs, state, (task.agent_id, anchor_id), goods_id, task.scoped_app_id)
     available_from = None if row["available"] else _next_open_label(inputs, state, task, goods_id)
-    return {"found": True, **row, "available_from": available_from}
+    result = {"found": True, **row, "available_from": available_from}
+    if admission.present_location(state, task.agent_id) is None:
+        result["buyable_in_transit"] = bool(row["available"])
+    return result
 
 
 def _matching_place_rows(inputs: EnvironmentInputs, state: WorldState,

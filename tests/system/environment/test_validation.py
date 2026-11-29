@@ -158,9 +158,9 @@ def test_persona_table_failures_are_reported_with_the_field_named(published_envi
 
 
 @pytest.mark.parametrize("original,replacement,reason", [
-    (b"schema_version = 4\n", b"schema_version = 3\n", "schema_version: Input should be 4"),
-    (b"schema_version = 4\n", b"", "schema_version is required"),
-    (b"schema_version = 4\n", b"schema_version = 4\ncandidate_presentation_limit = 20\n",
+    (b"schema_version = 5\n", b"schema_version = 4\n", "schema_version: Input should be 5"),
+    (b"schema_version = 5\n", b"", "schema_version is required"),
+    (b"schema_version = 5\n", b"schema_version = 5\ncandidate_presentation_limit = 20\n",
      "Run config validation failed"),
     (b"max_output_tokens = 16000\n", b"max_output_tokens = 16000\npersona_validation_max_retries = 3\n",
      "Run config validation failed"),
@@ -169,7 +169,7 @@ def test_persona_table_failures_are_reported_with_the_field_named(published_envi
 ])
 def test_config_of_the_previous_structure_is_rejected_by_validate(published_environment, original, replacement,
                                                                   reason):
-    """@brief config.toml 的结构版本是 4：上一版版本、缺版本号、已退场轮转字段、未知字段或引用未加载 agent_id 都让 validate 非零退出。"""
+    """@brief config.toml 的结构版本是 5：上一版版本、缺版本号、已退场轮转字段、未知字段或引用未加载 agent_id 都让 validate 非零退出。"""
     path = published_environment / "config.toml"
     assert path.read_bytes().count(original) == 1
     path.write_bytes(path.read_bytes().replace(original, replacement))
@@ -264,13 +264,14 @@ def test_package_with_or_without_optional_catalog_files_is_valid(published_envir
 @pytest.mark.parametrize("change,code,reason", [
     ({"rules_version": 5}, "RULES_VERSION_MISMATCH", "The environment was published for a different rules version."),
     ({"rules_version": 6}, "RULES_VERSION_MISMATCH", "The environment was published for a different rules version."),
+    ({"rules_version": 7}, "RULES_VERSION_MISMATCH", "The environment was published for a different rules version."),
     ({"rules_version": 6, "format_version": 5}, "RULES_VERSION_MISMATCH",
      "The environment was published for a different rules version."),
-    ({"rules_version": 6, "format_version": 6}, "RULES_VERSION_MISMATCH",
+    ({"rules_version": 7, "format_version": 7}, "RULES_VERSION_MISMATCH",
      "The environment was published for a different rules version."),
 ])
 def test_package_published_for_the_previous_rules_version_is_refused(published_environment, change, code, reason):
-    """@brief 规则版本是 5 或 6 的夹具副本：输出 {path, code, reason}，非零退出，原因没有详情时只有固定原因。"""
+    """@brief 规则版本是 5、6 或 7 的夹具副本：输出 {path, code, reason}，非零退出，原因没有详情时只有固定原因。"""
     path = published_environment / "catalog/manifest.json"
     path.write_bytes(json.dumps({**json.loads(path.read_bytes()), **change}, separators=(",", ":")).encode() + b"\n")
     assert report(published_environment) == [{"path": "catalog", "code": code, "reason": reason}]
@@ -278,7 +279,7 @@ def test_package_published_for_the_previous_rules_version_is_refused(published_e
 
 def test_previous_manifest_format_is_refused_after_the_rules_version_matches(published_environment):
     path = published_environment / "catalog/manifest.json"
-    manifest = {**json.loads(path.read_bytes()), "format_version": 6}
+    manifest = {**json.loads(path.read_bytes()), "format_version": 7}
     path.write_bytes(json.dumps(manifest, separators=(",", ":")).encode() + b"\n")
     error = catalog_error(published_environment, "ENVIRONMENT_KIND_INVALID")
     assert error["reason"].startswith("A declared kind is outside the fixed set. ") and "format_version" in error["reason"]
@@ -456,3 +457,83 @@ def test_prerequisite_naming_an_unregistered_location_kind_is_a_registration_fai
         "path": "catalog", "code": "CONTENT_BINDING_DANGLING",
         "reason": "A content names a location kind that no registered location declares. "
                   "dingtalk-clock prerequisite names factory."}]
+
+
+def _add_assistant_app(root, extra: dict | None = None) -> None:
+    """@brief 在目录中加入 role=assistant 的 ChatGPT 并按身份升序重发清单。"""
+    row = {"app_id": "chatgpt", "name": "ChatGPT", "role": "assistant", **(extra or {})}
+    republish_rows(root, "app-catalog.jsonl", lambda rows: sorted([*rows, row], key=lambda item: item["app_id"]))
+
+
+@pytest.mark.parametrize("violation", [
+    "actions",
+    "travel_method_ids",
+    "content_binding",
+    "location_binding",
+    "goods_binding",
+])
+def test_assistant_app_role_binding_violations_are_rejected_with_app_role_binding_invalid(
+    published_environment, violation,
+):
+    """@brief role=assistant 的应用声明动作/出行方式或被内容/地点/商品引用时，CLI validate 以 APP_ROLE_BINDING_INVALID 拒绝。"""
+    config_path = published_environment / "config.toml"
+    config_path.write_bytes(
+        config_path.read_bytes().replace(b'digest = "reasoner"', b'digest = "reasoner"\nassistant = "reasoner"'),
+    )
+    if violation == "actions":
+        _add_assistant_app(published_environment, {"actions": ["purchase"]})
+    elif violation == "travel_method_ids":
+        _add_assistant_app(published_environment, {"travel_method_ids": ["walking"]})
+    elif violation == "content_binding":
+        _add_assistant_app(published_environment)
+        def bind_content(rows):
+            article = next(item for item in rows if item["content_id"] == "c-article")
+            return sorted([*rows, {
+                **article, "app_ids": ["chatgpt"], "content_id": "c-bot", "title": "助手内容",
+            }], key=lambda item: item["content_id"])
+        republish_rows(published_environment, "content-catalog.jsonl", bind_content)
+    elif violation == "location_binding":
+        _add_assistant_app(published_environment)
+        def bind_store(rows):
+            store = next(item for item in rows if item["location_id"] == "cafe")
+            store["app_ids"] = sorted({*store.get("app_ids", ()), "chatgpt"})
+            return rows
+        republish_rows(published_environment, "location.jsonl", bind_store)
+    else:
+        _add_assistant_app(published_environment)
+        republish_rows(
+            published_environment, "merchant-catalog.jsonl",
+            lambda rows: sorted([*rows, {
+                "app_ids": ["chatgpt"], "category": "goods", "goods_id": "bot-pass",
+                "instant": True, "name": "助手会员", "price_fen": 1000,
+            }], key=lambda item: item["goods_id"]),
+        )
+    error = catalog_error(published_environment, "APP_ROLE_BINDING_INVALID")
+    assert error["reason"].startswith("Only function apps may bind actions or travel methods")
+
+
+@pytest.mark.parametrize("has_app,routing_patch,expected_reason", [
+    (False, b'digest = "reasoner"\nassistant = "reasoner"',
+     "model_routing must omit assistant settings when catalog has no assistant apps"),
+    (True, b'digest = "reasoner"',
+     "model_routing cannot resolve assistant profile for app 'chatgpt' and agent 1"),
+    (True, b'digest = "reasoner"\nassistant = "reasoner"\n\n[model_routing.assistant_apps]\nunknown_bot = "reasoner"',
+     "model_routing.assistant_apps references unknown assistant app_id: unknown_bot"),
+])
+def test_assistant_routing_mismatches_are_rejected_and_complete_routing_passes(
+    published_environment, has_app, routing_patch, expected_reason,
+):
+    """@brief 目录与 model_routing 的个人助手配置双向互锁：悬空配置、缺路由或未知 app_id 均报 RUN_CONFIG_INVALID；配齐即通过。"""
+    if has_app:
+        _add_assistant_app(published_environment)
+    config_path = published_environment / "config.toml"
+    original = config_path.read_bytes()
+    config_path.write_bytes(original.replace(b'digest = "reasoner"', routing_patch))
+    assert report(published_environment) == [{
+        "path": "config.toml", "code": "RUN_CONFIG_INVALID", "reason": expected_reason,
+    }]
+    if has_app:
+        config_path.write_bytes(
+            original.replace(b'digest = "reasoner"', b'digest = "reasoner"\nassistant = "reasoner"'),
+        )
+        assert accepted(published_environment)["valid"] is True

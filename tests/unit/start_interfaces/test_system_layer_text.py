@@ -10,13 +10,15 @@ import re
 from worldmock.agents.life_agent import life_tool_schema_sha256
 from worldmock.agents.prompt import life_prompt
 from worldmock.agents.prompt.life_prompt import (
+    ASSISTANT_SYSTEM_RULE,
     LIFE_SYSTEM_LAYER,
     TOOL_DESCRIPTIONS,
     life_prompt_sha256,
+    life_system_layer,
     system_message,
 )
 from worldmock.agents.prompt.prompt_schemas import LAYER_SCHEMAS, MEMORY_LAYER_SCHEMA, validate_layer
-from worldmock.state.interaction.requests import QUERY_MODELS
+from worldmock.state.interaction.requests import QUERY_MODELS, AskAssistantRequest
 from worldmock.state.planning.schedule import WAKE_TRIGGERS
 
 #: 系统层二十二条的逐字定稿，次序即下标。
@@ -204,21 +206,22 @@ def test_wake_sentence_names_every_wake_trigger():
 
 def test_retired_wording_is_gone_from_the_system_layers_and_tool_descriptions():
     """旧工具名、四个旧出行动作、名额的说法、旧睡眠与旧决策文字都不再出现；系统层与用途句也不提已删除的机制。"""
-    text = "".join(LIFE_SYSTEM_LAYER["rules"]) + "".join(TOOL_DESCRIPTIONS.values())
+    text = "".join(LIFE_SYSTEM_LAYER["rules"]) + ASSISTANT_SYSTEM_RULE + "".join(TOOL_DESCRIPTIONS.values())
     for retired in ("start_activity", "walk", "drive", "take_taxi", "take_bus", "名额",
                     "sleep 以本人家为目标且须在家", "睡眠期间只有睡够了才会请你决策", "睡眠要求没有其他活动",
                     "内容由环境选择，标题不是动作目标", "同一时刻会接着请你决策", "query_world", *_RETIRED_MECHANISMS):
         assert retired not in text, retired
 
 
-def test_tool_descriptions_are_the_eleven_purpose_sentences():
-    """用途句恰为十一个原生工具，次序固定；search_memory 的用途句与它的参数模型说明逐字相同。"""
+def test_tool_descriptions_are_the_twelve_purpose_sentences():
+    """用途句恰为十二个原生工具，次序固定；search_memory 与 ask_assistant 的用途句与各自参数模型说明逐字相同。"""
     assert list(TOOL_DESCRIPTIONS) == [
-        "start_main_activity", "start_side_activity", "search_world", "continue_activity",
+        "start_main_activity", "start_side_activity", "search_world", "ask_assistant", "continue_activity",
         "recall_task_summary", "report_status", "pause_activity", "conclude_activity",
         "revise_day_plan", "search_memory", "lookup_targets"]
     assert TOOL_DESCRIPTIONS["search_memory"] == "按类别和时间查自己过去的记忆，可以加关键词，不改变世界。"
     assert QUERY_MODELS["search_memory"].__doc__.strip() == "@brief " + TOOL_DESCRIPTIONS["search_memory"]
+    assert AskAssistantRequest.__doc__.strip() == "@brief " + TOOL_DESCRIPTIONS["ask_assistant"]
 
 
 def test_memory_rules_quote_existing_memory_layer_keys():
@@ -242,16 +245,24 @@ def test_prompt_fingerprint_is_recomputable_and_follows_the_sleep_rule(monkeypat
 
 
 def test_prompt_fingerprint_binds_only_the_life_system_layer_and_the_layer_schemas():
-    """提示指纹是只含 life 与 layer_schemas 两个键的模板的摘要。"""
+    """提示指纹是只含 life 与 layer_schemas 两个键的模板的摘要，并按是否有个人助手区分 22 条与 23 条系统层。"""
+    assert life_system_layer(False) == LIFE_SYSTEM_LAYER
+    with_assistant = life_system_layer(True)
+    assert with_assistant["rules"] == [*_RULES, ASSISTANT_SYSTEM_RULE] and len(with_assistant["rules"]) == 23
+    validate_layer(with_assistant)
     template = {"life": LIFE_SYSTEM_LAYER, "layer_schemas": LAYER_SCHEMAS}
     encoded = json.dumps(template, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
     assert life_prompt_sha256() == hashlib.sha256(encoded).hexdigest()
-    assert life_prompt_sha256() == "fe70f591357cf3418192d0098e4200f920ec835addbc8262cc501be8f161e19c"
+    assert life_prompt_sha256() == "3c5cba6fb09d48f27d5e3d3e274c8e15a876b2d94b02bd1abd07155511421a2d"
+    assert life_prompt_sha256(True) == "e690c30e2579ff72e10930713afb9a4e0cce3084624417f16e751c9d8c326ae9"
 
 
 def test_the_life_system_layer_bytes_and_the_tool_fingerprint_are_unchanged():
-    """生活决策 system 消息正文的摘要与十一个原生工具的工具指纹都与现行定稿相同。"""
+    """生活决策无助手默认模式的 system 消息正文摘要与 11 工具指纹不变，启用助手模式产出独立摘要与 12 工具指纹。"""
     content = system_message()["content"]
     assert hashlib.sha256(content.encode()).hexdigest() == (
         "f2ce4f2a0b6f22b12820d204bec1b71451470bcb0093bddd0df3b6df15b2ac45")
+    assert hashlib.sha256(system_message(True)["content"].encode()).hexdigest() == (
+        "8835c84258254f7ab8f834e3bfd31c8a2717d3b49f8fb0ab675a57843ab54710")
     assert life_tool_schema_sha256() == "2be1732fa26a3b8bc17cb1593b3aa2d8abe6b085742c5e305f415b46b80cb8eb"
+    assert life_tool_schema_sha256(True) == "e5c728962b4ea4929f6740365e971b52adf1f9ca8b9910fc4c8ef040417e6003"

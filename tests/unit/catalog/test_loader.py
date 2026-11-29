@@ -21,6 +21,7 @@ def test_catalog_is_deeply_immutable():
     with pytest.raises(TypeError):
         catalog.goods_by_store["home"] = ("invented",)
     assert isinstance(catalog.contents_by_app["bilibili"], tuple)
+    assert catalog.assistant_app_ids == () and isinstance(catalog.assistant_app_ids, tuple)
 
 
 def test_pure_catalog_loading_does_not_import_runtime_engine():
@@ -82,7 +83,7 @@ def small_catalog(directory, location_ids, declared=None):
             canonical_json({"a": a, "b": b, "length_m": meters}) + b"\n" for a, b, meters in declared))
     (directory / "manifest.json").write_bytes(canonical_json({
         "catalog_content_sha256": "0" * 64, "environment_id": "map-limit", "environment_version": "1",
-        "files": [], "format_version": 7, "rules_version": 7}) + b"\n")
+        "files": [], "format_version": 8, "rules_version": 8}) + b"\n")
     refresh_manifest_identity(directory)
     return directory
 

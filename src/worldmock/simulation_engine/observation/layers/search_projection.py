@@ -28,8 +28,8 @@ def search_details(snapshot: Mapping[str, Any], inputs: EnvironmentInputs) -> di
     app_name = None if app_id is None else inputs.catalog.apps[app_id].name
     scope = SCOPED if (answer.get("scoped") and app_name is not None) else ALL_ROUTES
     raw_goods = answer.get("goods_rows", ())
-    shown = [_public_goods(row) for row in raw_goods[:SEARCH_GOODS_LIMIT]]
-    places = [_public_place(row) for row in answer.get("place_rows", ())]
+    shown = [public_goods_row(row) for row in raw_goods[:SEARCH_GOODS_LIMIT]]
+    places = [public_place_row(row) for row in answer.get("place_rows", ())]
     result: dict[str, Any] = {
         "app": app_name,
         "scope": scope,
@@ -43,8 +43,8 @@ def search_details(snapshot: Mapping[str, Any], inputs: EnvironmentInputs) -> di
     return result
 
 
-def _public_goods(row: Mapping[str, Any]) -> dict[str, Any]:
-    """@brief 投影单件搜索命中商品的路线、商铺评分、费用、期望时刻与可买原因，不含内部身份。"""
+def public_goods_row(row: Mapping[str, Any]) -> dict[str, Any]:
+    """@brief 投影单件搜索或助手推荐商品的路线、商铺评分、费用、期望时刻与可买原因，不含内部身份。"""
     store = row.get("store")
     available = bool(row.get("available"))
     fee_fen = row.get("delivery_fee_fen")
@@ -66,8 +66,8 @@ def _public_goods(row: Mapping[str, Any]) -> dict[str, Any]:
     return item
 
 
-def _public_place(row: Mapping[str, Any]) -> dict[str, Any]:
-    """@brief 投影单个搜索命中地点的名称、时段数组、评分、可做项目与出行选项。"""
+def public_place_row(row: Mapping[str, Any]) -> dict[str, Any]:
+    """@brief 投影单个搜索或助手推荐地点的名称、时段数组、评分、可做项目与出行选项。"""
     raw_hours = row.get("opening_hours") if row.get("opening_hours") is not None else row.get("today_hours", ())
     if isinstance(raw_hours, str):
         hours = [part.strip() for part in raw_hours.split("、") if part.strip()] or ["今日休息"]

@@ -38,12 +38,13 @@ async def test_current_host_request_has_one_system_layer_and_six_user_layers(eng
     assert expand_tool_layer(user_layer(layers, "工具层")) == observation["tool_layer"]
     assert sorted(request) == sorted(REQUEST_KEYS)
     assert len(request["tools"]) == 11
-    from worldmock.agents.life_agent import _FULL_MODELS
-    assert set(_FULL_MODELS) == set(_NATIVE_TOOLS)
-    assert tuple(row["function"]["name"] for row in request["tools"]) == tuple(_FULL_MODELS)
+    from worldmock.agents.life_agent import _FULL_MODELS, _models_for_mode
+    hidden_models = _models_for_mode(False)
+    assert set(hidden_models) == set(_NATIVE_TOOLS) and len(_FULL_MODELS) == 12
+    assert tuple(row["function"]["name"] for row in request["tools"]) == tuple(hidden_models)
     schemas = {row["function"]["name"]: row for row in request["tools"]}
-    ordered = [schemas[name] for name in _FULL_MODELS]
-    assert life_tool_schema_sha256() == hashlib.sha256(canonical_json({"tool_schemas": ordered})).hexdigest()
+    ordered = [schemas[name] for name in hidden_models]
+    assert life_tool_schema_sha256(False) == hashlib.sha256(canonical_json({"tool_schemas": ordered})).hexdigest()
 
 
 @pytest.mark.asyncio
@@ -73,18 +74,20 @@ async def test_consecutive_fresh_requests_share_the_prefix_through_today(engine_
 
 @pytest.mark.parametrize("tool", _NATIVE_TOOLS)
 def test_tool_identity_covers_each_of_the_eleven_native_tool_descriptions(monkeypatch, tool):
-    """工具指纹恰好覆盖 11 个原生工具：改动其中任何一个的用途句都改变工具指纹，提示指纹不变；复原后两个指纹都能重算
+    """隐藏模式工具指纹恰好覆盖 11 个原生工具：改动其中任何一个的用途句都改变工具指纹，提示指纹不变；复原后两个指纹都能重算
     回原值。"""
     from worldmock.agents import life_agent
     from worldmock.agents.prompt import life_prompt
-    assert len(life_agent._FULL_MODELS) == 11 and tool in life_agent._FULL_MODELS
-    tools, prompt = life_tool_schema_sha256(), life_prompt_sha256()
+    hidden_models = life_agent._models_for_mode(False)
+    assert len(hidden_models) == 11 and tool in hidden_models
+    assert len(life_agent._FULL_MODELS) == 12 and "ask_assistant" in life_agent._FULL_MODELS
+    tools, prompt = life_tool_schema_sha256(False), life_prompt_sha256(False)
     assert life_agent.TOOL_DESCRIPTIONS is life_prompt.TOOL_DESCRIPTIONS
     with monkeypatch.context() as patch:
         patch.setitem(life_prompt.TOOL_DESCRIPTIONS, tool, life_prompt.TOOL_DESCRIPTIONS[tool] + "探针")
-        assert life_tool_schema_sha256() != tools
-        assert life_prompt_sha256() == prompt
-    assert (life_tool_schema_sha256(), life_prompt_sha256()) == (tools, prompt)
+        assert life_tool_schema_sha256(False) != tools
+        assert life_prompt_sha256(False) == prompt
+    assert (life_tool_schema_sha256(False), life_prompt_sha256(False)) == (tools, prompt)
 
 
 def test_prompt_identity_changes_when_system_layer_text_changes(monkeypatch):

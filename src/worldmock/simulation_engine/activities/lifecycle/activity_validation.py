@@ -8,6 +8,7 @@ from worldmock.foundation.errors import IntegrityError
 from worldmock.simulation_engine.activities.content.interact import RELIEF_PER_HOUR
 from worldmock.simulation_engine.activities.travel.travel import persisted_trip
 from worldmock.simulation_engine.commerce.purchase.order_apps import order_app_ids
+from worldmock.state.interaction.requests import ASSISTANT_PROMPT_MAX_CHARS
 from worldmock.state.world.kinds import ActivityKind
 from worldmock.state.world.world import WorldState
 
@@ -34,6 +35,8 @@ def _target_is_valid(activity, catalog, owners: Mapping) -> bool:
         return False
     if activity.kind == ActivityKind.SEARCH:
         return _search_target_is_valid(activity, catalog)
+    if activity.kind == ActivityKind.ASSISTANT:
+        return _assistant_target_is_valid(activity, catalog)
     if activity.kind != ActivityKind.INTERACT:
         return True
     data = activity.data
@@ -97,6 +100,35 @@ def _search_target_is_valid(activity, catalog) -> bool:
     if app_id is not None and app_id not in order_app_ids(catalog):
         return False
     return isinstance(data.get("scoped"), bool)
+
+
+def _assistant_target_is_valid(activity, catalog) -> bool:
+    """@brief 核对个人助手活动绑定的应用身份、会话标识、轮次号、提问与可选答案结构。"""
+    data = activity.data
+    if data.get("action") != "assistant" or data.get("app_id") not in catalog.assistant_app_ids:
+        return False
+    if not isinstance(data.get("thread_id"), str) or not data["thread_id"].strip():
+        return False
+    if type(data.get("thread_turn")) is not int or data["thread_turn"] < 1:
+        return False
+    if not isinstance(data.get("new_chat"), bool):
+        return False
+    prompt = data.get("prompt")
+    if not isinstance(prompt, str) or not 1 <= len(prompt.strip()) <= ASSISTANT_PROMPT_MAX_CHARS:
+        return False
+    accepted_id = data.get("accepted_event_id")
+    if "accepted_event_id" in data and (not isinstance(accepted_id, str) or not accepted_id):
+        return False
+    if "answer" not in data:
+        return True
+    answer = data["answer"]
+    return (
+        isinstance(answer, dict)
+        and isinstance(answer.get("reply"), str)
+        and bool(answer["reply"].strip())
+        and isinstance(answer.get("goods_rows"), list)
+        and isinstance(answer.get("place_rows"), list)
+    )
 
 
 def _travel_target_is_valid(activity, catalog) -> bool:

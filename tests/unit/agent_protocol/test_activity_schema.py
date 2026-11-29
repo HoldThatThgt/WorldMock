@@ -29,16 +29,18 @@ from worldmock.agents.life_agent import LifeAgent, person_inputs, validate_life_
 from worldmock.agents.prompt.life_prompt import TOOL_DESCRIPTIONS
 from worldmock.agents.protocol.agent_loop import LoopToolCall, validate_single_tool_call
 from worldmock.agents.protocol.life_feedback import ProtocolFeedback
+from worldmock.state.interaction.actions import ASSISTANT_TOOL
 from worldmock.state.interaction.requests import QUERY_MODELS, REQUEST_MODELS
 from worldmock.state.interaction.schema import deepseek_strict_schema
 
 
 _UNSUPPORTED_KEYS = {"oneOf", "minLength", "maxLength", "minItems", "maxItems", "default"}
-#: 稳定工具面的九件请求工具（两个开始工具、搜索与继续在先）；当日计划由零点后台任务 plan_day 生成，不是人物工具。
+#: 稳定工具面的十件请求工具（两个开始工具、搜索、个人助手与继续在先）；当日计划由零点后台任务 plan_day 生成，不是人物工具。
 _ACTION_TOOLS = {
     "start_main_activity",
     "start_side_activity",
     "search_world",
+    "ask_assistant",
     "continue_activity",
     "recall_task_summary",
     "report_status",
@@ -57,14 +59,14 @@ def _memory(text: str = "记住这一刻。", *, kind: str = "commitment") -> di
     return {"type": kind, "text": text, "importance": 0.5, "keywords": ["测试"]}
 
 
-def _agent() -> LifeAgent:
+def _agent(*, has_assistant: bool = False) -> LifeAgent:
     """用冻结测试夹具构造无状态人物适配器。"""
-    return LifeAgent(person_inputs(inputs().persona_by_id[1]))
+    return LifeAgent(person_inputs(inputs().persona_by_id[1], has_assistant=has_assistant))
 
 
-def _function(name: str) -> dict[str, Any]:
+def _function(name: str, *, has_assistant: bool = False) -> dict[str, Any]:
     """取得模型本轮真正可见的函数声明。"""
-    return next(item["function"] for item in _agent().turn_tools(16, False)
+    return next(item["function"] for item in _agent(has_assistant=has_assistant).turn_tools(16, False)
                 if item["function"]["name"] == name)
 
 
@@ -103,11 +105,11 @@ def _properties(schema: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
 
 
 def test_all_action_tools_use_closed_strict_schemas_from_one_model() -> None:
-    """全部八件请求工具采用同一请求模型，身份与执行参数不进工具面。"""
+    """全部十件请求工具采用同一请求模型，身份与执行参数不进工具面。"""
     assert set(REQUEST_MODELS) == _ACTION_TOOLS
-    assert list(REQUEST_MODELS)[:3] == [MAIN_TOOL, SIDE_TOOL, SEARCH_TOOL]
+    assert list(REQUEST_MODELS)[:4] == [MAIN_TOOL, SIDE_TOOL, SEARCH_TOOL, ASSISTANT_TOOL]
     for name, model in REQUEST_MODELS.items():
-        function = _function(name)
+        function = _function(name, has_assistant=True)
         schema = function["parameters"]
         assert function["strict"] is True
         Draft202012Validator.check_schema(schema)
@@ -285,10 +287,12 @@ def test_control_tool_fields_carry_format_and_source_descriptions(name: str) -> 
 
 
 def test_recall_uses_readable_activity_name_and_retired_world_tools_are_absent(engine_factory) -> None:
-    """回看绑定真实活动名称，旧消息、工作提交与闹钟工具不再提供。"""
+    """回看绑定真实活动名称，旧消息、工作提交与闹钟工具不再提供；未配个人助手时不暴露 ask_assistant，配置后为 12 工具。"""
     names = {entry["function"]["name"] for entry in _agent().turn_tools(16, False)}
-    assert {"start_activity", "submit_work", "send_message", "set_alarm", "finish"}.isdisjoint(names)
+    assert {"start_activity", "submit_work", "send_message", "set_alarm", "finish", ASSISTANT_TOOL}.isdisjoint(names)
     assert len(names) == 11 and {MAIN_TOOL, SIDE_TOOL, SEARCH_TOOL, "continue_activity", "lookup_targets"} <= names
+    with_assistant = {entry["function"]["name"] for entry in _agent(has_assistant=True).turn_tools(16, False)}
+    assert len(with_assistant) == 12 and with_assistant == names | {ASSISTANT_TOOL}
     recall = _function("recall_task_summary")["parameters"]
     assert set(recall["properties"]) == {"task_name"}
     _, active_name, sandbox = _with_active_rest(engine_factory)

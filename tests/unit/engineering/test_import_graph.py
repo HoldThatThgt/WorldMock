@@ -52,6 +52,7 @@ DELAYED_IMPORTS: dict[tuple[str, str, str], str] = {
     ('worldmock.resource_engine.catalog.models', 'Catalog.nearest_parcel_station', 'worldmock.resource_engine.registration.errors'): "按原调用时机延迟加载，保持输入纯加载边界",
     ('worldmock.runtime.framework.setup', 'creation_inputs', 'worldmock.configuration.persona.persona_card'): "按原调用时机延迟加载，保持输入纯加载边界",
     ('worldmock.runtime.framework.setup', 'creation_inputs', 'worldmock.configuration.persona.persona_text'): "按原调用时机延迟加载，保持输入纯加载边界",
+    ('worldmock.runtime.framework.setup', 'model_identity', 'worldmock.agents.assistant.assistant_prompt'): "按原调用时机延迟加载，保持输入纯加载边界",
     ('worldmock.runtime.framework.setup', 'model_identity', 'worldmock.agents.life_agent'): "按原调用时机延迟加载，保持输入纯加载边界",
     ('worldmock.runtime.framework.setup', 'model_identity', 'worldmock.agents.prompt.life_prompt'): "按原调用时机延迟加载，保持输入纯加载边界",
     ('worldmock.runtime.framework.setup', 'model_identity', 'worldmock.agents.search.search_prompt'): "按原调用时机延迟加载，保持输入纯加载边界",

@@ -50,7 +50,7 @@ function observation(balance, energy) {
     goal_bindings: [{task_name: '交纪要', intent_kind: '工作'}],
     home_location_id: 'home',
     interaction_bindings: [{object: '哔哩哔哩', kind: 'app', object_id: 'bilibili'}],
-    known_activity_actions: ['interact', 'travel', 'sleep', 'purchase', 'search'],
+    known_activity_actions: ['interact', 'travel', 'sleep', 'purchase', 'search', 'assistant'],
     location_id: 'home',
     locations: [{location_id: 'home', name: '家'}],
     memory_layer: {layer: '记忆层', 可查: {最早日期: '2026-01-05'}, 近三天: {饮食: [], 工作: [], 生活: []},
@@ -129,11 +129,20 @@ function identityRun() {
     event('environment_event', {kind: 'day_plan_generated', day_plan: {day_end: epoch + 86400, goals: [
       {intent_kind: '工作', goal: '交纪要', registered_at: epoch, remind_at: epoch + 7200}]}}),
     event('action_rejected', {error_code: 'ACTION_REQUEST_INVALID', reason: '所选的对象不在本轮列出的范围内'}),
+    event('model_request', {phase: 'request', call_id: 'call-e', attempt: 1, purpose: 'assistant_session',
+      request: {model: 'test-gpt-assistant', messages: [
+        {role: 'system', content: '你是人物手机上的个人助手应用 ChatGPT。'},
+        {role: 'user', content: '{"current_prompt":"午饭吃什么","prior_turns":[]}'}],
+      tools: [{type: 'function', function: {name: 'query_memories'}}]}},
+    {event_id: 'request-assistant', wakeup_id: 'wakeup-b', activity_id: 'ask-1'}),
+    event('model_response', {phase: 'response', call_id: 'call-e', purpose: 'assistant_session', request: null,
+      response: modelResponse('先看近期饮食记录。', {content: '推荐清淡午饭。'})},
+    {caused_by: ['request-assistant'], wakeup_id: 'wakeup-b', activity_id: 'ask-1'}),
     event('checkpoint_created', {checkpoint_id: 'cp-1'}, {agent_id: null}),
     event('run_ended', {end_time: epoch + 86400}, {agent_id: null, wall_elapsed_ms: 120000}),
     event('checkpoint_created', {checkpoint_id: 'cp-2'}, {agent_id: null}),
   ];
-  const world = {version: 26, agents: {1: {name: '陈曦'}, 2: {name: '李明'}},
+  const world = {version: 28, agents: {1: {name: '陈曦'}, 2: {name: '李明'}},
     accounts: {'agent:1': 118800, 'external:scenario': 1200},
     activities: [{activity_id: 'e-1', name: '看哔哩哔哩（1月5日 08:00 起）'}],
     sessions: {'session-1-0001': {session_id: 'session-1-0001', agent_id: 1, kind: 'stay', location_id: 'home',
@@ -307,10 +316,14 @@ test('every view shows the same output from the index as from full bodies on a c
     assert.equal(searchItem.sessionItems.length, 1);
     assert.equal((await app.run('ContextView.read(3)')).response.seq, 4);
     assert.equal((await app.run('ContextView.read(16)')).response.seq, 17);
+    const assistantItem = await app.run('ContextView.read(24)');
+    assert.equal(assistantItem.current.stage, 'assistant_session');
+    assert.equal(assistantItem.item.activity, 'ask-1');
+    assert.equal(assistantItem.response.seq, 25);
     assert.equal(JSON.parse(candidate.details)[2][0], '查看上下文');
     assert.ok(candidate.memory.includes('今天把纪要交了。'));
     assert.equal(warningSource(candidate.overview), 'run/manifest.json');
-    assert.equal(app.state.world.version, 26);
+    assert.equal(app.state.world.version, 28);
   } finally { app.close(); }
 });
 

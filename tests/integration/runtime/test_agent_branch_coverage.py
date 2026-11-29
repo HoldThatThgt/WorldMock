@@ -114,10 +114,11 @@ async def test_unknown_target_in_sandbox_is_rejected_and_retried_in_same_wakeup(
 
 
 def test_tool_surface_is_stable_across_observation_activities() -> None:
-    """全量 11 个原生工具整次运行保持稳定，私有身份不进 Schema；批次和请求校验只核对通用批次及参数结构。"""
-    _, models = _life_turn_tools(2, False)
-    functions = _functions(2, False)
-    assert set(REQUEST_MODELS) <= set(functions)
+    """隐藏模式 11 个原生工具（启用模式 12 个）整次运行保持稳定，私有身份不进 Schema；批次和请求校验只核对通用批次及参数结构。"""
+    _, models = _life_turn_tools(False)
+    functions = _functions(False)
+    assert set(REQUEST_MODELS) - {"ask_assistant"} <= set(functions)
+    assert set(REQUEST_MODELS) <= set(_functions(True))
     assert not {"purchase", "consume", "set_activity_state", "discover_places", "finish"} & set(functions)
     for call in (
         LoopToolCall(SIDE_TOOL, _WORK_CHOICE, "c1"),

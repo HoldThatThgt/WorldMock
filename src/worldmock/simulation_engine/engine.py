@@ -14,6 +14,7 @@ from worldmock.foundation.errors import IntegrityError, ProtocolError
 from worldmock.recording_engine.events.models import AssetRef, EventDraft
 from worldmock.recording_engine.storage.store import FootprintStore
 from worldmock.simulation_engine.actions.dispatcher import ActionHandlers
+from worldmock.simulation_engine.activities.assistant.assistant_context import AssistantContextView
 from worldmock.simulation_engine.activities.search.search_catalog import SearchCatalogView
 from worldmock.simulation_engine.commerce.purchase.storefront_runtime import StorefrontRuntime
 from worldmock.simulation_engine.decisions.merger import BarrierMerger
@@ -29,6 +30,9 @@ from worldmock.simulation_engine.world.world_setup import create_world, open_wor
 from worldmock.simulation_engine.world.world_updates import meal_windows_by_agent
 from worldmock.state.decisions.barrier import (
     AgentWakeupInput,
+    AssistantCommitReceipt,
+    AssistantSessionOutcome,
+    AssistantTaskSpec,
     BarrierCommitReceipt,
     SandboxOutcome,
     SearchCommitReceipt,
@@ -104,6 +108,14 @@ class LifeEngine:
     def complete_searches(self, outcomes: Sequence[SearchSessionOutcome]) -> SearchCommitReceipt:
         """@brief 按 Fact Guard 复核到期搜索成果、归因应用并恢复人物待唤醒状态。"""
         return self.barriers.complete_searches(outcomes)
+
+    def due_assistants(self) -> tuple[tuple[AssistantTaskSpec, AssistantContextView], ...]:
+        """@brief 返回所有达到计划终点的个人助手子任务及其多源只读上下文视图。"""
+        return self.barriers.due_assistants()
+
+    def complete_assistants(self, outcomes: Sequence[AssistantSessionOutcome]) -> AssistantCommitReceipt:
+        """@brief 按双重 Fact Guard 复核个人助手解答、更新会话滑窗并释放副槽位。"""
+        return self.barriers.complete_assistants(outcomes)
 
     def record_failed_evidence(self, agent_id: int, wakeup_id: str, drafts: Sequence[EventDraft]) -> None:
         """@brief 并发唤醒故障中止前补写未落盘的纯模型与唤醒证据。"""

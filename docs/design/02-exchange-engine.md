@@ -6,7 +6,7 @@
 每次提交保留实际限幅差额。人物账户 `agent:{agent_id}` 不得为负，`external:scenario` 为允许有符号余额的外部对手方（多数字人世界共有 N+1 个账户，N 为已加载人物数）。
 购买、交通费和回调支出从人物账户转到外部账户，回调收入反向转账。
 资金事实只在事件信封的 `resource_changes` 中记录，两个账户的资金变化严格守恒。
-固定规则常数随 `RULES_VERSION = 7`（`exchange_engine/definitions/constants.py`）绑定，由[资源引擎](03-resource-engine.md)在加载目录清单时核验。
+固定规则常数随 `exchange_engine/definitions/constants.py` 的 `RULES_VERSION` 绑定（当前版本号唯一维护在[资源引擎](03-resource-engine.md#resource-engine-环境目录文件)），由[资源引擎](03-resource-engine.md)在加载目录清单时核验。
 
 ```mermaid
 flowchart LR
@@ -35,7 +35,7 @@ flowchart LR
 | --- | --- |
 | 睡眠 | 0.95 |
 | 自带的步行 | 3.5 |
-| 购买、搜索（`ActivityKind.SEARCH`）、空闲 | 1.0 |
+| 购买、搜索（`ActivityKind.SEARCH`）、个人助手（`ActivityKind.ASSISTANT`）、空闲 | 1.0 |
 | idle、light、moderate、heavy | 1.0、1.5、2.0、5.0 |
 
 出行的体力消耗沿用内容的四个档位：数据集定义的出行方式取它声明的 `exertion` 档位，自带的步行固定为 3.5。
@@ -55,7 +55,7 @@ flowchart LR
 ## 放松与社交需要
 
 两项需要均限幅至 `[0, 1]`。清醒时放松需要每小时自然增加 0.08，社交需要每小时自然增长取对应人物声明的 `social_need_growth_per_hour`；
-共同区间只增加一次自然增长。睡眠冻结两项需要，暂停、购买与搜索（`ActivityKind.SEARCH`）没有内容缓解效果。
+共同区间只增加一次自然增长。睡眠冻结两项需要，暂停、购买、搜索（`ActivityKind.SEARCH`）与个人助手（`ActivityKind.ASSISTANT`）没有内容缓解效果。
 
 内容的 `relaxation_relief` 和 `social_relief` 独立使用 none、low、medium、high 档，
 对应每实际小时减少 0、0.10、0.30、0.50。并行内容效果相加，进度报告与重放不重复结算。

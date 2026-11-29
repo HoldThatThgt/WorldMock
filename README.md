@@ -32,9 +32,9 @@ WorldMock/
 │   ├── exchange_engine/        固定规则、分录与纯计算
 │   ├── simulation_engine/      世界、沙盒、屏障提交、活动、调度与观察
 │   ├── recording_engine/       事件、素材、认证质量报告与完整导出
-│   ├── state/                  共享状态、请求、结果、日会话、挂起载荷与字段判定
-│   ├── agents/                 人物提示、日会话连续上下文、通用循环、搜索子会话与记忆
-│   ├── configuration/          多人物输入、模型档案路由与模型元数据
+│   ├── state/                  共享状态、请求、结果、日会话、会话历史、挂起载荷与字段判定
+│   ├── agents/                 人物提示、日会话连续上下文、通用循环、搜索与个人助手子会话及记忆
+│   ├── configuration/          多人物输入、多维模型档案路由与模型元数据
 │   ├── runtime/                运行装配、时钟屏障宿主与运行生命周期
 │   └── foundation/             基础模型、文件、时间与序列化
 ├── tests/                      测试与人工最小环境；共享配置在 tests/conftest.py
@@ -68,7 +68,7 @@ Windows 可用 `py -3.12`，其他系统可用 `python3.12`。`--wheelhouse` 指
 ## 实验与数据
 
 环境根只含 `catalog/`、`personas/`（存放按文件名排列的一个或多个 `*.toml` 人物声明文件）与 `config.toml`，描述一个世界、一名或多名数字人和一次运行。
-`config.toml` 通过 `[models.*]` 与 `[model_routing]` 声明阶段及人物维度的异构模型路由（见[运行配置](docs/manual/runtime.md#runtime-编写-config-toml)）。
+`config.toml` 通过 `[models.*]` 与 `[model_routing]` 声明按阶段、个人助手应用与人物维度的异构模型路由（见[运行配置](docs/manual/runtime.md#runtime-编写-config-toml)）。
 目录使用清单、四份必需 JSONL 和按需放置的可选 JSONL（回调声明 `callbacks.jsonl`、两地距离与边限制声明 `map.jsonl`、出行方式 `travel-method.jsonl`）；
 分城地图由各城地点、声明的边与唯一运行种子在内存生成，发布包不包含生成的 `map.json`。
 完整格式和实际模型服务要求见[用户手册](docs/manual/README.md)。

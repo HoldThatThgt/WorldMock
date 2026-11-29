@@ -105,6 +105,43 @@ def test_model_registry_reuses_pools_resolves_overrides_and_caps_tokens() -> Non
 
     with pytest.raises(ValueError, match="Unknown model stage"):
         registry.resolve("reflection")  # type: ignore[arg-type]
+    with pytest.raises(IntegrityError, match="Unresolved assistant model binding"):
+        registry.resolve_assistant("chatgpt", 1)
+
+
+def test_model_registry_resolve_assistant_three_tier_priority_and_pool_sharing() -> None:
+    """resolve_assistant 按 人物覆盖 > assistant_apps[app_id] > routing.assistant 三级优先级解析并复用连接池。"""
+    raw = _sample_config_dict()
+    raw["models"]["claude_prof"] = {
+        **raw["models"]["fast_search"],
+        "requested_model": "claude-assistant-model",
+    }
+    raw["model_routing"]["assistant"] = "fast_search"
+    raw["model_routing"]["assistant_apps"] = {"claude": "claude_prof"}
+    raw["model_routing"]["agent_overrides"]["2"]["assistant"] = "reasoner"
+    config = RunConfig.model_validate(raw)
+    created: list[_FakeClient] = []
+    registry = ModelRegistry(
+        config, _build_metadata_map(config),
+        client_factory=lambda p: created.append(c := _FakeClient(p)) or c,
+    )
+    assert registry.resolve_assistant("chatgpt", 1).profile_id == "fast_search"
+    assert registry.resolve_assistant("claude", 1).profile_id == "claude_prof"
+    assert registry.resolve_assistant("claude", 2).profile_id == "reasoner"
+    assert registry.resolve_assistant("chatgpt", 2).profile_id == "reasoner"
+    assert registry.resolve_assistant("claude", 1).client is registry.resolve("action").client
+
+    only_app = copy.deepcopy(raw)
+    only_app["model_routing"]["assistant"] = None
+    only_app["model_routing"]["agent_overrides"] = {}
+    reg_only_app = ModelRegistry(
+        RunConfig.model_validate(only_app),
+        _build_metadata_map(RunConfig.model_validate(only_app)),
+        client_factory=_FakeClient,
+    )
+    assert reg_only_app.resolve_assistant("claude", 1).profile_id == "claude_prof"
+    with pytest.raises(IntegrityError, match="Unresolved assistant model binding for app 'chatgpt' and agent 1"):
+        reg_only_app.resolve_assistant("chatgpt", 1)
 
 
 def test_model_registry_pool_key_splits_on_retry_and_env_differences() -> None:

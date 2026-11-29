@@ -19,7 +19,7 @@ flowchart LR
 ```
 
 环境包根目录下允许的条目为严格闭集 `{"catalog", "personas", "config.toml"}`：根目录下存在旧式 `persona.toml` 或未知文件、或 `personas/` 下包含非 `.toml` 文件及子目录时均以 `ENVIRONMENT_STALE_FILE` 拒绝；出现符号链接时以 `ENVIRONMENT_IDENTITY_MISMATCH` 拒绝。
-`personas/*.toml` 的 `schema_version` 为严格整数 `3`，`config.toml` 的 `schema_version` 为严格整数 `4`；
+`personas/*.toml` 的 `schema_version` 为严格整数 `3`，`config.toml` 的 `schema_version` 为严格整数 `5`；
 写其他值的文件直接拒绝，没有读取旧格式的分支。所有声明文件都须采用 UTF-8 无 BOM、只用 LF。
 文件、编码、解析、类型、未知字段、范围与卡片文本超长的失败在创建世界和运行资产前拒绝。
 输入按原字节冻结 SHA-256（全员人物各自登记于 `persona_sha256s`），不规范化后计算。纯加载不请求生成模型、不创建资产。
@@ -103,7 +103,7 @@ flowchart LR
 
 | 字段 | 规则 |
 | --- | --- |
-| `schema_version` | 必填，严格整数 `4`；写其他值（含旧版 `3`）以 `RUN_CONFIG_INVALID` 拒绝，原因是 `schema_version: Input should be 4`，没有写时原因是 `schema_version is required` |
+| `schema_version` | 必填，严格整数 `5`；写其他值（含旧版 `4`）以 `RUN_CONFIG_INVALID` 拒绝，原因是 `schema_version: Input should be 5`，没有写时原因是 `schema_version is required` |
 | `seed` | 唯一严格整数种子，不限整数范围；所有随机流由它派生 |
 | `timezone` | 有效 IANA 时区 |
 | `start_time`、`stop_time` | TOML 原生带偏移日期时间；按自身偏移整点，偏移与时区一致，停止晚于开始 |
@@ -112,14 +112,27 @@ flowchart LR
 | `progress_report_interval_seconds` | 活动进展播报间隔 |
 | `calendar` | 现行特殊日期声明；不保留场景副本 |
 | `models` | 具名模型档非空字典 `[models.<profile_id>]`，见下节 |
-| `model_routing` | 四维阶段路由器 `[model_routing]` 与人物级覆盖表 `[model_routing.agent_overrides."<agent_id>"]`，见下节 |
+| `model_routing` | 多维阶段与应用路由器 `[model_routing]`（含可选 `assistant` 与 `[model_routing.assistant_apps]`）及人物级覆盖表 `[model_routing.agent_overrides."<agent_id>"]`，见下节 |
 
 彻底删除场景、环境钉、第二份目录路径、评估种子、`max_same_moment_decisions`、单一顶层 `model` 表，以及退役的商品轮转三项配置键（`candidate_presentation_limit`、`rotation_quota_ratio`、`rotation_stale_seconds`；`config.toml` 中出现上述字段直接以 `RUN_CONFIG_INVALID` 拒绝）。
 
 <a name="configuration-模型配置"></a>
 ## 模型配置与凭据
 
-模型身份、思考开关、输出预留、重试预算与回合预算按具名模型档集中定义在 `[models.<profile_id>]`（`ModelProfileConfig`），并通过 `[model_routing]`（`ModelRoutingConfig`）按 `action`、`search`、`plan_day`、`digest` 四个阶段与可选 `[model_routing.agent_overrides."<agent_id>"]`（`ModelStageOverride`）完成绑定。
+模型身份、思考开关、输出预留、重试预算与回合预算按具名模型档集中定义在 `[models.<profile_id>]`（`ModelProfileConfig`），并通过 `[model_routing]`（`ModelRoutingConfig`）按四个常驻必填阶段（`MODEL_STAGES = ("action", "search", "plan_day", "digest")`）、可选个人助手阶段及应用映射（`assistant`、`[model_routing.assistant_apps]`）与可选人物级覆盖表 `[model_routing.agent_overrides."<agent_id>"]`（`ModelStageOverride`，覆盖集合 `OVERRIDE_MODEL_STAGES = ("action", "search", "assistant", "plan_day", "digest")`）完成绑定。
+
+```mermaid
+flowchart TD
+    Start["加载 catalog 与 config.toml (schema_version = 5)"] --> HasApps{"catalog.assistant_app_ids 非空?"}
+    HasApps -->|"为空（隐藏模式）"| CheckOmit{"has_assistant_routing(model_routing) 为假?"}
+    CheckOmit -->|"否（残留 assistant / assistant_apps / agent_overrides.*.assistant）"| ErrDangling["报 RUN_CONFIG_INVALID：无个人助手环境禁止残留助手路由"]
+    CheckOmit -->|"是"| ValidHidden["准入通过：仅冻结 {action, search}"]
+    HasApps -->|"非空（启用模式）"| CheckKeys{"assistant_apps 键集包含于 assistant_app_ids?"}
+    CheckKeys -->|"否（含未知或非个人助手 app_id）"| ErrKey["报 RUN_CONFIG_INVALID：指明未知个人助手 app_id"]
+    CheckKeys -->|"是"| CheckPairs{"每位人物与每个个人助手 app_id 三级解析均命中 [models.*]?"}
+    CheckPairs -->|"否"| ErrMissing["报 RUN_CONFIG_INVALID：存在无法解析模型档的个人助手绑定"]
+    CheckPairs -->|"是"| ValidEnabled["准入通过：核验全部激活档案并冻结 {action, search, assistant}"]
+```
 
 | 模型类与位置 | 字段 | 必填或默认、范围 |
 | --- | --- | --- |
@@ -134,14 +147,25 @@ flowchart LR
 | `ModelProfileConfig` | `prompt_cache_key` | 默认 `false`，`strict=True` 下仅接受严格布尔值；为 `true` 时仅主循环 `action` 请求在 `extra_body` 内注入 `"prompt_cache_key": f"{run_id}:a{agent_id}:{local_date}"` |
 | `ModelProfileConfig` | `max_retries` | 默认 `0`，严格整数 `0–10`，可重试非传输服务拒绝；限流 429 用尽后停放重发 |
 | `ModelProfileConfig` | `transport_max_retries` | 默认 `3`，严格整数 `0–10`，连接、超时（含单次发送整次期限）与服务暂不可用；用尽后停放重发 |
-| `ModelProfileConfig` | `max_react_turns` | 默认 `16`，严格整数 `1–64`，单次主活动唤醒或单次搜索子会话最大模型回合预算 |
+| `ModelProfileConfig` | `max_react_turns` | 默认 `16`，严格整数 `1–64`，单次主活动唤醒、单次搜索子会话或单次个人助手子会话最大模型回合预算 |
 | `ModelProfileConfig` | `reflection_validation_max_retries` | 默认 `3`，严格整数 `0–5`，日、月、年回顾输出校验重试；用完时没通过的类记为 `null` 并列入 `fallback`，运行继续，不是运行故障 |
 | `ModelProfileConfig` | `day_plan_validation_max_retries` | 默认 `3`，严格整数 `0–5`，日计划输出校验重试 |
 | `ModelRoutingConfig` | `action`、`search`、`plan_day`、`digest` | 必填非空白字符串，各自指向 `[models.*]` 中的一个模型档键 |
+| `ModelRoutingConfig` | `assistant` | `str \| None = None`，个人助手阶段默认模型档键；目录无个人助手 app 时必须省略 |
+| `ModelRoutingConfig` | `assistant_apps` | 可选字典 `dict[str, str] = {}`，键为已登记个人助手 `app_id`，值为 `[models.*]` 模型档键；目录无个人助手 app 时必须为空 |
 | `ModelRoutingConfig` | `agent_overrides` | 可选字典，键必须为规范正整数字符串（如 `"2"`，满足 `key.isascii() and key.isdigit() and int(key) > 0 and str(int(key)) == key`）且对应存在的 `agent_id` |
-| `ModelStageOverride` | `action`、`search`、`plan_day`、`digest` | 各为 `str \| None = None`，至少提供一个非空配置段名称，覆写对应人物在该阶段的模型档 |
+| `ModelStageOverride` | `action`、`search`、`assistant`、`plan_day`、`digest` | 各为 `str \| None = None`，至少提供一个非空配置段名称，覆写对应人物在该阶段的模型档；目录无个人助手 app 时 `assistant` 必须省略 |
 
-`ModelProfileConfig` 与 `ModelRoutingConfig` 的键只有上表这些：人物卡片不经模型，没有给它用的校验预算，写 `persona_validation_max_retries` 就是未知字段；`model_routing` 与 `agent_overrides` 引用不存在的模型档或未登记人物时，均以 `RUN_CONFIG_INVALID` 拒绝。
+个人助手模型档案按 `resolve_assistant_profile_id(routing, app_id, agent_id)` 严格依以下三级优先级返回首个非空档案名：
+- **人物级覆盖**：`routing.agent_overrides.get(str(agent_id)).assistant`；
+- **应用级覆盖**：`routing.assistant_apps.get(app_id)`；
+- **阶段默认**：`routing.assistant`。
+
+`load_environment` 与 `validate_environment` 统一调用 `validate_assistant_routing(config, personas, catalog)` 执行双向准入交叉校验：
+- 当 `catalog.assistant_app_ids` 为空且 `has_assistant_routing(config.model_routing)` 为真（配置了非空 `assistant`、`assistant_apps` 或任一 `agent_overrides.*.assistant`）时，以 `RUN_CONFIG_INVALID` 拒绝（`model_routing must omit assistant settings when catalog has no assistant apps`），防止残留悬空配置；
+- 当 `catalog.assistant_app_ids` 非空时，`set(routing.assistant_apps) - set(catalog.assistant_app_ids)` 非空即报 `RUN_CONFIG_INVALID` 指明未知个人助手 `app_id`；随后对每位已加载人物与每个 `app_id in catalog.assistant_app_ids` 核验 `resolve_assistant_profile_id(routing, app_id, persona.agent_id) is not None`（若 `validate_environment` 中人物文件本身校验失败未产出人物列表，仍对每个 `app_id` 核验 `app_id in routing.assistant_apps or routing.assistant is not None` 以一次报齐配置错误），不满足时报 `RUN_CONFIG_INVALID`。
+
+`referenced_profile_ids(routing)` 按稳定顺序去重收集四项常驻阶段、非空 `routing.assistant`、按键排序的 `routing.assistant_apps` 值及按人物编号升序遍历 `OVERRIDE_MODEL_STAGES` 的全部非空覆盖档案名。`ModelProfileConfig` 与 `ModelRoutingConfig` 的键只有上表这些：人物卡片不经模型，没有给它用的校验预算，写 `persona_validation_max_retries` 就是未知字段；`referenced_profile_ids(routing)` 引用不存在的模型档或 `agent_overrides` 指向未登记人物时，均以 `RUN_CONFIG_INVALID` 拒绝。
 凭据值不进入文件、清单、提示或日志。两类服务重试由模型客户端的同一个发送循环计数，每次失败只消耗一类预算，计数内的
 退避：传输失败第 n 次（从 0 起）等 `2·2ⁿ` 秒；限流 429 只按 litellm 的 `RateLimitError` 类型判定，等 `2ⁿ` 秒、至多 60 秒，不短于服务给出的 `Retry-After`；其他普通失败计数内立即重发；错误文字不参与判定。
 
@@ -160,18 +184,18 @@ flowchart LR
 <a name="configuration-模型客户端"></a>
 ### 模型客户端与模型注册表
 
-模型通道由 [model_registry.py](../../src/worldmock/configuration/model) 提供的 `ModelRegistry` 与 `src/worldmock/configuration/model/model_client.py` 中的 `ModelClient` 共同承载，人物主唤醒、搜索子会话、零点计划与日/月/年回顾统一通过 `ModelRegistry.resolve(stage, agent_id)` 获取冻结 `ResolvedModelBinding(profile_id, profile, metadata, client, effective_max_tokens)`；构造与关闭时机见[运行装配与决策循环](10-runtime.md)「时钟屏障与并发唤醒循环」。
+模型通道由 [model_registry.py](../../src/worldmock/configuration/model) 提供的 `ModelRegistry` 与 `src/worldmock/configuration/model/model_client.py` 中的 `ModelClient` 共同承载：人物主唤醒、搜索子会话、零点计划与日/月/年回顾统一通过 `ModelRegistry.resolve(stage, agent_id)`（二维 `ModelStage = Literal["action", "search", "plan_day", "digest"]`）获取冻结 `ResolvedModelBinding(profile_id, profile, metadata, client, effective_max_tokens)`；个人助手子会话通过专用方法 `ModelRegistry.resolve_assistant(app_id, agent_id)` 按三级优先级解析返回 `ResolvedModelBinding`（未命中或不在已冻结绑定中时记录英文错误日志并抛 `IntegrityError`）；构造与关闭时机见[运行装配与决策循环](10-runtime.md)「时钟屏障与并发唤醒循环」。
 `ModelRegistry` 内部按 `(profile.base_url, profile.api_key_env, profile.max_retries, profile.transport_max_retries)` 键复用共享 `ModelClient` 连接池，并在运行结束或异常清理时通过 `async def close()` 统一关闭全部连接。
 `ModelClient` 直接调用 `litellm.acompletion`，不经 Router，也不用 litellm 的客户端缓存：构造时建一个 OpenAI SDK 异步网络客户端（SDK 重试 0 次、超时 300 秒），每次发送作为 `client=` 传入，关闭时关掉它。
 两类重试次数从对应的冻结 `StageProfileIdentity`（存于运行清单 `model_identity.profiles`）读取并在构造时校验，不是 `0–10` 的严格整数时以 `Model retry budgets must be integers in [0, 10]` 拒绝；请求里不带重试次数。
-它只接受键集合恰为 `model`、`messages`、`tools`、`tool_choice`、`max_tokens`、`extra_body` 的请求（`REQUEST_KEYS` 严格保持六键契约不变），不合时以 `Model request keys must be exactly model, messages, tools, tool_choice, max_tokens, extra_body` 拒绝、不发送；同一请求的每次重发参数逐值相同。当 `resolved.profile.prompt_cache_key` 为 `True` 时，仅主循环 `action` 请求在 `extra_body` 字典内注入 `"prompt_cache_key": f"{run_id}:a{agent_id}:{local_date}"`（与 `"thinking"` 并存于 `extra_body` 中）；`prompt_cache_key` 为 `False` 时不在 `extra_body` 写入该键；后台 `plan_day`、`memory_digest` 与搜索子会话 `search_session` 不注入 `prompt_cache_key`。
+它只接受键集合恰为 `model`、`messages`、`tools`、`tool_choice`、`max_tokens`、`extra_body` 的请求（`REQUEST_KEYS` 严格保持六键契约不变），不合时以 `Model request keys must be exactly model, messages, tools, tool_choice, max_tokens, extra_body` 拒绝、不发送；同一请求的每次重发参数逐值相同。当 `resolved.profile.prompt_cache_key` 为 `True` 时，仅主循环 `action` 请求在 `extra_body` 字典内注入 `"prompt_cache_key": f"{run_id}:a{agent_id}:{local_date}"`（与 `"thinking"` 并存于 `extra_body` 中）；`prompt_cache_key` 为 `False` 时不在 `extra_body` 写入该键；后台 `plan_day`、`memory_digest`、搜索子会话 `search_session` 与个人助手子会话 `assistant_session` 均不注入 `prompt_cache_key`。
 最终失败抛 `LLMDispatchError`，文字为 `Failed to get valid response after {N} attempts in {s:.1f} s. Last error type: {T}. Error chain: {chain}`，错误链只有类型名。
 `src` 里只有 `model_client.py` 导入 litellm；它在导入 litellm 之前把 `LITELLM_LOCAL_MODEL_COST_MAP` 设为 `True`，不联网拉取价目表；token 计数用的 `token_counter` 也经这个模块取得。`model_metadata.py` 与 `model_registry.py` 严格保持不反向导入 `litellm`。
 
 <a name="configuration-上下文核验"></a>
 ## 权威上下文核验
 
-只读取实际服务元数据，针对被 `model_routing`（含 `agent_overrides`）实际引用的每个模型档分别按 `requested_model` 精确匹配唯一 `data[].id`，要求严格正整数
+只读取实际服务元数据，针对 `referenced_profile_ids(model_routing)`（涵盖常驻四阶段、`assistant`、`assistant_apps` 与 `agent_overrides`）实际引用的每个模型档分别按 `requested_model` 精确匹配唯一 `data[].id`，要求严格正整数
 `context_window` 与 `max_output_tokens`。总容量不得低于模型档声明的 `context_window`，输出上限不得超过总容量。
 元数据缺失、身份不存在或能力不足直接失败（`_config_reason` 对 `("models", profile_id, ...)` 等路径生成精确字段错误并报 `RUN_CONFIG_INVALID`），不使用社区表、静态模型表或估算。
 接口位于 `model_metadata.py`，token 计数用 litellm 的 `token_counter`，经模型客户端模块取得。
@@ -218,13 +242,14 @@ flowchart LR
 | 支付段时长 | `payment-duration:{action_id}:{payment_order_key}`，每张订单十至二十整数秒，在内容 app 里直付也抽；只有到店订单抽到直付时为零，不抽取 |
 | 购买功能 app | `function-app:{action_id}:{payment_order_key}`，每张订单抽一次，排序候选与唯一 null 等概率选择 |
 | 出行功能 app | `function-app:{activity_id}`，候选是绑定了这次出行方式的功能 app 按身份升序，等概率选择，不增加 null；没有候选就没有导航记录 |
-| 导航回到前台 | `navigation-return:{travel_activity_id}:{side_activity_id}`，路上一项副槽位活动停止执行时抽一位，抽到 1 导航回到前台；每项副槽位活动一个键，没有导航候选的出行不抽 |
+| 导航回到前台 | `navigation-return:{travel_activity_id}:{side_activity_id}`，路上一项副槽位活动（含用内容 app、线上购买或个人助手咨询）停止执行时抽一位，抽到 1 导航回到前台；每项副槽位活动一个键，没有导航候选的出行不抽 |
 | 下单 app | 只在人物的意向用不上时取。店铺商品选中的店没有登记意向 app 时用 `order-app:{store_id}:{local_date}`，同一家店同一本地日抽到同一个 app；绑定在 app 上的商品在意向 app 不在商品登记的 app 之内时用 `order-app:{goods_id}:courier:{local_date}`。意向用得上时下单 app 就是意向 app，不抽取 |
 | 快递天数 | `courier-days:{goods_id}:{app_id}:{local_date}`，二、三、四、五天等概率；`app_id` 是最终的下单 app，意向用得上时就是意向 app |
 | 快递费 | `courier-fee:{goods_id}:{app_id}`，零或五百分等概率，跨日期稳定；`app_id` 是最终的下单 app，意向用得上时就是意向 app |
 | 到手商品的品质 | `goods-quality:{order_id}`，每份到店或外卖商品在首次真实收货时取一次流，用标准库的 `Random.gauss` 抽样。分档见[交换引擎](02-exchange-engine.md)「收货与费用」 |
 | 搜索时长 | `search-duration:{action_id}`，`action_id` 是开始这次 `search_world` 搜索的那条动作；一百八十至四百二十整数秒（`180` 至 `420`，两端都能取到），受理时抽一次，恢复和重放读活动上的值 |
 | 搜索默认下单 app 归属 | `search-app:{action_id}`；仅当开始时 `prefer` 为空或未匹配到开放下单 app（`data.app_id` 为 `None`）、且完成结算 `complete_searches` 返回的 `goods_rows` 中也不存在可下单 `selling_app_id` 众数时，从当前范围可用下单应用按 `app_id` 升序确定性抽取用于 `app_use` 归属；命中 `prefer` 或存在众数时不抽 |
+| 个人助手时长 | `assistant-duration:{action_id}`，`action_id` 是开始这次 `ask_assistant` 咨询的那条动作；六十至二百四十整数秒（`60` 至 `240`，两端都能取到），受理时抽一次，恢复和重放读活动上的值；个人助手会话身份 `assistant-thread:{agent_id}:{app_id}:{now}:{seq}` 为确定性构造，不抽取随机流 |
 | 内容选择 | `{activity_id}:{draw_index}`，只用于内容 app：打开时 `draw_index` 为 0；一次 app 使用每自动接续一条加一，接下一集或另一部系列不抽，接一条没看过的独立内容时用加一后的键抽一次；在地点点名内容单元不抽随机数 |
 | 回调链 | `callback:{rule_id}:{anchor}:{step_index}`，步骤下标从零开始 |
 

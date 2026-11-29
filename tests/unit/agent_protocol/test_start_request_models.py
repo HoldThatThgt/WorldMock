@@ -15,11 +15,12 @@ from worldmock.exchange_engine.conditions.activity_rules import (
     SIDE_ACTIVITY_ACTIONS,
     activity_slot,
 )
-from worldmock.state.interaction.actions import BOUNDARY_TOOLS, SEARCH_TOOL, START_TOOLS
+from worldmock.state.interaction.actions import ASSISTANT_TOOL, BOUNDARY_TOOLS, SEARCH_TOOL, START_TOOLS
 from worldmock.state.interaction.requests import (
     QUERY_MODELS,
     REQUEST_MODELS,
     ActionRequest,
+    AskAssistantRequest,
     ContinueActivityRequest,
     LookupTargetsRequest,
     SearchWorldRequest,
@@ -71,19 +72,22 @@ def _report(model, tool: str, arguments) -> list[tuple]:
 
 
 def test_action_closed_sets_and_start_tools_are_declared_once():
-    """动作闭集、两个开始工具与搜索启动工具按顺序声明在请求模型字典最前。"""
-    assert ACTIVITY_ACTIONS == ("travel", "purchase", "sleep", "interact", "search")
-    assert APP_BOUND_ACTIONS == ("interact", "search")
+    """动作闭集、两个开始工具、搜索启动工具与个人助手工具按顺序声明在请求模型字典最前。"""
+    assert ACTIVITY_ACTIONS == ("travel", "purchase", "sleep", "interact", "search", "assistant")
+    assert APP_BOUND_ACTIONS == ("interact", "search", "assistant")
     assert MAIN_ACTIVITY_ACTIONS == ("travel", "interact", "sleep")
     assert SIDE_ACTIVITY_ACTIONS == ("purchase", "interact")
     assert START_TOOLS == ("start_main_activity", "start_side_activity")
     assert SEARCH_TOOL == "search_world"
-    assert BOUNDARY_TOOLS == (*START_TOOLS, SEARCH_TOOL, "continue_activity")
-    assert list(REQUEST_MODELS) == [*START_TOOLS, SEARCH_TOOL, "continue_activity", "recall_task_summary",
-                                    "report_status", "pause_activity", "conclude_activity", "revise_day_plan"]
+    assert ASSISTANT_TOOL == "ask_assistant"
+    assert BOUNDARY_TOOLS == (*START_TOOLS, SEARCH_TOOL, ASSISTANT_TOOL, "continue_activity")
+    assert list(REQUEST_MODELS) == [*START_TOOLS, SEARCH_TOOL, ASSISTANT_TOOL, "continue_activity",
+                                    "recall_task_summary", "report_status", "pause_activity",
+                                    "conclude_activity", "revise_day_plan"]
     assert REQUEST_MODELS["start_main_activity"] is StartMainActivityRequest
     assert REQUEST_MODELS["start_side_activity"] is StartSideActivityRequest
     assert REQUEST_MODELS["search_world"] is SearchWorldRequest
+    assert REQUEST_MODELS["ask_assistant"] is AskAssistantRequest
     assert REQUEST_MODELS["continue_activity"] is ContinueActivityRequest
     assert QUERY_MODELS["lookup_targets"] is LookupTargetsRequest
     assert "start_activity" not in REQUEST_MODELS
@@ -92,10 +96,10 @@ def test_action_closed_sets_and_start_tools_are_declared_once():
 @pytest.mark.parametrize("action,app_id,slot", [
     ("travel", None, "first"), ("sleep", None, "first"), ("interact", None, "first"),
     ("purchase", None, "second"), ("interact", "bilibili", "second"), ("search", None, "second"),
-    ("search", "meituan", "second"),
+    ("search", "meituan", "second"), ("assistant", None, "second"), ("assistant", "chatgpt", "second"),
 ])
 def test_slot_is_given_by_the_action_and_the_content_app(action, app_id, slot):
-    """出行、睡眠和在地点做事占槽位 1，购买、搜索和用内容 app 占槽位 2，搜索不论有没有 app 都占槽位 2。"""
+    """出行、睡眠和在地点做事占槽位 1，购买、搜索、个人助手和用内容 app 占槽位 2。"""
     assert activity_slot(action, app_id) == slot
 
 

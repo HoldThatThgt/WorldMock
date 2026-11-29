@@ -15,6 +15,7 @@ from worldmock.configuration.inputs.models import (
     ModelRoutingConfig,
     RunConfig,
     referenced_profile_ids,
+    resolve_assistant_profile_id,
 )
 from worldmock.configuration.model.model_client import ModelClient
 from worldmock.configuration.model.model_metadata import credential_value, verify_active_credentials
@@ -30,10 +31,15 @@ _PoolKey = tuple[str, str, int, int]
 class ResolvedModelBinding:
     """@brief 按阶段与人物解析出的冻结模型绑定与有效输出上限。"""
 
+    #: 命中的模型档名称。
     profile_id: str
+    #: 冻结的模型档配置。
     profile: ModelProfileConfig
+    #: 已核验的模型服务容量元数据。
     metadata: ModelMetadata
+    #: 共享连接池的底层模型客户端。
     client: ModelClient
+    #: 实际请求使用的输出令牌上限。
     effective_max_tokens: int
 
 
@@ -90,6 +96,18 @@ class ModelRegistry:
                 stage_profile = getattr(override, stage)
                 if stage_profile is not None:
                     profile_id = stage_profile
+        return self._bindings[profile_id]
+
+    def resolve_assistant(self, app_id: str, agent_id: int) -> ResolvedModelBinding:
+        """@brief 按个人助手应用标识与人物编号三级优先级解析对应模型绑定。"""
+        profile_id = resolve_assistant_profile_id(self._routing, app_id, agent_id)
+        if profile_id is None or profile_id not in self._bindings:
+            _LOGGER.error(
+                "Unresolved assistant model binding for app %r and agent %d", app_id, agent_id,
+            )
+            raise IntegrityError(
+                f"Unresolved assistant model binding for app {app_id!r} and agent {agent_id}"
+            )
         return self._bindings[profile_id]
 
     async def close(self) -> None:

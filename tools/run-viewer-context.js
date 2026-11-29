@@ -42,7 +42,7 @@ const ViewerContext = {};
         + 'src/worldmock/simulation_engine/observation/memory/',
       fill: '环境从已提交事件与回顾事件派生「可查」「近三天」「今天」三部分，并在日内 Compaction 重建时附带可选「折叠摘要」。',
       steps: [
-        ['今天', '今天的每次唤醒一条（同日 search_world 挂起与恢复按 wakeup_id 归并），提交后从下一次唤醒起可见；'
+        ['今天', '今天的每次唤醒一条（同日 search_world / ask_assistant 挂起与恢复按 wakeup_id 归并），提交后从下一次唤醒起可见；'
           + '每条「核验」与「自述」合计至多 120 字，全文用 search_memory 查「今天」。'],
         ['近三天', '过了零点，模型把前一天每类的条目整理成一段回顾；饮食和生活取最近三天，工作取最近三个有工作的日子；'
           + '整理不出时这一格写「未整理」，那天没有这类事时这一格省略。'],
@@ -80,10 +80,10 @@ const ViewerContext = {};
     progress: {
       label: '进度层', source: 'src/worldmock/simulation_engine/observation/layers/progress_layer.py · progress_view',
       fill: '此刻还没了结的事：进行中或待收尾的本人活动带开始记录和最新结果，上次唤醒之后新到的结果、配送、app 推送与提醒，'
-        + '这段停留或路程里已经做完的搜索及其答案，以及今天被拒绝的请求，按发生时刻排列。',
+        + '这段停留或路程里已经做完的搜索及其答案、个人助手咨询及其答复，以及今天被拒绝的请求，按发生时刻排列。',
       steps: [
         ['已发布界', '下界是上一次唤醒的提交，且不早于本地零点；在它之前已经了结的事在记忆层「今天」里。'],
-        ['带入记录', '进行中或待收尾的本人活动和这段停留里做完的搜索照样带入；出发后搜索答案离开进度层，进条目全文的「当时查到」。'],
+        ['带入记录', '进行中或待收尾的本人活动和这段停留或路程里做完的搜索、个人助手咨询照样带入；离开会话后进入条目全文的「当时查到」与「当时咨询」。'],
         ['事务记录', '事务提醒到点（errand_reminder）与环境确认办成（errand_completed）两种记录只写事务名称，'
           + '由人物可见的事务事件派生；办成同时在记忆层「今天」的核验里写成「办成「事务名」」。'],
         ['容量折叠', '超过容量时把连续的未受保护记录折叠为 condensed；受保护记录不变。'],
@@ -91,12 +91,12 @@ const ViewerContext = {};
     },
     tools: {
       label: '工具定义', source: 'src/worldmock/agents/life_agent.py · 原生工具；src/worldmock/agents/prompt/life_prompt.py · TOOL_DESCRIPTIONS',
-      fill: '八个世界请求工具（两个开始工具、continue_activity、search_world、三个活动控制工具与计划修订）、'
-        + '一个只读参数检索工具（lookup_targets）、一个回看工具（recall_task_summary）与一个记忆检索工具（search_memory），'
-        + '共十一个，严格参数结构，整次运行字节相同。',
+      fill: '未配置个人助手应用时含八个世界请求工具（两个开始工具、continue_activity、search_world、三个活动控制工具与计划修订）、'
+        + 'lookup_targets、recall_task_summary 与 search_memory 共十一个；配置个人助手应用时加入 ask_assistant 共十二个，'
+        + '严格参数结构，整次运行字节相同。',
       steps: [
-        ['稳定工具面', '不再按观察绑定枚举，名称在宿主本地按私有绑定校验。'],
-        ['全回合恒定', '所有决策回合与截断重试保持全部十一个工具定义与恒定思考开关，不删减只读工具以保护前缀缓存。'],
+        ['稳定工具面', '不再按观察绑定枚举，名称在宿主本地按私有绑定校验；ask_assistant 仅由环境目录是否存在 role=assistant 应用决定显隐。'],
+        ['全回合恒定', '同一运行的所有决策回合与截断重试保持恒定工具定义（十一或十二个）与恒定思考开关，不删减只读工具以保护前缀缓存。'],
         ['按需检索', 'lookup_targets 为零耗时、零足迹分页检索，结果只对当前周期工具层生效。'],
         ['检索上限', '一次唤醒至多查三次记忆，第四次返回 MEMORY_SEARCH_LIMIT。'],
         ['计量口径', '未提供 tools 与显式 tools: [] 分别保留；工具参数和描述均可查看。'],
@@ -104,10 +104,10 @@ const ViewerContext = {};
     },
     message: {
       label: '日会话追加消息', source: 'src/worldmock/agents/protocol/agent_loop.py · AgentLoop.run；src/worldmock/agents/life_agent.py · decide_wakeup',
-      fill: '同一自然日内延续同一日会话前缀：包含各唤醒的 assistant 调用、role=tool 边界与内部工具差量消息，以及搜索挂起恢复与 Compaction 后的完整尾部消息。',
+      fill: '同一自然日内延续同一日会话前缀：包含各唤醒的 assistant 调用、role=tool 边界与内部工具差量消息，以及搜索或个人助手挂起恢复与 Compaction 后的完整尾部消息。',
       steps: [
         ['工具差量', '同日后续唤醒以 role=tool 消息追加 result、boundary 与五层精细 changes，不插入第二条 user 消息。'],
-        ['挂起与恢复', 'search_world 在沙盒挂起，待 LLM Search Session 完成后带着 Fact Guard 核验结果恢复同一上下文继续决策。'],
+        ['挂起与恢复', 'search_world 与 ask_assistant 在沙盒挂起，待子会话完成后带着 Fact Guard 核验结果恢复同一上下文继续决策。'],
         ['持续开始', '登记持续开始世界请求即结束本次唤醒沙盒，保留 pending_boundary_calls。'],
         ['未知格式', '不符合七层合同的消息不做分段，完整正文仍可查看。'],
       ],
@@ -120,6 +120,18 @@ const ViewerContext = {};
       steps: [
         ['隔离轨迹', '以 purpose=search_session 与 activity_id 归属到对应搜索活动，不进入主循环记忆与提示。'],
         ['事实守卫', 'submit_search_results 只提交已核验商品与地点 ID 及 summary，价格、运费与评分由 Fact Guard 确定性注入。'],
+      ],
+    },
+    assistant_session: {
+      label: '个人助手子会话',
+      source: 'src/worldmock/agents/assistant/assistant_session.py · AssistantSessionRunner；'
+        + 'src/worldmock/simulation_engine/activities/assistant/assistant_context.py',
+      fill: '由 ask_assistant 触发并在到期时按所选应用路由模型运行于隔离上下文，经 query_memories、query_footprints、'
+        + 'search_goods、inspect_goods_offers、search_places 与 submit_assistant_reply 多轮只读检索真实状态与目录。',
+      steps: [
+        ['多源检索', '经只读记忆、近期足迹与同城目录工具检索真实世界事实，最后由 submit_assistant_reply 提交正文及推荐商品/地点身份。'],
+        ['隔离轨迹', '以 purpose=assistant_session 与 activity_id 归属到对应个人助手活动，跨唤醒与跨午夜保留至多十二轮本应用对话滑窗。'],
+        ['事实守卫', 'submit_assistant_reply 校验引用商品与地点 ID 均出自本轮检索白名单且 reply 不含十六进制内部标识，完成后按当刻世界状态投影核验卡片。'],
       ],
     },
     digest: {
@@ -180,9 +192,10 @@ const ViewerContext = {};
     return isObject(layer) && layer.layer === '系统层' && layer.role === LIFE_ROLE;
   }
 
-  /** @brief 按 purpose 与当前系统层 JSON + 工具数组识别调用阶段（选择动作、搜索子会话、其他调用）。 */
+  /** @brief 按 purpose 与当前系统层 JSON + 工具数组识别调用阶段（选择动作、搜索子会话、个人助手子会话、其他调用）。 */
   function classify(request, purpose) {
     if (purpose === 'search_session') return {stage: 'search_session', label: '搜索子会话'};
+    if (purpose === 'assistant_session') return {stage: 'assistant_session', label: '个人助手子会话'};
     if (lifeSystem(request) && Array.isArray(request.tools)) return {stage: 'action', label: '选择动作'};
     return {stage: 'other', label: purpose ? `其他调用·${purpose}` : '其他调用·未解析'};
   }
@@ -252,13 +265,13 @@ const ViewerContext = {};
     return [makeBlock('message', messageText(message), index, message?.role, '未解析 · 完整消息')];
   }
 
-  /** @brief 首个 user 之外的消息整条展示；行动请求与搜索子会话的首条 system 对应各自规则。 */
+  /** @brief 首个 user 之外的消息整条展示；行动请求、搜索子会话与个人助手子会话的首条 system 对应各自规则。 */
   function wholeMessage(message, index, stage) {
     const role = message?.role;
     const key = role === 'system' ? 'system' : 'message';
     const label = role === 'system' ? LABELS.system : `${role || '未知角色'} · 完整消息`;
     const block = makeBlock(key, messageText(message), index, role, label);
-    if (stage === 'search_session') block.rule = index === 0 ? 'search_session' : 'message';
+    if (stage === 'search_session' || stage === 'assistant_session') block.rule = index === 0 ? stage : 'message';
     else if (stage !== 'action' || (role === 'system' && index !== 0)) block.rule = null;
     if (role === 'system' && block.rule === null) {
       block.label = '系统消息';
@@ -266,9 +279,9 @@ const ViewerContext = {};
     return block;
   }
 
-  /** @brief 行动请求的首个 user 按六层切片；搜索子会话与其余轮次消息完整保留。 */
+  /** @brief 行动请求的首个 user 按六层切片；搜索子会话、个人助手子会话与其余轮次消息完整保留。 */
   function parseMessage(message, index, context) {
-    if (index !== context.firstUser || context.stage === 'search_session') {
+    if (index !== context.firstUser || context.stage === 'search_session' || context.stage === 'assistant_session') {
       return [wholeMessage(message, index, context.stage)];
     }
     if (context.stage === 'other') {
@@ -314,9 +327,9 @@ const ViewerContext = {};
   }
 
   /* 动作的中文名，查看器只有这一张：工具层下钻的标签和页面的动作请求行都用它。interact 按所在分组的类别取词，
-   * 用内容 app（类别 app）是「使用」，在地点做事（类别 location）是「做」。工具层没有搜索的行，search 只用于搜索动作请求与活动渲染。 */
+   * 用内容 app（类别 app）是「使用」，在地点做事（类别 location）是「做」。search 与 assistant 用于动作请求与活动渲染。 */
   const ACTION_WORDS = {interact: {app: '使用', location: '做'}, travel: '出行', sleep: '睡觉', purchase: '购买',
-    search: '搜索'};
+    search: '搜索', assistant: '咨询'};
 
   /** @brief 动作在某个目标类别下的中文名；表里没有的动作或类别照原值显示。 */
   function actionWord(action, kind) {

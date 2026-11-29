@@ -222,9 +222,10 @@ def _catalog_view(directory: Path, manifest: CatalogManifest, rows: dict, publis
     indexed = {name: MappingProxyType({getattr(row, key): row for row in rows[name]}) for name, key in (
         ("apps", "app_id"), ("locations", "location_id"), ("goods", "goods_id"), ("contents", "content_id"),
         ("travel_methods", "travel_method_id"), ("callback_states", "state"), ("callback_rules", "rule_id"))}
+    assistant_app_ids = tuple(a.app_id for a in rows["apps"] if a.role == "assistant")
     return Catalog(manifest=manifest, source_dir=directory, map_data=published,
                    map_sha256=hashlib.sha256(map_bytes(published)).hexdigest(), graph=graph,
-                   **indexed, **_indexes(rows))
+                   assistant_app_ids=assistant_app_ids, **indexed, **_indexes(rows))
 
 
 def _indexes(rows: dict) -> dict:

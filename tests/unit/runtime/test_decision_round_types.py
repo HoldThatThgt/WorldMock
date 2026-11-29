@@ -14,7 +14,13 @@ from worldmock.state.decisions import results as decision_results
 from worldmock.state.decisions import round as decision_round
 from worldmock.state.decisions import state as decision_state
 from worldmock.state.decisions.barrier import (
+    MAX_ASSISTANT_THREAD_TURNS,
     AgentWakeupInput,
+    AssistantCommitReceipt,
+    AssistantSessionOutcome,
+    AssistantTaskSpec,
+    AssistantThreadState,
+    AssistantTurnRecord,
     BarrierCommitReceipt,
     DaySessionState,
     SandboxOutcome,
@@ -43,12 +49,13 @@ def _state(**updates) -> SchedulingState:
     return SchedulingState(**values)
 
 
-def _suspended() -> SuspendedLoopState:
+def _suspended(kind: str = "search") -> SuspendedLoopState:
     return SuspendedLoopState(
+        kind=kind,
         wakeup_id="wake-1",
         action_id="act-1",
         activity_id="activity-1",
-        pending_tool_call_id="call-search-1",
+        pending_tool_call_id=f"call-{kind}-1",
         turn_used=2,
         memory_search_count=1,
         accepted_action_ids=("act-1",),
@@ -134,6 +141,7 @@ def test_round_module_and_retired_continuation_types_are_clean() -> None:
     assert not hasattr(world_kinds, "SameMomentStage")
     assert not hasattr(world_agent, "SameMomentStage")
     assert world_kinds.ActivityKind.SEARCH == "search"
+    assert world_kinds.ActivityKind.ASSISTANT == "assistant"
 
 
 def test_scheduling_state_requires_future_boundary_and_unique_agents() -> None:
@@ -169,18 +177,23 @@ def test_scheduling_state_rejects_each_invalid_field_with_its_text(build, text) 
 
 
 def test_barrier_dtos_and_resume_validation() -> None:
-    """屏障、沙盒与搜索会话边界载荷全部冻结且校验严格，退役字段彻底删除。"""
+    """屏障、沙盒、搜索与个人助手会话边界载荷全部冻结且校验严格，退役字段彻底删除。"""
     assert set(barrier.__all__) == {
-        "AgentWakeupInput", "BarrierCommitReceipt", "DaySessionState", "SandboxOutcome", "SearchCommitReceipt",
-        "SearchSessionOutcome", "SearchTaskSpec", "StateModel", "SuspendedLoopState", "ToolDispatchResult",
+        "AgentWakeupInput", "AssistantCommitReceipt", "AssistantSessionOutcome", "AssistantTaskSpec",
+        "AssistantThreadState", "AssistantTurnRecord", "BarrierCommitReceipt", "DaySessionState",
+        "MAX_ASSISTANT_THREAD_TURNS", "SandboxOutcome", "SearchCommitReceipt", "SearchSessionOutcome",
+        "SearchTaskSpec", "StateModel", "SuspendedLoopState", "ToolDispatchResult",
     }
-    assert WORLD_SCHEMA_VERSION == 18
+    assert WORLD_SCHEMA_VERSION == 19
+    assert MAX_ASSISTANT_THREAD_TURNS == 12
     assert "presentation_state" not in WorldState.model_fields
     assert "pending_presentation" not in AgentWakeupInput.model_fields
+    assert "search_result_payload" not in AgentWakeupInput.model_fields
     assert "pending_presentation" not in SandboxOutcome.model_fields
     assert not {"base_layers", "messages"} & set(SuspendedLoopState.model_fields)
 
-    suspended = _suspended()
+    suspended = _suspended("search")
+    suspended_assistant = _suspended("assistant")
     session = _day_session()
     assert suspended.pending_tool_call_id == "call-search-1"
     regular = AgentWakeupInput(
@@ -190,21 +203,66 @@ def test_barrier_dtos_and_resume_validation() -> None:
         settled_day_events=({"event_seq": 1, "kind": "action_result"},),
     )
     assert issubclass(AgentWakeupInput, StateModel)
-    assert regular.suspended_loop is None
+    assert regular.suspended_loop is None and regular.resume_result_payload is None
     assert regular.day_session == session
 
-    with pytest.raises(ValueError, match="resume_search wakeup requires suspended_loop"):
-        AgentWakeupInput(
-            wakeup_id="w-2", run_id="run-1", agent_id=1, observed_at=100, local_date="2026-01-05",
-            world_state_version=1, mode="resume_search", observation={}, action_seq_start=1,
-        )
+    for bad_kwargs, match in (
+        ({"mode": "regular", "resume_result_payload": {"ok": True}}, "regular wakeup must not carry resume_result_payload"),
+        ({"mode": "resume_search"}, "resume_search wakeup requires suspended_loop"),
+        ({"mode": "resume_assistant"}, "resume_assistant wakeup requires suspended_loop"),
+        ({"mode": "resume_search", "suspended_loop": suspended_assistant}, "resume_search wakeup requires search suspended_loop"),
+        ({"mode": "resume_assistant", "suspended_loop": suspended}, "resume_assistant wakeup requires assistant suspended_loop"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            AgentWakeupInput(
+                wakeup_id="w-2", run_id="run-1", agent_id=1, observed_at=100, local_date="2026-01-05",
+                world_state_version=1, observation={}, action_seq_start=1, **bad_kwargs,
+            )
 
     resumed = AgentWakeupInput(
         wakeup_id="w-2", run_id="run-1", agent_id=1, observed_at=300, local_date="2026-01-05",
         world_state_version=1, mode="resume_search", observation={"ok": True}, action_seq_start=2,
-        suspended_loop=suspended, search_result_payload={"goods_ids": ["g-1"]},
+        suspended_loop=suspended, resume_result_payload={"goods_ids": ["g-1"]},
     )
-    assert resumed.suspended_loop == suspended
+    resumed_asst = AgentWakeupInput(
+        wakeup_id="w-2", run_id="run-1", agent_id=1, observed_at=300, local_date="2026-01-05",
+        world_state_version=1, mode="resume_assistant", observation={"ok": True}, action_seq_start=2,
+        suspended_loop=suspended_assistant, resume_result_payload={"assistant": {"reply": "好的"}},
+    )
+    assert resumed.suspended_loop == suspended and resumed_asst.suspended_loop == suspended_assistant
+
+    turn = AssistantTurnRecord(
+        turn_index=1, asked_at=100, answered_at=180,
+        prompt="晚饭吃什么", reply="推荐牛肉面。",
+    )
+    thread = AssistantThreadState(
+        app_id="chatgpt", thread_id="assistant-thread:1:chatgpt:100:1",
+        created_at=100, updated_at=180, turn_count=1, turns=(turn,),
+    )
+    assert thread.turns[0].reply == "推荐牛肉面。"
+    with pytest.raises(ValidationError, match="turns length must equal min"):
+        AssistantThreadState(
+            app_id="chatgpt", thread_id="t", created_at=1, updated_at=2, turn_count=13,
+            turns=tuple(turn.model_copy(update={"turn_index": i}) for i in range(1, 14)),
+        )
+    with pytest.raises(ValidationError, match="turns must have strictly consecutive turn_index"):
+        AssistantThreadState(
+            app_id="chatgpt", thread_id="t", created_at=1, updated_at=2, turn_count=2,
+            turns=(turn, turn),
+        )
+    asst_spec = AssistantTaskSpec(
+        action_id="act-1", agent_id=1, activity_id="activity-2", origin_wakeup_id="w-1",
+        app_id="chatgpt", app_name="ChatGPT", thread_id=thread.thread_id, thread_turn=2,
+        new_chat=False, prompt="再推荐一家咖啡馆", anchor_location_id="home", in_transit=False,
+        persona_summary="林舟，产品设计师。", environment_snapshot={"weather": "晴"},
+        todo_snapshot={"errands": []}, open_apps=("美团",), category_overview={"饮食": 5}, turn_budget=8,
+    )
+    asst_out = AssistantSessionOutcome(
+        action_id="act-1", agent_id=1, activity_id="activity-2",
+        reply="去街角咖啡。", referenced_goods_ids=(), referenced_place_ids=("cafe",),
+    )
+    asst_receipt = AssistantCommitReceipt(completed_count=1, activity_ids=("activity-2",), event_seq_last=5)
+    assert (asst_spec.thread_turn, asst_out.referenced_place_ids, asst_receipt.completed_count) == (2, ("cafe",), 1)
 
     dispatch = ToolDispatchResult(accepted=True, terminal_exit=False, suspended=True,
                                   tool_message_payload={"status": "suspended"}, activity_id="activity-1")

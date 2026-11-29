@@ -17,6 +17,8 @@ from worldmock.recording_engine.events.models import RESOURCE_FLOWS_FIELD, Event
 from worldmock.recording_engine.storage.observation_parts import insert_parts
 from worldmock.simulation_engine.actions.dispatcher import ActionHandlers
 from worldmock.simulation_engine.actions.start_group import ToolInvocation
+from worldmock.simulation_engine.activities.assistant import assistant_activity
+from worldmock.simulation_engine.activities.assistant.assistant_context import AssistantContextView
 from worldmock.simulation_engine.activities.lifecycle import activity_control
 from worldmock.simulation_engine.activities.lifecycle.activities import schedule_feedback
 from worldmock.simulation_engine.activities.search import search_activity
@@ -25,7 +27,7 @@ from worldmock.simulation_engine.activities.travel.navigation_foreground import 
 from worldmock.simulation_engine.commerce.purchase.purchase_phases import foreground_events
 from worldmock.simulation_engine.decisions.sandbox import (
     AgentSandbox,
-    _has_active_search,
+    _has_active_suspension,
     _rejected_draft,
     execute_invocation,
     execute_start_group,
@@ -37,6 +39,7 @@ from worldmock.simulation_engine.evidence.actions import (
 )
 from worldmock.simulation_engine.evidence.model import record_failed_evidence, validate_failed_evidence
 from worldmock.simulation_engine.evidence.stays import stay_events
+from worldmock.simulation_engine.observation.layers.assistant_projection import assistant_details
 from worldmock.simulation_engine.observation.layers.observe import ObservationBuilder, layer_changes
 from worldmock.simulation_engine.observation.layers.result_projection import public_result
 from worldmock.simulation_engine.observation.layers.search_projection import search_details
@@ -51,6 +54,9 @@ from worldmock.simulation_engine.world.context import EngineContext
 from worldmock.simulation_engine.world.world_updates import _put_activity, _put_agent
 from worldmock.state.decisions.barrier import (
     AgentWakeupInput,
+    AssistantCommitReceipt,
+    AssistantSessionOutcome,
+    AssistantTaskSpec,
     BarrierCommitReceipt,
     SandboxOutcome,
     SearchCommitReceipt,
@@ -150,6 +156,16 @@ class BarrierMerger:
         due = due_search_activities(self._context.state)
         return search_activity.complete_searches(self._context, due, outcomes)
 
+    def due_assistants(self) -> tuple[tuple[AssistantTaskSpec, AssistantContextView], ...]:
+        """@brief 返回所有已到计划终点、尚在进行中的个人助手子任务及其多源只读视图。"""
+        due = assistant_activity.due_assistant_activities(self._context.state)
+        return tuple(assistant_activity.build_assistant_task(self._context, item) for item in due)
+
+    def complete_assistants(self, outcomes: Sequence[AssistantSessionOutcome]) -> AssistantCommitReceipt:
+        """@brief 在主线程同步完成个人助手双重 Fact Guard 核对、会话滑窗更新与副槽位释放。"""
+        due = assistant_activity.due_assistant_activities(self._context.state)
+        return assistant_activity.complete_assistant_activities(self._context, due, outcomes)
+
     def record_failed_evidence(self, agent_id: int, wakeup_id: str, drafts: Sequence[EventDraft]) -> None:
         """@brief 在并发异常中止前将人物尚在沙盒中的纯模型及唤醒草稿补写入库。"""
         checked = validate_failed_evidence(agent_id, wakeup_id, drafts)
@@ -162,13 +178,16 @@ class BarrierMerger:
         record_failed_evidence(self._context, agent_id, wakeup_id, checked)
 
     def _require_barrier_window(self) -> None:
-        """@brief 禁止在零点未决或有到期搜索未收尾时准备或提交人物唤醒屏障。"""
+        """@brief 禁止在零点未决、有到期搜索或到期个人助手未收尾时准备或提交人物唤醒屏障。"""
         if self._clock.midnight_rhythm_pending:
             _LOGGER.error("Barrier rejected while midnight rhythm is pending")
             raise ProtocolError("Midnight rhythm is pending")
         if due_search_activities(self._context.state):
             _LOGGER.error("Barrier rejected while due searches remain incomplete")
             raise ProtocolError("Due searches must complete before decision barrier")
+        if assistant_activity.due_assistant_activities(self._context.state):
+            _LOGGER.error("Barrier rejected while due assistants remain incomplete")
+            raise ProtocolError("Due assistants must complete before decision barrier")
 
     def _ready_agent_ids(self) -> tuple[int, ...]:
         """@brief 按人物编号升序筛选当前时刻就绪可唤醒的人物。"""
@@ -192,8 +211,8 @@ class BarrierMerger:
         obs["observation_event_id"] = uuid4().hex
         settled_events = _settled_day_events(self._context, agent_id, today, state.current_time)
         loop = agent.suspended_loop
-        search_act = None if loop is None else state.activities.get(loop.activity_id)
-        if loop is None or (search_act is not None and search_act.status == ActivityStatus.ACTIVE):
+        susp_act = None if loop is None else state.activities.get(loop.activity_id)
+        if loop is None or (susp_act is not None and susp_act.status == ActivityStatus.ACTIVE):
             wakeup_id = f"{state.run_id}:wake:{state.current_time}:v{state.version}:a{agent_id}"
             delta = None if day_session is None else _regular_boundary_delta(day_session, obs)
             return AgentWakeupInput(
@@ -203,16 +222,16 @@ class BarrierMerger:
                 local_date=today, day_session=day_session,
                 boundary_delta_payload=delta, settled_day_events=settled_events,
             )
-        if search_act is None or search_act.status != ActivityStatus.COMPLETED:
-            _LOGGER.error("Agent %d resume_search lacks completed search activity %s", agent_id, loop.activity_id)
-            raise ProtocolError("Resumed search requires completed search activity")
-        payload = None if day_session is None else _resume_search_payload(self._context, search_act, day_session, obs)
+        if susp_act is None or susp_act.status != ActivityStatus.COMPLETED:
+            _LOGGER.error("Agent %d resume_%s lacks completed activity %s", agent_id, loop.kind, loop.activity_id)
+            raise ProtocolError(f"Resumed {loop.kind} requires completed {loop.kind} activity")
+        mode, payload = _resume_mode_and_payload(self._context, loop, susp_act, day_session, obs)
         seq = _next_action_seq(loop)
         return AgentWakeupInput(
             wakeup_id=loop.wakeup_id, agent_id=agent_id, observed_at=state.current_time,
-            world_state_version=state.version, mode="resume_search", observation=obs,
+            world_state_version=state.version, mode=mode, observation=obs,
             observation_parts=parts, action_seq_start=seq,
-            suspended_loop=loop, search_result_payload=payload,
+            suspended_loop=loop, resume_result_payload=payload,
             run_id=state.run_id, local_date=today, day_session=day_session,
             boundary_delta_payload=None, settled_day_events=settled_events,
         )
@@ -313,7 +332,14 @@ class BarrierMerger:
             )
             return _put_agent(staged, agent.model_copy(update={
                 "next_decision_at": next_decision_at(self._context, staged, agent)}))
-        keep_loop = agent.suspended_loop if _has_active_search(staged, aid) else None
+        prev_loop = agent.suspended_loop
+        keep_loop = (
+            prev_loop
+            if prev_loop is not None
+            and _has_active_suspension(staged, aid)
+            and prev_loop.pending_tool_call_id in outcome.day_session.pending_boundary_calls
+            else None
+        )
         agent = agent.model_copy(
             update={"suspended_loop": keep_loop, "day_session": outcome.day_session, "pending_wake_reasons": []},
             deep=True,
@@ -472,17 +498,61 @@ def _progress_event_summary(event: Mapping[str, Any]) -> str | None:
     return None
 
 
-def _resume_search_payload(context: EngineContext, act: Any, day_session: DaySessionState,
-                           obs: dict[str, Any]) -> dict[str, Any]:
-    """@brief 为搜索到期后恢复原对话构造包含 Fact Guard 报价、详情与基于会话基准层差量的工具结果载荷。"""
+def _resume_mode_and_payload(
+    context: EngineContext,
+    loop: SuspendedLoopState,
+    act: Any,
+    day_session: DaySessionState | None,
+    obs: dict[str, Any],
+) -> tuple[str, dict[str, Any] | None]:
+    """@brief 按挂起循环种类校验完成活动类型并生成恢复模式及配对工具载荷。"""
+    expected = ActivityKind.SEARCH if loop.kind == "search" else ActivityKind.ASSISTANT
+    if act.kind != expected:
+        _LOGGER.error("Suspended loop kind %s disagrees with completed activity kind %s", loop.kind, act.kind)
+        raise ProtocolError("Suspended loop kind disagrees with completed activity")
+    if loop.kind == "assistant":
+        payload = None if day_session is None else _resume_assistant_payload(context, act, day_session, obs)
+        return "resume_assistant", payload
+    payload = None if day_session is None else _resume_search_payload(context, act, day_session, obs)
+    return "resume_search", payload
+
+
+def _resume_base_payload(
+    context: EngineContext, act: Any, day_session: DaySessionState, obs: dict[str, Any],
+) -> dict[str, Any]:
+    """@brief 构造挂起恢复工具结果载荷共用的终态结果、边界摘要与观察差量。"""
     index = title_index(context.catalog)
     term = _activity_terminal_result(context.state, act, act.ended_at or context.state.current_time, index)
     return {
-        "ok": True,
         "result": public_result(term.model_dump(mode="json"), context.inputs, {}),
-        "search": search_details(act.model_dump(mode="json"), context.inputs),
         "boundary": _boundary_info(day_session, obs),
         "changes": layer_changes(day_session.last_observed_layers, obs),
+    }
+
+
+def _resume_search_payload(context: EngineContext, act: Any, day_session: DaySessionState,
+                           obs: dict[str, Any]) -> dict[str, Any]:
+    """@brief 为搜索到期后恢复原对话构造包含 Fact Guard 报价、详情与基于会话基准层差量的工具结果载荷。"""
+    base = _resume_base_payload(context, act, day_session, obs)
+    return {
+        "ok": True,
+        "result": base["result"],
+        "search": search_details(act.model_dump(mode="json"), context.inputs),
+        "boundary": base["boundary"],
+        "changes": base["changes"],
+    }
+
+
+def _resume_assistant_payload(context: EngineContext, act: Any, day_session: DaySessionState,
+                              obs: dict[str, Any]) -> dict[str, Any]:
+    """@brief 为个人助手到期后恢复原对话构造包含自然语言解答、核验卡片与层差量的工具结果载荷。"""
+    base = _resume_base_payload(context, act, day_session, obs)
+    return {
+        "ok": True,
+        "result": base["result"],
+        "assistant": assistant_details(act.model_dump(mode="json"), context.inputs),
+        "boundary": base["boundary"],
+        "changes": base["changes"],
     }
 
 

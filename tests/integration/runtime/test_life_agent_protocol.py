@@ -167,7 +167,7 @@ def _wakeup(
     mode: str = "regular",
     action_seq_start: int = 1,
     suspended_loop=None,
-    search_result_payload: dict | None = None,
+    resume_result_payload: dict | None = None,
     day_session=None,
     boundary_delta_payload: dict | None = None,
 ) -> AgentWakeupInput:
@@ -185,7 +185,7 @@ def _wakeup(
         observation_parts={},
         action_seq_start=action_seq_start,
         suspended_loop=suspended_loop,
-        search_result_payload=search_result_payload,
+        resume_result_payload=resume_result_payload,
         day_session=day_session,
         boundary_delta_payload=boundary_delta_payload,
     )
@@ -317,9 +317,9 @@ def _step_observation() -> dict:
     return _with_activities(_observations()[0]["data"], (_WAIT, PHASE_ACTIVE))
 
 
-def _functions(remaining: int = 2, retry: bool = False) -> dict[str, dict]:
+def _functions(has_assistant: bool = False) -> dict[str, dict]:
     """开放的原生工具 Schema（名称 → function 定义）。"""
-    return {item["function"]["name"]: item["function"] for item in _life_turn_tools(remaining, retry)[0]}
+    return {item["function"]["name"]: item["function"] for item in _life_turn_tools(has_assistant)[0]}
 
 
 def _person_7(name: str = "Alice") -> PersonInputs:
@@ -424,15 +424,15 @@ class _SandboxStub:
 
 
 def test_life_agent_schema_is_closed_and_host_fields_are_hidden() -> None:
-    """全回合开放恒定 11 个原生工具（含 continue_activity 与 lookup_targets）；宿主身份不入 Schema。"""
-    functions = _functions(remaining=2, retry=False)
+    """隐藏模式开放恒定 11 个原生工具（启用模式 12 个）；宿主身份不入 Schema。"""
+    functions = _functions(False)
     assert set(functions) == _FULL_TOOL_NAMES and len(functions) == 11
-    assert set(list(functions)[:len(REQUEST_MODELS)]) == set(REQUEST_MODELS)
+    assert set(list(functions)[:len(REQUEST_MODELS) - 1]) == set(REQUEST_MODELS) - {"ask_assistant"}
     assert list(functions)[:2] == [MAIN_TOOL, SIDE_TOOL]
     assert not {"start_activity", "finish", "memory_step_range", "memory_tick_range"} & set(functions)
     assert all(function["strict"] is True for function in functions.values())
-    assert set(_functions(remaining=1, retry=False)) == _FULL_TOOL_NAMES
-    assert set(_functions(remaining=4, retry=True)) == _FULL_TOOL_NAMES
+    enabled = _functions(True)
+    assert set(enabled) == _FULL_TOOL_NAMES | {"ask_assistant"} and len(enabled) == 12
     closed = copy.deepcopy({name: functions[name] for name in (
         MAIN_TOOL, SIDE_TOOL, SEARCH_TOOL, "report_status", "continue_activity", "lookup_targets")})
     for tool, fields, actions in (
@@ -462,12 +462,13 @@ def test_life_agent_schema_is_closed_and_host_fields_are_hidden() -> None:
 
 
 def test_plan_day_is_no_person_tool_and_revision_carries_remind_time() -> None:
-    """请求模型共九个（无 plan_day、含 continue_activity、search_world 与 recall_task_summary），revise_day_plan 整次运行都在。"""
-    assert len(REQUEST_MODELS) == 9 and "plan_day" not in REQUEST_MODELS
-    assert {MAIN_TOOL, SIDE_TOOL, SEARCH_TOOL, "continue_activity"} <= set(REQUEST_MODELS)
+    """请求模型共十个（无 plan_day、含 continue_activity、search_world、ask_assistant 与 recall_task_summary）。"""
+    assert len(REQUEST_MODELS) == 10 and "plan_day" not in REQUEST_MODELS
+    assert {MAIN_TOOL, SIDE_TOOL, SEARCH_TOOL, "ask_assistant", "continue_activity"} <= set(REQUEST_MODELS)
     assert "start_activity" not in REQUEST_MODELS
-    assert life_action_tool_names() == frozenset(REQUEST_MODELS)
-    functions = _functions(2, False)
+    assert life_action_tool_names(False) == frozenset(REQUEST_MODELS) - {"ask_assistant"}
+    assert life_action_tool_names(True) == frozenset(REQUEST_MODELS)
+    functions = _functions(False)
     assert "plan_day" not in functions and "revise_day_plan" in functions
     tool = functions["revise_day_plan"]
     assert tool["description"] == "用完整的新清单替换今日计划中的目标。"
@@ -504,7 +505,7 @@ def test_how_to_live_a_day_is_one_resident_section_of_the_life_system_layer() ->
 
 def test_location_norm_is_removed_from_static_tool_and_system_text() -> None:
     """地点行为改由菜单声明，静态工具描述和系统层均不保留办公室散文。"""
-    schemas = {name: fn["description"] for name, fn in _functions(2, False).items()}
+    schemas = {name: fn["description"] for name, fn in _functions(False).items()}
     for tool in (MAIN_TOOL, SIDE_TOOL):
         assert "at the office, prefer brief phone-friendly content" not in schemas[tool]
         assert "save movies and long drama episodes" not in schemas[tool]
@@ -516,8 +517,8 @@ def test_location_norm_is_removed_from_static_tool_and_system_text() -> None:
 
 def test_feedback_boundary_exposes_readable_activity_controls() -> None:
     """三个控制工具整次运行都在，参数结构保持可读活动名与无私有身份；具体名称由沙盒执行期核对。"""
-    _, models = _life_turn_tools(2, False)
-    functions = _functions(2, False)
+    _, models = _life_turn_tools(False)
+    functions = _functions(False)
     for name in ("report_status", "pause_activity", "conclude_activity"):
         fields = functions[name]["parameters"]["properties"]
         assert set(fields) == {"items", "errands"}
@@ -539,8 +540,8 @@ _BATCH_FIX = "Submit one world request, the two start tools together, or only re
 
 
 def test_life_agent_rejects_invalid_or_non_atomic_batches() -> None:
-    """合法批次只有三种：全为只读查询、恰好一个世界请求（含 search_world 与 continue_activity）、两个开始工具各一次。"""
-    _, models = _life_turn_tools(2, False)
+    """合法批次只有三种：全为只读查询、恰好一个世界请求（含 search_world、ask_assistant 与 continue_activity）、两个开始工具各一次。"""
+    _, models = _life_turn_tools(False)
     valid = LoopToolCall(MAIN_TOOL, _WAIT_CHOICE, "c1")
     side = LoopToolCall(SIDE_TOOL, _WORK_CHOICE, "c2")
     cont = LoopToolCall("continue_activity", {"reason": None}, "cc")
@@ -1038,8 +1039,8 @@ def test_home_identity_never_enters_messages_and_a_layer_carrying_it_is_rejected
 
 def test_retired_submit_tool_is_absent_while_actions_and_activity_recall_remain() -> None:
     """退役提交工具不再开放，开始动作与活动回看保留，且全量工具不含 finish。"""
-    functions = _functions(2, False)
-    _, models = _life_turn_tools(2, False)
+    functions = _functions(False)
+    _, models = _life_turn_tools(False)
     assert "submit_work" not in functions and "finish" not in functions
     assert validate_single_tool_call(LoopToolCall(SIDE_TOOL, _WORK_CHOICE, "c1"), models) is None
     assert validate_single_tool_call(LoopToolCall("recall_task_summary", {"task_name": _WORK}, "c2"), models) is None

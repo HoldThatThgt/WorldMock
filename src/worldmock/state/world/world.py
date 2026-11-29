@@ -21,7 +21,7 @@ from worldmock.state.decisions.state import StoredAction
 from worldmock.state.logging import _LOGGER
 
 #: 世界状态结构版本：版本不符的检查点与导出直接拒绝，不迁移。
-WORLD_SCHEMA_VERSION = 18
+WORLD_SCHEMA_VERSION = 19
 
 
 
@@ -158,6 +158,7 @@ class WorldState(StrictModel):
         _validate_session_collection(self)
         _validate_order_collection(self)
         _validate_navigation_foreground(self)
+        _validate_assistant_threads(self)
         return self
 
 
@@ -171,9 +172,23 @@ def active_activities(state: WorldState, agent_id: int) -> tuple[ActivityState, 
 
 
 def active_side_activities(state: WorldState, agent_id: int) -> tuple[ActivityState, ...]:
-    """@brief 人物进行中的槽位 2 活动：状态为进行中、占槽位 2 的购买、搜索或用 app。导航在不在前台只看它。"""
+    """@brief 人物进行中的槽位 2 活动：状态为进行中、占槽位 2 的购买、搜索、个人助手或用 app。导航在不在前台只看它。"""
     return tuple(activity for activity in active_activities(state, agent_id)
                  if "second" in activity.resource_claims)
+
+
+
+def _validate_assistant_threads(state: WorldState) -> None:
+    """@brief 恢复与持久化时拒绝未来时刻的个人助手会话或问答记录。"""
+    for agent in state.agents.values():
+        for thread in agent.assistant_threads.values():
+            if (
+                thread.created_at > state.current_time
+                or thread.updated_at > state.current_time
+                or any(turn.answered_at > state.current_time for turn in thread.turns)
+            ):
+                _LOGGER.error("Assistant thread timestamps are ahead of world current_time")
+                raise ValueError("assistant thread timestamps must not exceed world current_time")
 
 
 

@@ -2,20 +2,24 @@
 
 ## 世界与请求
 
-一个运行承载一名或多名数字人（由 `personas/*.toml` 声明）、一个全局离散时钟和一份唯一已提交世界 `WorldState`（结构版本 `WORLD_SCHEMA_VERSION = 18`）。加载完整环境并验证全部被 `[model_routing]` 引用的模型档案实际服务元数据后才创建运行资产。
-公开引擎创建入口 `LifeEngine.create` 与恢复入口 `LifeEngine.open` 逐项核对环境身份 `environment_identity`、配置摘要 `config_sha256`、多人物 `persona_sha256s` 以及运行清单 `RUN_MANIFEST_SCHEMA_VERSION = 9` 中冻结的模型档案与路由表（`ModelIdentity.profiles` 与 `routing`，含 `compact_trigger_tokens` 与 `prompt_cache_key`）；派生及核对完整 `ModelIdentity`（含提示指纹 `prompt_sha256s`、工具指纹 `tool_schema_sha256s`）与代码指纹 `code_sha256` 则在运行装配边界（`setup.py` 与 `runner.py`）执行，确保 `simulation_engine` 不反向导入 `agents`。
+一个运行承载一名或多名数字人（由 `personas/*.toml` 声明）、一个全局离散时钟和一份唯一已提交世界 `WorldState`（结构版本 `WORLD_SCHEMA_VERSION = 19`）。加载完整环境并验证全部被 `[model_routing]` 引用的模型档案实际服务元数据后才创建运行资产。
+公开引擎创建入口 `LifeEngine.create` 与恢复入口 `LifeEngine.open` 逐项核对环境身份 `environment_identity`、配置摘要 `config_sha256`、多人物 `persona_sha256s` 以及运行清单 `RUN_MANIFEST_SCHEMA_VERSION = 10` 中冻结的模型档案与路由表（`ModelIdentity.profiles` 与 `routing`，含 `compact_trigger_tokens`、`prompt_cache_key` 及可选 `assistant`、`assistant_apps` 路由）；派生及核对完整 `ModelIdentity`（含按个人助手启用状态条件冻结的提示指纹 `prompt_sha256s`、工具指纹 `tool_schema_sha256s`）与代码指纹 `code_sha256` 则在运行装配边界（`setup.py` 与 `runner.py`）执行，确保 `simulation_engine` 不反向导入 `agents`。
 结构合法但与实际输入不同的模型、端点、容量、预算、人物集合或提示工具身份同样拒绝；拒绝发生在创建任何运行文件之前。
 运行开始时的初始 `session_open` 唤醒仅提供正常决策：那一刻没有一段睡眠结束，不触发唤醒类别回调；`run_start` 回调只执行一次。
 
-`LifeEngine` 所有公共门面方法均为同步 `def`，绝不原地修改已提交 `self.context.state`（`CommittedWorldGuard`）。在时钟屏障循环中，运行宿主 `RunHost` 对到期搜索与同刻就绪人物采用并发网络 I/O + 确定性单事务提交模式：
+`LifeEngine` 所有公共门面方法均为同步 `def`，绝不原地修改已提交 `self.context.state`（`CommittedWorldGuard`）。在时钟屏障循环中，运行宿主 `RunHost` 对到期搜索、到期个人助手与同刻就绪人物采用并发网络 I/O + 确定性单事务提交模式：
 
 ```mermaid
 flowchart LR
     Clock["RunHost 调度离散时钟与屏障"] --> DueSearch{"存在到期搜索活动?"}
     DueSearch -->|"是"| RunSub["asyncio.gather 并发执行 LLM Search Session"]
     RunSub --> FactGuard["LifeEngine.complete_searches 执行 Fact Guard 与释放副槽位"]
-    DueSearch -->|"否"| ReadyCheck{"存在就绪唤醒人物?"}
-    FactGuard --> ReadyCheck
+    DueSearch -->|"否"| DueAssist{"存在到期个人助手活动?"}
+    FactGuard --> DueAssist
+    DueAssist -->|"是"| RunAssist["asyncio.gather 并发执行 AssistantSessionRunner"]
+    RunAssist --> AssistGuard["LifeEngine.complete_assistants 执行混合式 Fact Guard 与释放副槽位"]
+    DueAssist -->|"否"| ReadyCheck{"存在就绪唤醒人物?"}
+    AssistGuard --> ReadyCheck
     ReadyCheck -->|"是"| Prepare["LifeEngine.prepare_barrier 生成只读 AgentWakeupInput"]
     Prepare --> SandboxLoop["asyncio.gather 并发运行人物 AgentLoop 与 AgentSandbox"]
     SandboxLoop --> Merge["LifeEngine.commit_barrier 经 BarrierMerger 按 agent_id 升序原子提交"]
@@ -26,18 +30,19 @@ flowchart LR
 
 ## 动作、名称与并行
 
-开始主活动、开始副活动、发起世界搜索与显式维持当前活动使用四个边界退出原生工具（`BOUNDARY_TOOLS`）：`start_main_activity` 开始占**主槽位**的活动，`start_side_activity` 开始占**副槽位**的购买或内容 app 活动，`search_world` 在**副槽位**发起 `ActivityKind.SEARCH` 搜索活动并挂起当前唤醒会话，`continue_activity` 在已有进行中活动且无待收尾活动时显式结束本次唤醒并保持现有活动继续推进（已彻底废除 `can_finish_idle` 纯文本空闲退出）。
+开始主活动、开始副活动、发起世界搜索、咨询个人助手与显式维持当前活动使用边界退出原生工具（`BOUNDARY_TOOLS`）：`start_main_activity` 开始占**主槽位**的活动，`start_side_activity` 开始占**副槽位**的购买或内容 app 活动，`search_world` 在**副槽位**发起 `ActivityKind.SEARCH` 搜索活动并挂起当前唤醒会话，`ask_assistant`（仅在 `catalog.assistant_app_ids` 非空时启用）在**副槽位**发起 `ActivityKind.ASSISTANT` 个人助手活动并挂起当前唤醒会话，`continue_activity` 在已有进行中活动且无待收尾活动时显式结束本次唤醒并保持现有活动继续推进（已彻底废除 `can_finish_idle` 纯文本空闲退出）。
 此外，只读查询工具集（`QUERY_TOOLS`）包含 `recall_task_summary`、`search_memory` 与零耗时按需目标检索工具 `lookup_targets`。
-每个请求工具的每个参数都必须出现，多余字段拒绝；缺少必填字段时，纠错原因写明它在参数里的位置（`items.0.views`、`errands.0.item`），只写位置，不写该写什么。主工具的三个参数是 `action`、`target`、`detail`，副工具的三个参数是 `action`、`target`、`prefer`，`search_world` 的参数是 `query` 与 `prefer`，`continue_activity` 的参数是 `reason: str | None`（无默认值；非 `None` 时去除首尾空白后长度须在 `1..200` 之间），`lookup_targets` 的参数是 `kind: Literal["location", "app", "product"] | None`、`keyword: str | None`（非 `None` 时去除首尾空白后长度 `1..100`）、`limit: int`（`1..30`）与 `offset: int`（`>= 0`）（均无默认值，配合工具回复信封携带 `self_note`）。删除 `start_activity`、旧 `start_side_activity` 的 `query` 分支、请求里的四个出行动作以及 `way`、`app`、`to`、`pay_app`。
+每个请求工具的每个参数都必须出现，多余字段拒绝；缺少必填字段时，纠错原因写明它在参数里的位置（`items.0.views`、`errands.0.item`），只写位置，不写该写什么。主工具的三个参数是 `action`、`target`、`detail`，副工具的三个参数是 `action`、`target`、`prefer`，`search_world` 的参数是 `query` 与 `prefer`，`ask_assistant` 的参数是 `app`（非空白字符串，要打开的个人助手应用完整名称）、`prompt`（非空白字符串，去除首尾空白后长度 `1..1000`，超限抛 `ValueError("assistant prompt exceeds 1000 characters")`）与 `new_chat`（严格布尔值，开启新话题写 `true`，接着该应用当前对话追问写 `false`），`continue_activity` 的参数是 `reason: str | None`（无默认值；非 `None` 时去除首尾空白后长度须在 `1..200` 之间），`lookup_targets` 的参数是 `kind: Literal["location", "app", "product"] | None`、`keyword: str | None`（非 `None` 时去除首尾空白后长度 `1..100`）、`limit: int`（`1..30`）与 `offset: int`（`>= 0`）（均无默认值，配合工具回复信封携带 `self_note`）。删除 `start_activity`、旧 `start_side_activity` 的 `query` 分支、请求里的四个出行动作以及 `way`、`to`、`pay_app`（旧开始工具参数 `app` 亦已删除，仅 `ask_assistant` 具有个人助手应用名参数 `app`）。
 
-| 工具 | `action` | `target` / `query` | `detail` | `prefer` |
+| 工具 | `action` | `target` / `query` / `app` | `detail` / `prompt` | `prefer` / `new_chat` |
 | --- | --- | --- | --- | --- |
-| `start_main_activity` | `travel` | 目的地的地点名 | 出行方式名称 | 没有这个参数 |
-| `start_main_activity` | `interact` | 当前所在地点的地点名 | 要做的那件事的名称 | 没有这个参数 |
-| `start_main_activity` | `sleep` | 要睡的分钟数，只写数字，例如 `"470"` | `null` | 没有这个参数 |
-| `start_side_activity` | `purchase` | 商品名数组，一份一项 | 没有这个参数 | 想用来下单的 app 名称，没有想法写 `null` |
-| `start_side_activity` | `interact` | 恰含一个登记了内容的内容 app 名的数组 | 没有这个参数 | 必须是 `null` |
-| `search_world` | 没有这个参数 | `query`：非空白自然语言搜索意图，不超过 200 字 | 没有这个参数 | 意向使用且合法登记的下单 app 显示名，没有想法写 `null` |
+| `start_main_activity` | `travel` | `target`：目的地的地点名 | `detail`：出行方式名称 | 没有这个参数 |
+| `start_main_activity` | `interact` | `target`：当前所在地点的地点名 | `detail`：要做的那件事的名称 | 没有这个参数 |
+| `start_main_activity` | `sleep` | `target`：要睡的分钟数，只写数字，例如 `"470"` | `detail`：`null` | 没有这个参数 |
+| `start_side_activity` | `purchase` | `target`：商品名数组，一份一项 | 没有这个参数 | `prefer`：想用来下单的 app 名称，没有想法写 `null` |
+| `start_side_activity` | `interact` | `target`：恰含一个登记了内容的内容 app 名的数组 | 没有这个参数 | `prefer`：必须是 `null` |
+| `search_world` | 没有这个参数 | `query`：非空白自然语言搜索意图，不超过 200 字 | 没有这个参数 | `prefer`：意向使用且合法登记的下单 app 显示名，没有想法写 `null` |
+| `ask_assistant` | 没有这个参数 | `app`：已安装的个人助手应用完整显示名 | `prompt`：提问或追问正文（非空白，`1..1000` 字） | `new_chat`：开启新对话写 `true`，延续当前对话写 `false` |
 | `continue_activity` | 没有这个参数 | 没有这个参数 | `reason`：继续原因或 `null`（非空时 1 至 200 字） | 没有这个参数 |
 | `lookup_targets` | 没有这个参数 | `kind`（`location`/`app`/`product`/`null`）与 `keyword`（检索词或 `null`） | `limit`（1 至 30）与 `offset`（`>= 0`） | 没有这个参数 |
 
@@ -47,17 +52,18 @@ flowchart LR
 
 名称解析保留人物原始写法，以已登记的完整显示名解析，不按内容含义创造对象或动作，写得不准时返回候选而不替换。`prefer` 例外，它只是意向，见下文。
 `action` 由枚举保证，表外值按参数错误拒绝并给出全部允许值。`target` 解析到对象：出行与主工具的 interact 只认地点，
-购买只认商品，副工具的 interact 只认登记了内容的内容 app，睡眠的 `target` 不做名称解析；`search_world` 的 `query` 是自然语言检索意图，不做商品或地点名称解析。
+购买只认商品，副工具的 interact 只认登记了内容的内容 app，睡眠的 `target` 不做名称解析；`search_world` 的 `query` 与 `ask_assistant` 的 `prompt` 均为自然语言正文，不做商品或地点名称解析。
+`ask_assistant` 的 `app` 由 `resolve_assistant_app` 在 `catalog.assistant_app_ids` 对应的个人助手应用显示名列表中执行精确与无损归一匹配（`object_labels.resolve_name`）：环境未安装任何个人助手应用时报定位在 `("app",)` 的 `ACTION_NOT_OFFERED`；唯一命中个人助手应用时返回对应 `app_id`（写法变化记入 `details.resolved`）；匹配多个个人助手应用时报定位在 `("app",)` 的 `NAME_AMBIGUOUS` 并返回各匹配应用的完整 `ask_assistant` 候选调用；未命中个人助手但匹配已知内容 app 或功能 app 时报定位在 `("app",)` 的 `ACTION_NOT_OFFERED` 并返回已安装个人助手候选，其余未知名称报定位在 `("app",)` 的 `NAME_NOT_FOUND` 并返回近名或已安装个人助手候选。反之，`name_book` 将未与可打开内容应用重名的个人助手应用登记为 `ASSISTANT_APP_KIND = "assistant_app"`：若人物误调 `start_side_activity(action="interact", target=["ChatGPT"])`，当场返回 `ACTION_NOT_OFFERED` 引导改调 `ask_assistant`；同时 `business_feedback._affected_fields` 按 `("task_name", "goals", "query", "app", "target")` 次序将 `ask_assistant` 的领域拒绝定位至 `("app",)`。
 `detail` 在该对象该动作列出的名称里解析：先精确匹配，再按无损归一（全半角、括号、空白）逐级放宽，唯一才受理，写法实际变化时记入 `details.resolved`。引擎不默认步行，不替人物换成相近的方式，也不替人物补一件事；
 出行的 `detail` 缺失、找不到或有歧义时这次出行不开始，候选是 `action` 为 `travel`、`target` 为目的地显示名、`detail` 为出行方式名称的完整调用。
 
-`prefer` 不走名称解析。它只在下单 app（定义见[资源引擎](03-resource-engine.md)「app、内容与候选呈现」）的名称里用与 `detail` 相同的规整判断，唯一对上的那个就是意向 app。写的是不存在的名称、功能 app、不卖东西的内容 app，或规整后对上多个，都按没有意向处理：不退回，不给候选，不记 `details.resolved`，不算名称类拒绝。`prefer` 每次都要写，没有想法写 `null`，空白字符串按参数错误退回；`start_side_activity` 的 `action` 是 `interact` 时必须是 `null`，否则按参数错误退回，原因是 `prefer must be null when action is interact`。意向在购买里怎样用见「购买、付款与收货」，在搜索里怎样用见「出行、内容与搜索」。
+`prefer` 不走名称解析。它只在下单 app（定义见[资源引擎](03-resource-engine.md)「app、内容与候选呈现」）的名称里用与 `detail` 相同的规整判断，唯一对上的那个就是意向 app。写的是不存在的名称、功能 app、个人助手 app、不卖东西的内容 app，或规整后对上多个，都按没有意向处理：不退回，不给候选，不记 `details.resolved`，不算名称类拒绝。`prefer` 每次都要写，没有想法写 `null`，空白字符串按参数错误退回；`start_side_activity` 的 `action` 是 `interact` 时必须是 `null`，否则按参数错误退回，原因是 `prefer must be null when action is interact`。意向在购买里怎样用见「购买、付款与收货」，在搜索里怎样用见「出行、内容与搜索」。
 
 | 结果 | 拒绝码 | 定位与允许值 |
 | --- | --- | --- |
-| 对象名找不到或对应多个对象 | `NAME_NOT_FOUND`、`NAME_AMBIGUOUS` | `target`，副工具定位到数组里的那一项 |
+| 对象名找不到或对应多个对象 | `NAME_NOT_FOUND`、`NAME_AMBIGUOUS` | `target`（`ask_assistant` 定位在 `app`），副工具定位到数组里的那一项 |
 | `detail` 找不到或对应多个名称 | `NAME_NOT_FOUND`、`NAME_AMBIGUOUS` | `detail`；允许值是该对象该动作列出的全部名称 |
-| 对象在这个工具下不提供该动作 | `ACTION_NOT_OFFERED` | `action`；允许值是该对象在本工具下提供的动作 |
+| 对象在这个工具下不提供该动作（含用 `start_side_activity` 打开个人助手 app 或在 `ask_assistant` 中填写非个人助手 app） | `ACTION_NOT_OFFERED` | `action`（`ask_assistant` 定位在 `app`）；允许值是该对象在本工具下提供的动作或已安装个人助手候选 |
 | `target` 里的名称唯一对上一个只用于下单的 app：打开、购买或主工具一字不差写了都一样 | `ACTION_NOT_OFFERED` | `action`；允许值为空，没有候选。`why` 是 `Write <app 全名> in prefer of purchase or search_world, not in target: this app only takes orders and has no content to open.`，`expected` 是 `A target that the written action accepts is required; an app that only takes orders is written in prefer.` |
 
 对不是当前地点的地点写 interact、把当前地点写成出行目的地，都只得到 `ACTION_NOT_OFFERED`。
@@ -70,9 +76,9 @@ flowchart LR
 | 槽位 | 放什么 | 新开始的活动由谁放进来 |
 | --- | --- | --- |
 | 主槽位 | 出行、睡眠、在地点做事 | 只有 `start_main_activity` |
-| 副槽位 | 购买、搜索（`ActivityKind.SEARCH`）、用内容 app | `start_side_activity` 与 `search_world` |
+| 副槽位 | 购买、搜索（`ActivityKind.SEARCH`）、个人助手（`ActivityKind.ASSISTANT`）、用内容 app | `start_side_activity`、`search_world` 与 `ask_assistant` |
 
-进行中和刚结束待收尾的活动占槽位，暂停的活动不占。搜索在计划结束时刻执行完 `LLM Search Session` 后立即结算并写回 `concluded_at = current_time`，不留待收尾阶段，即刻让出副槽位。睡眠占主槽位，并要求副槽位没有进行中或待收尾的活动（也不得存在未结束的挂起搜索）；
+进行中和刚结束待收尾的活动占槽位，暂停的活动不占。搜索与个人助手分别在计划结束时刻执行完 `LLM Search Session` 或 `AssistantSessionRunner` 后立即结算并写回 `concluded_at = current_time`，不留待收尾阶段，即刻让出副槽位。睡眠占主槽位，并要求副槽位没有进行中或待收尾的活动（也不得存在未结束的挂起搜索或个人助手咨询）；
 睡着时不能开始或恢复副槽位活动。新开始才受开始工具约束，恢复用 `report_status`：点名暂停的活动，它回到原来的槽位，
 该槽位须空着。系列换集和一次 app 使用自动接下一条都留在原活动、原槽位，不经开始工具。
 
@@ -81,16 +87,18 @@ flowchart LR
 | 在地点做事 + 用内容 app | 可以 |
 | 在地点做事 + 购买 | 可以，到店、外卖、快递都行 |
 | 在地点做事 + 搜索 | 可以，但 `search_world` 独立提交并在受理时挂起当前唤醒会话 |
+| 在地点做事 + 个人助手 | 可以，但 `ask_assistant` 独立提交并在受理时挂起当前唤醒会话 |
 | 出行 + 用内容 app | 可以；出发前已在用的 app 可以带着走，也可以与出发同组开始 |
 | 出行 + 购买 | 按履约方式而定，见「购买、付款与收货」 |
 | 出行 + 搜索 | 不可以：人在路上不能发起搜索，搜索未结束或挂起状态未解决前不能出发 |
+| 出行 + 个人助手 | 可以：人在路上随时可调用 `ask_assistant` 打开个人助手咨询；等待个人助手回复期间若因外部事件提前唤醒，进行中的个人助手也**不阻断出发**（`_keeps_here` 为 `False`） |
 | 出行、睡眠、在地点做事之间两两组合 | 不可以，同占主槽位 |
 | 睡眠 + 任何副槽位活动 | 不可以 |
 
-开始组是模型同一次回复里的两个开始工具调用（`start_main_activity` 与 `start_side_activity` 各一次，先后不限）。`search_world` 与 `continue_activity` 不参与开始组，各自只能单独提交，严禁与 `START_TOOLS`、`CONTROL_TOOLS` 或只读查询混批。
+开始组是模型同一次回复里的两个开始工具调用（`start_main_activity` 与 `start_side_activity` 各一次，先后不限）。`search_world`、`ask_assistant` 与 `continue_activity` 不参与开始组，各自只能单独提交，严禁与 `START_TOOLS`、`CONTROL_TOOLS` 或只读查询混批。
 `continue_activity` 受理时按顺序执行两项前置检查：若存在任何待收尾活动（`activity_control.pending_conclusions` 非空），以 `ACTIVITY_CONCLUSION_REQUIRED` 拒绝；若当前没有任何进行中活动（`not active_activities(state, agent_id)`），以 `ACTIVITY_PRECONDITION_UNMET` 拒绝（禁止无活动空转）。受理后不改变活动槽位与身体资源状态，记录 `action_requested`、`action_accepted` 与 `action_result`（`status="completed"`，`data` 含维持中的 `activity_ids` 与可选 `reason`），返回 `ToolDispatchResult(accepted=True, terminal_exit=True, suspended=False)`。静默 `continue_activity`（唤醒提交窗口内仅有受理的 `continue_activity`、无已结算事实且 `reason is None` 与 `self_note is None`）在 `entries.py` 中过滤为 `TodayEntry | None = None` 并照常推进窗口下界；携带非空 `reason` 时渲染 `"续行：<reason>"` 并按主活动推导类别。
 
-`lookup_targets` 在 `AgentSandbox` 内存中以零耗时、零足迹方式检索并分页返回当前城市可达地点、全部内容 app 或当前城市门店商品，不消费槽位、不推进时钟、不写事件也不改变世界状态，可与 `search_memory`、`recall_task_summary` 同批并行调用（严禁与 `START_TOOLS`、`search_world`、`continue_activity` 或 `CONTROL_TOOLS` 混批）：
+`lookup_targets` 在 `AgentSandbox` 内存中以零耗时、零足迹方式检索并分页返回当前城市可达地点、全部内容 app 或当前城市门店商品，不消费槽位、不推进时钟、不写事件也不改变世界状态，可与 `search_memory`、`recall_task_summary` 同批并行调用（严禁与 `START_TOOLS`、`search_world`、`ask_assistant`、`continue_activity` 或 `CONTROL_TOOLS` 混批）：
 - `location`：当前城市全部地点及当前地点一步直达的异地枢纽，按直达可达性与显示名称排序；
 - `app`：目录全部内容应用（`app.role == "content"` 且目录含对应内容），按应用名称排序；
 - `product`：当前城市在售店铺商品（`discovery.product_bindings(layer)`），按商品名称排序；
@@ -122,8 +130,8 @@ flowchart LR
 | 指名商品 | `SUPPLY_NOT_FOUND` | 购买数组里未展示的名称在全量商品中找不到唯一商品 |
 | 同槽位占用 | `RESOURCE_CONFLICT` | 某条调用要占的槽位已有进行中的活动 |
 | 睡眠约束 | `RESOURCE_CONFLICT` | 主调用是 `sleep`，而副槽位有进行中或待收尾的活动，或同组还有副调用 |
-| 主调用的对象条件 | 按动作 | 出行：有进行中的到店购买或进行中的搜索（含未解除的 `suspended_loop`），或路线检查不通过；在地点做事：见「出行、内容与搜索」；睡眠：见下文 |
-| 副调用的对象条件 | 按动作 | 购买：逐份报价（按带意向的路线）的拒绝按数组次序取第一条，到店购买不能与出发同组；用内容 app：此刻没有合格内容，见「出行、内容与搜索」；搜索条件见「搜索（search_world 与 LLM Search Session）」 |
+| 主调用的对象条件 | 按动作 | 出行：有进行中的到店购买或进行中的搜索（`ActivityKind.SEARCH`；进行中的个人助手 `ActivityKind.ASSISTANT` 不阻断出发），或路线检查不通过；在地点做事：见「出行、内容与搜索」；睡眠：见下文 |
+| 副调用的对象条件 | 按动作 | 购买：逐份报价（按带意向的路线）的拒绝按数组次序取第一条，到店购买不能与出发同组；用内容 app：此刻没有合格内容，见「出行、内容与搜索」；独立提交的搜索与个人助手条件分别见「搜索（search_world 与 LLM Search Session）」与[个人助手](#simulation-engine-个人助手) |
 | 余额 | `INSUFFICIENT_FUNDS`、`INSUFFICIENT_TRAVEL_FUNDS` | 余额少于全部货款、各配送组运费与同组车费之和；没有同组购买时少于车费；货款与运费按带意向的路线算，意向让商品分到两家店时多出的运费计入总额，不为余额放弃意向 |
 
 整组只给一份拒绝，每条动作各写一条内容相同的拒绝结果。开始组有两条调用时 `reason` 末尾追加一句
@@ -133,7 +141,7 @@ flowchart LR
 `The second activity slot is occupied by <活动名>.`；占用者此刻能暂停时下一步是 `Conclude or pause <活动名> first.`，
 否则是 `Conclude <活动名> first.`，能否暂停见本节末尾。
 睡眠约束的原因是 `Sleep requires the second activity slot to be empty.`。副槽位已被占时，占用者此刻能暂停时下一步是
-`Conclude or pause the second activity first.`，否则是 `Conclude the second activity first.`，例如占着副槽位的是购买或搜索；
+`Conclude or pause the second activity first.`，否则是 `Conclude the second activity first.`，例如占着副槽位的是购买、搜索或个人助手；
 冲突来自同组的副调用时没有下一步，改法是单独提交 `start_main_activity`。
 
 睡眠由人物写时长：`target` 是 10 到 720 的整数分钟，只写数字，全角数字与空白先归一；
@@ -198,7 +206,7 @@ stateDiagram-v2
 
 开始工具之外的零耗时世界请求是 `report_status`、`pause_activity`、`conclude_activity`、`revise_day_plan` 四个控制工具，
 完整工具清单与一次回复的批次形状见[人物](06-agent.md)。
-在地点做事和用内容 app 可以暂停，出行、睡眠、购买、搜索不能；已结束活动必须由人物收尾，搜索除外，它到期完成时即自动结算并让出副槽位。
+在地点做事和用内容 app 可以暂停，出行、睡眠、购买、搜索、个人助手不能；已结束活动必须由人物收尾，搜索与个人助手除外，二者到期完成时即自动结算并让出副槽位（`activity_control.finished_at` 对 `kind in {SEARCH, ASSISTANT} and status == COMPLETED` 不归入待收尾；未到期前若因外部事件提前唤醒，两者均允许调用 `conclude_activity` 提前取消，立即清空 `suspended_loop = None` 且不触发子会话模型调用）。
 此外，正在进行中的**跨城出行**（`origin.city_id != destination.city_id`）禁止在到达前调用 `conclude_activity` 提前结束跳回出发枢纽：提交时以 `ACTIVITY_PAUSE_UNAVAILABLE` 拒绝，工具层活动目标行同步将该活动的 `conclude_activity` 标为不可用；同城出行（`origin.city_id == destination.city_id`）仍可提前结束回到出发地。
 
 一次 app 使用进行中，在任何一次唤醒里都可以暂停：它放完一条就自动接下一条，没有整段的计划结束。
@@ -264,8 +272,8 @@ stateDiagram-v2
 它不放进出行活动的私有数据，因为活动快照是人物可见事件的内容，导航 app 不能出现在那里。
 规则只有一处，由 `navigation_foreground.settle_navigation` 在每次世界提交之前执行一次，屏障提交和时钟推进提交都一样；
 它比较提交前的世界和待提交的世界，不读别的东西。「进行中的出行」指人物状态为 `active` 的出行活动，
-「进行中的副槽位活动」指人物状态为 `active`、占副槽位的活动，也就是购买或用 app。
-搜索不会与出行同时进行（人在路上不能发起搜索，搜索未完成或挂起未解除前不能出发），所以这里仍只有购买和用 app。
+「进行中的副槽位活动」指人物状态为 `active`、占副槽位的活动，也就是购买、用内容 app 或咨询个人助手（`ActivityKind.ASSISTANT`）。
+搜索不会与出行同时进行（人在路上不能发起搜索，搜索未完成前不能出发）；个人助手可以在出发前开启后随人带着出发，也可以在路上直接开启、完成或提前取消，因此同样按副槽位活动参与导航前后台切换。
 
 | 先后 | 条件 | 做什么 |
 | --- | --- | --- |
@@ -278,8 +286,8 @@ stateDiagram-v2
 | --- | --- |
 | 出发时没有进行中的副槽位活动 | 导航从出发那一秒起在前台 |
 | 出发时已有进行中的副槽位活动，或同一开始组一起开始了一项 | 导航一开始不在前台，不记零秒区间；那项活动停止执行时抽一次 |
-| 路上开始副槽位活动（用 app，或买快递类商品） | 导航在那一秒关闭 |
-| 路上一项副槽位活动停止执行：做完、人物提前结束、付款失败、被暂停；一次 app 使用自动接下一条不算停止 | 抽一次，一半概率回到前台；按真实停止的那一秒算，不等人物收尾 |
+| 路上开始副槽位活动（用内容 app、买线上商品或调用 `ask_assistant` 咨询个人助手） | 导航在那一秒关闭 |
+| 路上一项副槽位活动停止执行：做完（含 `complete_assistants` 完结个人助手）、人物提前结束、付款失败、被暂停；一次 app 使用自动接下一条不算停止 | 抽一次（`navigation-return:{travel_activity_id}:{side_activity_id}`），一半概率回到前台；按真实停止的那一秒算，不等人物收尾 |
 | 上一次没抽中，之后又有一项副槽位活动停止执行 | 再抽一次，每项活动一个键，每次都是一半概率 |
 | 抽中后同一秒人物又开始一项副槽位活动 | 区间长度为 0，不写事件 |
 | 副槽位活动与出行在同一秒结束 | 不抽，也没有可关闭的区间 |
@@ -587,6 +595,59 @@ flowchart TD
 人物读到的形状见[人物](06-agent.md)「进度、待办与记忆」；导出里这几分钟的 `app_use` 行见[记录引擎](05-recording-engine.md)「数字足迹」；
 两个随机键见[配置](08-configuration.md#configuration-随机键)；代谢当量见[交换引擎](02-exchange-engine.md)「身体共同结算」。
 
+<a name="simulation-engine-个人助手"></a>
+### 个人助手（`ask_assistant` 与 `AssistantSessionRunner`）
+
+个人助手是一项占**副槽位**的活动，种类为 `ActivityKind.ASSISTANT`（`"assistant"`），在冻结目录 `catalog.assistant_app_ids` 非空时由独立原生工具 `ask_assistant` 发起（请求模型 `AskAssistantRequest`，载体位于 `simulation_engine/activities/assistant/`）。
+与 `search_world` 隔离私有信息且限制原地停留不同，个人助手代表数字人手机上安装的随身参谋应用（如 ChatGPT、Claude），支持**地点停留**与**出行在途**双场景调用（`ActivityState.location_id` 记 `agent.location_id`，不设 `present_location` 非空门槛，且 `_keeps_here` 对 `ActivityKind.ASSISTANT` 返回 `False`，等待回复期间不阻断出发），按应用独立持久化跨唤醒与跨本地午夜的**个人助手会话历史**，并在到期时运行多源只读的 `AssistantSessionRunner`。
+
+受理 `ask_assistant` 时存在待收尾活动报 `ACTIVITY_CONCLUSION_REQUIRED`，处于睡眠或副槽位已被占用报 `RESOURCE_CONFLICT`。准入通过后，时长由随机流 `random_stream(random_state, f"assistant-duration:{action_id}").randint(60, 240)` 在 `60` 至 `240` 整数秒闭区间内确定性抽取；`advance_activity_shared` 对 `ActivityKind.ASSISTANT` 与 `SEARCH` 同样不在时钟推进内提前标为 `COMPLETED`，留交 `complete_assistants` 统一结算。活动名为「咨询<个人助手应用名>（M月D日 HH:MM 起）」，不可暂停，同样具有四种结局：
+
+| 结局 | 活动的 `status` | `concluded_at` | 副槽位 | 答案 |
+| --- | --- | --- | --- | --- |
+| 进行中 | `active` | 空 | 占着 | 没有 |
+| 做完 | `completed`，`boundary_type` 为 `planned_end` | 等于 `ended_at` | 已让出 | 有（自然语言解答 + `Fact Guard` 权威报价卡片） |
+| 提前结束：人物在外部事件提前唤醒中用 `conclude_activity` 取消 | `cancelled`，`interruption_reason` 为 `agent_cancelled` | 结束的那一秒 | 已让出 | 没有（清空 `suspended_loop`，保持会话轮次不变，零子会话模型调用） |
+| 被截断：运行截止 | `truncated`，`interruption_reason` 为 `experiment_end` | 空 | 运行已结束 | 没有 |
+
+`AgentState.assistant_threads` 按 `app_id` 维护跨唤醒与跨日的个人助手会话历史状态机（单应用滑窗上限 `MAX_ASSISTANT_THREAD_TURNS = 12`）：
+
+```mermaid
+stateDiagram-v2
+    state "未开启会话 (app_id 不在 assistant_threads)" as Unopened
+    state "新开启空会话 (turn_count = 0, turns = ())" as ResetThread
+    state "活跃多轮会话 (turn_count >= 1, 1 <= len(turns) <= 12)" as ActiveThread
+
+    [*] --> Unopened
+    Unopened --> ResetThread: "start_assistant (无论 new_chat 真假)：分配确定性 thread_id"
+    ResetThread --> ActiveThread: "complete_assistants：写入首轮 AssistantTurnRecord (turn_count = 1)"
+    ResetThread --> ResetThread: "conclude_activity 提前取消：保持 turn_count = 0，不残留半截轮次"
+    ActiveThread --> ActiveThread: "start_assistant(new_chat = false) -> complete_assistants：追加新轮，超 12 轮淘汰最旧轮"
+    ActiveThread --> ActiveThread: "跨本地午夜 00:00 / 检查点 resume / 反事实分支：原样保留会话历史"
+    ActiveThread --> ResetThread: "start_assistant(new_chat = true)：分配新 thread_id，重置 turn_count = 0 与 turns = ()"
+```
+
+受理后沙盒保存 `SuspendedLoopState(kind="assistant", ...)`。若等待回复期间因外卖送达或行程到站触发了提前 `regular` 唤醒并提交了新边界调用（原 `suspended_loop.pending_tool_call_id` 已被该次唤醒消费配对、不在最新 `day_session.pending_boundary_calls` 中），`AgentSandbox.finish_wakeup` 与 `BarrierMerger._finish_committed_agent` 自动清空旧 `suspended_loop = None`；待个人助手到达 `planned_end_at` 完成结算后，人物以 `planned_end` 常规差量唤醒并从进度层带入记录无损读取回复与核验卡片，严守 `DaySessionState` 工具调用配对不变量。
+
+时钟推进至 `planned_end_at` 且活动仍为 `ACTIVE` 时，`RunHost` 调用 `LifeEngine.due_assistants()` 为每项到期活动构造 `AssistantTaskSpec` 与纯只读 `AssistantContextView`（实现 `AssistantContextHandle` 协议，零世界状态副作用）：
+
+- **在途目的地城市锚定**：人物停留时（`present_location` 非空）取 `anchor_location_id = agent.location_id`；人物出行在途时（`present_location` 为空）取当前进行中 `ActivityKind.TRAVEL` 活动的 `destination_id` 作为 `anchor_location_id`。`SearchCatalogView` 与 `project_goods_row(inputs, state, origin, goods_id, scoped_app_id)`（`origin` 支持传入 `(agent_id, anchor_location_id)`）统一以 `anchor_location_id` 锚定门店城市范围与可达地点起点：线上商品在途直接报 `available = True, now = "可以下单"`；实体门店商品在途按目的地门店此刻是否营业返回 `"当前在途，抵达目的地后可到店或外卖下单"` 或 `"当前在途需抵达后下单，且目的地门店此刻未营业"`，并在 `inspect_goods_offers` 在途响应中附带 `buyable_in_transit: bool`。
+- **只读记忆与看法查询（`query_memories`）**：复用 `observation/memory/search.py::search_memory` 读取 `cutoff_seq` 及以前本人已发布今天条目全文与日/月/年回顾（不受主循环单次唤醒三次检索上限限制，时间或关键词规则错误转为工具错误字典回传纠偏）；`include_views = True` 时附加脱敏后的本人 `views: {"relationships": [...], "preferences": [...]}`（剥离内部条目 ID）。
+- **只读数字足迹统计与分页查询（`query_footprints`）**：位于 `simulation_engine/activities/assistant/footprint_queries.py`，模块顶层直接复用 `recording_engine.projections.*` 对 `event_seq <= cutoff_seq` 的本人事件做确定性投影，支持 `[start_date, end_date]` 与忽略大小写 `keyword` 过滤并按时间倒序分页（`limit` 为 `1..50`）：
+
+| `domain` 域 | 复用投影函数 | `summary` 区间汇总统计 | `items` 单行公开字段 | 强制剥离的内部与隐私字段 |
+| --- | --- | --- | --- | --- |
+| `"purchases"` | `project_purchase_facts` | `total_orders`、`total_spent`（元字符串）、`by_channel`、`by_store`、`by_category` | `purchased_at`、`product`、`category`、`quantity`、`unit_price`、`delivery_fee`、`total_price`、`channel`、`store`、`fulfillment`、`received_at`、`quality` | `order_id`、`action_id`、`source_event_id`、`request_event_id`、`payment_app_id` |
+| `"stays"` | `project_location_stays` | `total_stays`、`total_duration`、`by_location`（地点显示名到次数与累计时长） | `location`、`kind`、`entered_at`、`left_at`、`duration`、`ongoing` | `session_id`、`location_id`、`enter_source_event_id`、`leave_source_event_id`、`entry_kind` |
+| `"app_usage"` | `project_app_usage` | `total_screen_seconds`、`total_screen_duration`、`by_app`（应用显示名到累计时长、段数与已看标题） | `app`、`started_at`、`ended_at`、`duration`、`status`、`consumed_titles` | `activity_id`、`app_id`、`source_event_id`、`push_id`、`session_id`、`content_id` |
+| `"activities"` | `reconstruct_activities` | `total_activities`、`by_kind`（中文活动类型到次数与累计时长） | `name`、`kind`、`place`、`started_at`、`ended_at`、`duration`、`status` | `activity_id`、`origin_action_id`、`origin_wakeup_id`、`origin_request_event_id`、`session_ids`、`source_event_ids`、进行中睡眠 `oversleep_seconds` 暗骰与隐藏回调数值 |
+
+子会话结束后，`LifeEngine.complete_assistants(outcomes)` 在主线程单次事务内完成混合式 `Fact Guard` 结算：
+- **双重事实守卫与实时卡片投影**：循环内 `AssistantContextView.validate_submission` 调 `validate_fact_ids(catalog, None, req.referenced_goods_ids, req.referenced_place_ids, task.anchor_location_id)` 对未知或越界编号返回 `ASSISTANT_FACT_INVALID` 供模型在剩余回合修正；主线程 `complete_assistants` 再次核验白名单与 `not contains_hex_identity(outcome.reply)`（违者抛 `ProtocolError`），再按完成当刻最新 `WorldState`（若同一秒出行恰好到站则已更新为抵达状态）调用 `project_goods_row` 与 `project_place_row` 生成权威 `goods_rows` 与 `place_rows`，写入 `activity.data["answer"] = {"reply": outcome.reply, "goods_rows": goods_rows, "place_rows": place_rows}`。
+- **更新会话滑窗、登记足迹与恢复唤醒**：追加 `AssistantTurnRecord` 至 `agent.assistant_threads[app_id]`（超出 12 轮淘汰最旧轮），立即置 `status = COMPLETED`、`ended_at = concluded_at = current_time` 释放副槽位并置 `agent.next_decision_at = current_time`；因 `"assistant"` 属于 `APP_BOUND_ACTIONS` 且恒带真实 `app_id`，其执行区间直接投影为 `app_use` 足迹（不写 `app_foreground`）；同日挂起未消解时以 `mode = "resume_assistant"` 及 `resume_result_payload` 配对 `role: "tool"` 消息恢复日会话，跨午夜 `D+1` 完成时以纯净 `[system, init_user]` 开启新日会话。
+
+子会话提示快照与六工具协议见[人物](06-agent.md#agent-assistant-session)，状态与会话模型见[状态与序列化](09-io-formats.md)「世界、人物与活动」，足迹与显示写法见[记录引擎](05-recording-engine.md)，随机键见[配置](08-configuration.md#configuration-随机键)，代谢当量见[交换引擎](02-exchange-engine.md)「身体共同结算」。
+
 ## 购买、付款与收货
 
 `start_side_activity` 的 `purchase` 把 `target` 的每个元素当作一份商品：同一个名称写两次就是两份，件数不设上限。
@@ -738,7 +799,7 @@ flowchart TD
 所以睡眠只在自己的计划结束时结束：日计划提醒、个人事务提醒、推送、外卖送达、快递到站、班次起止、
 重估间隔和进度播报都不叫醒睡着的人，人物也不能暂停或提前结束进行中的睡眠。
 睡着时到点的提醒不交付，醒后同一本地日内补交付。
-`planned_end` 所说的活动做完，包括做完自己结束的搜索（`ActivityKind.SEARCH`）：搜索做完那一秒由 `complete_searches` 写回 `concluded_at`、不留待收尾，同样记 `planned_end` 并以 `mode = "resume_search"` 恢复挂起唤醒继续决策。
+`planned_end` 所说的活动做完，包括做完自己结束的搜索（`ActivityKind.SEARCH`）与个人助手咨询（`ActivityKind.ASSISTANT`）：两者做完那一秒分别由 `complete_searches` 或 `complete_assistants` 写回 `concluded_at`、不留待收尾，同样记 `planned_end` 并分别以 `mode = "resume_search"` 或 `mode = "resume_assistant"`（挂起已被穿插唤醒消费时为 `regular`）恢复唤醒继续决策。
 
 系统层用平常的话告诉醒着的人物哪些事会再请他决策，睡着时能叫醒他的写在讲睡眠的那一条里；转述和怎样核对系统层与唤醒表一致见[人物](06-agent.md)「提示与工具」。
 这张表增删行，或改了某行能否叫醒睡着的人，系统层的说法要在同一个变更里跟着改。
@@ -754,7 +815,7 @@ flowchart TD
 日历同样在实际本地午夜登记，时间回调只在数据集声明的时间登记；
 绝对时钟在夏令时变化时仍单调推进。停止时先完成真实结算和正常 run_end 回调，再写终态。
 
-零点边界（不是运行终点）的推进提交之后依次执行：日回顾、月回顾（每月第一个零点）、年回顾（每年第一个零点）、零点计划，随后 `LifeEngine.decide_midnight_rhythm()` 在提交新一天世界状态时将全员 `agent.day_session` 置为 `None` 完成跨日重置；`prepare_plan_day` 与 `memory_digest` 均不使用 `sort_keys=True`，保留静态字段前置、动态字段置后的构造顺序以配合网关前缀缓存。
+零点边界（不是运行终点）的推进提交之后依次执行：日回顾、月回顾（每月第一个零点）、年回顾（每年第一个零点）、零点计划，随后 `LifeEngine.decide_midnight_rhythm()` 在提交新一天世界状态时将全员 `agent.day_session` 置为 `None` 完成跨日重置（各人物手机应用内的 `agent.assistant_threads` 个人助手会话历史原样保留跨日延续）；`prepare_plan_day` 与 `memory_digest` 均不使用 `sort_keys=True`，保留静态字段前置、动态字段置后的构造顺序以配合网关前缀缓存。
 最后判定这一秒的唤醒与下一次唤醒时间，所以这一秒的第一次唤醒看得到刚登记的回顾与计划；运行宿主每次提交共同检查点之后（新建运行的初始检查点、反事实分支的干预检查点与每一步的检查点），以及普通恢复启动时、首次唤醒之前，
 按同一次序补做（触发点见[运行装配与决策循环](10-runtime.md)「时钟屏障与并发唤醒循环」）；运行到终点时都不做。回顾与计划都不是决策、不经人物，规则见[人物](06-agent.md#agent-日月年回顾)
 「日、月、年回顾」与[人物](06-agent.md#agent-零点计划)「零点计划」。
@@ -790,7 +851,7 @@ B_D 只有时钟到达 D 日零点之后才确定，在那之前读取是完整�
 ## 回调事务
 
 回调状态与规则的数据声明归[配置](08-configuration.md)和[资源引擎](03-resource-engine.md)。
-动作触发能订阅哪些动作只写在[资源引擎](03-resource-engine.md)「声明式回调」；搜索（`search_world`）不在其中，受理 `search_world` 不触发任何动作回调。
+动作触发能订阅哪些动作只写在[资源引擎](03-resource-engine.md)「声明式回调」；搜索（`search_world`）与个人助手（`ask_assistant`）均不在其中，受理后不触发任何动作回调。
 真实收货除触发 `reset_on_goods`（`reset_to_cap`）外，还为声明了 `gain_on_goods` 包含该 `goods_id` 的状态触发累加（`StateGainResult`：`kind="callback_effect"`、`type="gain_on_receipt"`、`rule_id=None`、`state`、`goods_id`、`before`、`after`，其中 `after = min(cap, before + 1)`），起因均为 `goods_received` 事件。
 凭状态开始（`consume_on_start`）覆盖地点内容（`Content.consumes_state`）、声明边出行（`MapEdge.consumes_state`）与商业酒店睡眠（`Location.sleep_consumes_state`）三类开始扣除：`ConsumeOnStartResult` 的 `content_id` 为 `str | None = None`（地点内容为非空内容身份，跨城边出行与酒店住宿睡眠为 `None`），`AgentSandbox` 与 `BarrierMerger` 共用的 `_start_effects` 按实际动作绑定 `CallbackCause("action", action_kind, ...)`（`action_kind` 取 `"interact"`、`"travel"` 或 `"sleep"`，锚点 `<action_id>:consume`），和状态增量一样可以成为阈值触发的来源。
 执行按规则身份排序，真实触发和效果落在同一事务；每日次数和运行起止的一次性标记持久化。
@@ -808,14 +869,14 @@ B_D 只有时钟到达 D 日零点之后才确定，在那之前读取是完整�
 `AgentSandbox` 为每位就绪人物持有深拷贝沙盒世界（候选世界）：活动与已处理动作两个集合各换一个新容器，与当前世界共享没有变的条目，其余部分完整复制，并通过 `lookup_targets`、`compact_snapshot` 与 `finish_wakeup` 同步接口维护 `_loaded_target_keys` 与 `_delivered_layers`（仅在初始化、`lookup_targets`、非终结 `dispatch_world_tool` 与 Compaction 时更新，终结边界工具不覆盖）。
 候选世界改动条目一律换成新条目、从不原地修改（见[状态与序列化](09-io-formats.md)「世界、人物与活动」），所以沙盒尝试
 被丢弃、冲突回滚或正常提交，已提交世界都保持原样，推进与提交前后的比较（阈值回调、导航前台、购买前台区间、停留进出）总能看到真实的
-提交前世界。`ObservationBuilder.layer_changes(before, after)` 将内部观察键 `("environment_layer", "memory_layer", "todo_layer", "progress_layer", "tool_layer")` 映射为公开层键 `("环境层", "记忆层", "待办层", "进度层", "工具层")` 计算精细子键级差量（全等层完全省略）：`环境层` 逐键比对 `observed_at`、`body`（仅含发生分级变化的体感子键）、`location`、`weather`、`duty`、`tomorrow`；`记忆层` 比对 `可查`、`近三天` 与 `今天`（严格前缀追加输出 `今天_append`，同日搜索恢复尾部覆写输出 `今天_tail`）；`待办层` 逐键比对 `paused_activities`、`errands`、`orders`、`day_plan`；`进度层` 逐键比对 `session_started_at`、`events`（严格前缀追加输出 `events_append`）与 `rejected_today`（严格前缀追加输出 `rejected_today_append`）；`工具层` 比对 `gate`、`callable_index` 并按 `(kind, name)` 对比 `targets` 生成 `group_deltas`（对 `added`/`updated` 显式调用 `tool_groups.compact` 压缩并省去空列表键）。
+提交前世界。`ObservationBuilder.layer_changes(before, after)` 将内部观察键 `("environment_layer", "memory_layer", "todo_layer", "progress_layer", "tool_layer")` 映射为公开层键 `("环境层", "记忆层", "待办层", "进度层", "工具层")` 计算精细子键级差量（全等层完全省略）：`环境层` 逐键比对 `observed_at`、`body`（仅含发生分级变化的体感子键）、`location`、`weather`、`duty`、`tomorrow`；`记忆层` 比对 `可查`、`近三天` 与 `今天`（严格前缀追加输出 `今天_append`，同日搜索或个人助手恢复尾部覆写输出 `今天_tail`）；`待办层` 逐键比对 `paused_activities`、`errands`、`orders`、`day_plan`；`进度层` 逐键比对 `session_started_at`、`events`（严格前缀追加输出 `events_append`）与 `rejected_today`（严格前缀追加输出 `rejected_today_append`）；`工具层` 比对 `gate`、`callable_index` 并按 `(kind, name)` 对比 `targets` 生成 `group_deltas`（对 `added`/`updated` 显式调用 `tool_groups.compact` 压缩并省去空列表键）。
 
 各人物在 `AgentLoop` 内部仅把草稿缓存在私有沙盒 `AgentSandbox` 内，待并发协程全部退出后交由 `BarrierMerger` 处理：
-- `BarrierMerger._build_wakeup`：从只读存储预装配 `AgentWakeupInput`（含 `run_id`、`local_date`、`day_session`、`boundary_delta_payload` 与 `settled_day_events`），若检测到 `agent.day_session` 存在且 `local_date != 当前本地日期`，一律按过期会话丢弃置为 `None`。
+- `BarrierMerger._build_wakeup`：从只读存储预装配 `AgentWakeupInput`（含 `run_id`、`local_date`、`day_session`、`boundary_delta_payload`、`resume_result_payload` 与 `settled_day_events`），若检测到 `agent.day_session` 存在且 `local_date != 当前本地日期`，一律按过期会话丢弃置为 `None`。
 - `BarrierMerger.commit_barrier`：按 `agent_id` 升序依次核验跨人物冲突。无冲突分支将 `SandboxOutcome.day_session`（`AgentState.day_session`）连同证据草稿在单次 SQLite 事务中原子合入，并将 `SandboxOutcome.compaction_records` 写为 `environment_event`（`kind="day_session_compacted"`，`visibility="system"`，`source_kind="environment"`）及 `"DAY_SESSION_COMPACTED"` 运维日志。若后位人物的前置条件已被前位人物的提交改变，`_conflict_rollback(before, agent_id)` 直接保留回滚基准 `before.agents[agent_id]` 中本轮唤醒开始前的 `day_session`，彻底丢弃失败沙盒内的全部中间推理、Compaction 变更与局部目标加载，重置 `next_decision_at = before.current_time`（附加 `"rejection_feedback"` 唤醒原因，不写入工作区 `MEMORY.md`），由下一次同刻屏障重新以干净的唤醒前会话状态重算。
 
-共享时钟结算与事件在同一事务提交，共同检查点保存共同世界（含各人物 `AgentState.suspended_loop` 与 `AgentState.day_session`）和全体人物工作区。
-恢复严格核对原始 `personas/*.toml`、`config.toml`、目录、内存地图和完整 `ModelIdentity`；反事实干预 `apply_counterfactual` 强制清空全部人物的 `suspended_loop = None` 与 `day_session = None`；只读重放只消费冻结事实。
+共享时钟结算与事件在同一事务提交，共同检查点保存共同世界（含各人物 `AgentState.assistant_threads`、`AgentState.suspended_loop` 与 `AgentState.day_session`）和全体人物工作区。
+恢复严格核对原始 `personas/*.toml`、`config.toml`、目录、内存地图和完整 `ModelIdentity`；反事实干预 `apply_counterfactual` 强制清空全部人物的 `suspended_loop = None` 与 `day_session = None`（保留检查点前已提交的 `assistant_threads`）；只读重放只消费冻结事实。
 
 唤醒身份 `wakeup_id` 为 `f"{run_id}:wake:{current_time}:v{state.version}:a{agent_id}"`，动作身份 `action_id` 为 `{wakeup_id}:action:{序号:04d}`，由人物一侧在唤醒会话内形成（见[人物](06-agent.md)「宿主模型协议」）。沙盒与屏障登记时
 核对这个形式，不符直接抛出 `ProtocolError`。由于移除了批处理决策轮外壳与同秒续接重建，废弃 `decision_id`、`round_id`、`same_moment_rounds`、`same_moment_stage` 与 `DECISION_ROUND_ABORTED`；单次唤醒会话内的回合预算统一由对应模型档案的 `max_react_turns` 约束，用尽直接抛出 `ProtocolError`。
@@ -823,7 +884,7 @@ B_D 只有时钟到达 D 日零点之后才确定，在那之前读取是完整�
 世界状态的 `processed_actions` 以动作身份为键，保存已结算动作的状态与即时结果，只留规则还会读取的条目：
 
 - 沙盒本刻或本次唤醒内已结算的结果：拒绝脉冲与沙盒差量计算读它；
-- 开始了进行中、挂起中或暂停活动的那条动作：活动终结（自然结束、搜索到期、被控制工具结束或在实验终点截断）时核对它仍在，
+- 开始了进行中、挂起中或暂停活动的那条动作：活动终结（自然结束、搜索或个人助手到期、被控制工具结束或在实验终点截断）时核对它仍在，
   不在是协议故障 `Activity origin action is missing from processed actions`。
 
 时钟每推进一次，先删去其余条目，再结算这次推进；在这次推进中或其后的唤醒里终结的活动，开始动作留到下一次推进才

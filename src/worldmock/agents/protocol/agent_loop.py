@@ -12,6 +12,7 @@ import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
+from uuid import uuid4
 
 from pydantic import BaseModel, ValidationError
 
@@ -38,6 +39,7 @@ from worldmock.agents.protocol.life_truncation import (
 from worldmock.configuration.model.model_client import collect_transport_attempts
 from worldmock.configuration.model.model_registry import ResolvedModelBinding
 from worldmock.foundation.errors import ProtocolError
+from worldmock.recording_engine.events.models import EventDraft
 from worldmock.state.interaction.errors import ErrorItem, ErrorReport, bind_report, host_report
 from worldmock.state.interaction.schema import deepseek_strict_schema
 from worldmock.state.model.exchange import (
@@ -512,3 +514,66 @@ def _pairable_calls(calls: Sequence[Any]) -> bool:
             return False
         ids.append(cid)
     return len(set(ids)) == len(ids)
+
+
+def submission_rejected(verdict: Mapping[str, Any]) -> bool:
+    """@brief 判断子会话 Fact Guard 交卷核验返回值是否携带错误或越界拒信。"""
+    return (
+        "error_code" in verdict
+        or verdict.get("valid") is False
+        or verdict.get("ok") is False
+        or bool(verdict.get("invalid_goods_ids"))
+        or bool(verdict.get("invalid_place_ids"))
+    )
+
+
+def _subsession_event_data(exchange: ModelCallEvidence, purpose: str) -> dict[str, Any]:
+    """@brief 构造异步子会话模型请求或响应事件草稿的 data 字典。"""
+    data: dict[str, Any] = {
+        "phase": exchange.phase,
+        "call_id": exchange.call_id,
+        "attempt": exchange.attempt,
+        "request": exchange.request if exchange.phase == "request" else None,
+        "response": exchange.response,
+        "error": exchange.error,
+        "purpose": purpose,
+    }
+    if isinstance(exchange.response, dict) and "protocol_feedback" in exchange.response:
+        data["protocol_feedback"] = exchange.response["protocol_feedback"]
+    if exchange.phase != "request" and exchange.transport_attempts:
+        data["transport_attempts"] = [dict(item) for item in exchange.transport_attempts]
+    return data
+
+
+class SubSessionEvidenceCollector:
+    """@brief 在内存中收集搜索子会话或个人助手子会话产生的模型请求与响应事件草稿。"""
+
+    def __init__(self, action_id: str, activity_id: str, purpose: str) -> None:
+        """@brief 绑定当前异步子会话归属动作、活动标识与用途标记并初始化请求索引。"""
+        self.action_id = action_id
+        self.activity_id = activity_id
+        self.purpose = purpose
+        self.drafts: list[EventDraft] = []
+        self._requests: dict[str, str] = {}
+
+    def record(self, exchange: ModelCallEvidence) -> None:
+        """@brief 把单次模型交换证据转为带 activity_id 与子会话用途标记的事件草稿。"""
+        caused_by: list[str] = []
+        event_id = uuid4().hex
+        if exchange.phase == "request":
+            self._requests[exchange.call_id] = event_id
+        elif exchange.call_id in self._requests:
+            caused_by = [self._requests.pop(exchange.call_id)]
+        self.drafts.append(EventDraft(
+            event_id=event_id,
+            event_type="model_request" if exchange.phase == "request" else "model_response",
+            occurred_at=0,
+            agent_id=exchange.agent_id,
+            wakeup_id=exchange.wakeup_id,
+            action_id=self.action_id,
+            activity_id=self.activity_id,
+            caused_by=caused_by,
+            visibility="system",
+            source_kind="model",
+            data=_subsession_event_data(exchange, self.purpose),
+        ))

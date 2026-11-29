@@ -192,10 +192,12 @@ def test_unavailable_activity_and_missing_day_plan_are_business_refusals(engine_
 def test_uncovered_search_recorder_failed_evidence_dispatcher_and_presentation_branches(engine_factory):
     """覆盖 SearchSessionEvidenceRecorder 传输重试、失败追记归属/空草稿/未知人物与 dispatch 控制分支。"""
     from tests.life.conftest import advance_next
-    from worldmock.agents.search.search_session import _SearchEvidenceCollector
+    from worldmock.agents.protocol.agent_loop import SubSessionEvidenceCollector
     from worldmock.simulation_engine.actions.start_group import ToolInvocation
     from worldmock.simulation_engine.evidence.model import validate_failed_evidence
+    from worldmock.simulation_engine.observation.layers.search_projection import public_place_row
     from worldmock.state.decisions.barrier import SearchTaskSpec
+    from worldmock.state.model.exchange import SEARCH_SESSION_PURPOSE
 
     spec = SearchTaskSpec(
         action_id="act-s", agent_id=1, activity_id="search-1", origin_wakeup_id="wake-s",
@@ -203,7 +205,10 @@ def test_uncovered_search_recorder_failed_evidence_dispatcher_and_presentation_b
         location_name="家", opened_at_clock="08:00", local_date="2026-01-05",
         weather_label="晴", open_apps=("美团",), category_overview={}, turn_budget=4,
     )
-    rec = _SearchEvidenceCollector(spec)
+    rec = SubSessionEvidenceCollector(spec.action_id, spec.activity_id, SEARCH_SESSION_PURPOSE)
+    assert public_place_row({
+        "name": "三杯咖啡", "kind": "cafe", "open_now": True, "today_hours": "08:00-20:00",
+    })["today_hours"] == ["08:00-20:00"]
     ev_req = ModelCallEvidence(wakeup_id="wake-s", agent_id=1, call_id="c-1",
                                phase="request", attempt=1, request={"messages": []})
     ev_res = replace(ev_req, phase="response", response={"choices": []},
@@ -225,6 +230,11 @@ def test_uncovered_search_recorder_failed_evidence_dispatcher_and_presentation_b
         engine.record_failed_evidence(999, wakeup.wakeup_id, ())
 
     obs = observe_only(engine, "disp")
+    inv_asst = ToolInvocation(1, wakeup.wakeup_id, f"{wakeup.wakeup_id}:action:0000",
+                              "ask_assistant", {"app": "ChatGPT", "prompt": "hi", "new_chat": False},
+                              "c" * 64, "ev-asst", obs, None)
+    with pytest.raises(BusinessRuleError, match="ACTION_REQUEST_INVALID"):
+        engine.actions.dispatch(state, [inv_asst])
     inv_ctl = ToolInvocation(1, wakeup.wakeup_id, f"{wakeup.wakeup_id}:action:0001",
                              "revise_day_plan", {"goals": []}, "a" * 64, "ev-ctl", obs, None)
     with pytest.raises(BusinessRuleError, match="ACTION_REQUEST_INVALID"):

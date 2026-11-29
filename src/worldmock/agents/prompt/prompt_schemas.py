@@ -15,7 +15,7 @@ from typing import Any, get_args
 from worldmock.exchange_engine.definitions.types import GoodsQuality
 
 from worldmock.recording_engine.projections.presentation.display_wording import TITLE_LIST_LIMIT
-from worldmock.state.interaction.actions import SEARCH_TOOL, START_TOOLS
+from worldmock.state.interaction.actions import ASSISTANT_TOOL, SEARCH_TOOL, START_TOOLS
 from worldmock.state.interaction.control_items import CONTROL_TOOLS
 from worldmock.exchange_engine.conditions.activity_rules import ACTIVITY_ACTIONS
 from worldmock.state.world.kinds import ActionStatus, ROUTE_NAMES
@@ -107,11 +107,16 @@ SYSTEM_LAYER_SCHEMA: dict[str, Any] = {
 _INDEX_CATEGORY = _object({"category": _TEXT, "count": {"type": "string", "pattern": r"^[1-9][0-9]* 个$"},
                            "examples": {"type": "array", "maxItems": _MAX_EXAMPLES, "uniqueItems": True,
                                         "items": _TEXT}})
+_ASSISTANT_APP_ENTRY = _object({
+    "app": _TEXT,
+    "session": {"type": "string", "pattern": r"^(未开启对话|已聊 [1-9][0-9]* 轮)$"},
+})
 #: 工具层的可调用索引（docs/design/04-simulation-engine.md）：只有名称、品类与计数，不带动作与条件。
 _CALLABLE_INDEX = _object({
     "goods": {"type": "array", "items": _INDEX_CATEGORY},
     "prefer_apps": {"type": "array", "uniqueItems": True, "items": _TEXT},
-})
+    "assistant_apps": {"type": "array", "items": _ASSISTANT_APP_ENTRY},
+}, optional=("assistant_apps",))
 
 #: 工具层顶层全局门禁：主副槽位占用、睡眠状态、出行在途与当前待收尾活动显示名称列表。
 _GATE = _object({
@@ -306,10 +311,20 @@ _SEARCH_ANSWERED["if"] = {"properties": {"app": {"type": "null"}}}
 _SEARCH_ANSWERED["then"] = {"properties": {"scope": {"const": "列出全部途径"}}}
 #: 搜索的第二条结果：查完的回答，或提前结束、被截断时的「没有查完」。
 _SEARCH = {"oneOf": [_SEARCH_ANSWERED, _object({"app": _NULLABLE_TEXT, "state": {"const": "没有查完"}})]}
+#: 个人助手完成态回答与提前取消、截断时的「没有答完」联合定义。
+_ASSISTANT_ANSWERED = _object({
+    "app": _TEXT,
+    "thread_turn": {"type": "integer", "minimum": 1},
+    "new_chat": {"type": "boolean"},
+    "reply": _TEXT,
+    "goods_rows": {"type": "array", "items": _SEARCH_ROW},
+    "place_rows": {"type": "array", "items": _PLACE_ROW},
+})
+_ASSISTANT = {"oneOf": [_ASSISTANT_ANSWERED, _object({"app": _TEXT, "state": {"const": "没有答完"}})]}
 _RESULT_DETAILS = _object({
     "purchases": {"type": "array", "items": _PURCHASE},
     "planned": {"type": "array", "items": _object({"name": _TEXT, "duration": _TEXT})},
-    "content": _CONTENT, "contents": _CONTENTS, "search": _SEARCH,
+    "content": _CONTENT, "contents": _CONTENTS, "search": _SEARCH, "assistant": _ASSISTANT,
     "contents_omitted": _CONTENTS_OMITTED,
     "arrival": _object({"place": _TEXT, "access": {"enum": ["进入", "没能进去"]}}),
     "recall": {"type": "object"}, "reason": _TEXT, "next_step": _TEXT, "fix": _TEXT,
@@ -318,8 +333,8 @@ _RESULT_DETAILS = _object({
     "resolved": {"type": "array", "items": {"type": "object"}},
     "notes": {"type": "array", "items": _TEXT},
     "errands": {"type": "array", "items": _object({"errand": _TEXT, "change": _TEXT})},
-}, optional=("purchases", "planned", "content", "contents", "contents_omitted", "search", "arrival", "recall",
-             "reason", "next_step", "fix", "items", "outcome", "resolved", "notes", "errands"))
+}, optional=("purchases", "planned", "content", "contents", "contents_omitted", "search", "assistant",
+             "arrival", "recall", "reason", "next_step", "fix", "items", "outcome", "resolved", "notes", "errands"))
 _RESULT = _object({"occurred_at": _TIME, "status": {"enum": list(ACTION_STATUSES)},
                    "error_code": _NULLABLE_TEXT, "message": _TEXT, "details": _RESULT_DETAILS})
 
@@ -337,8 +352,8 @@ PROGRESS_LAYER_SCHEMA: dict[str, Any] = {
             "written": {}, "why": {"type": "string", "maxLength": 60},
             "times": {"type": "integer", "minimum": 1}, "last": _TIME, "accepted_as": {}})},
         "events": {"type": "array", "items": {"oneOf": [
-            _record("tool_call", {"tool": {"enum": [*START_TOOLS, SEARCH_TOOL]}, "arguments": {"type": "object"},
-                                  "result": _RESULT}),
+            _record("tool_call", {"tool": {"enum": [*START_TOOLS, SEARCH_TOOL, ASSISTANT_TOOL]},
+                                  "arguments": {"type": "object"}, "result": _RESULT}),
             _record("delivery", {"order": _TEXT, "status": {"enum": ["pending", "ready_for_pickup", "delivered"]},
                                  "message": _TEXT}),
             _record("receipt", {"store": _TEXT, "product": _TEXT, "quality": {"enum": list(get_args(GoodsQuality))}}),

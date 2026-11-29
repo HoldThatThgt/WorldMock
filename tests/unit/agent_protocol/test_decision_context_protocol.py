@@ -15,6 +15,7 @@ from worldmock.agents import life_agent
 from worldmock.agents.life_agent import LifeAgent, person_inputs
 from worldmock.agents.prompt import life_prompt, prompt_capacity
 from worldmock.agents.prompt.tool_groups import expand_tool_layer
+from worldmock.state.interaction.actions import ASSISTANT_TOOL
 from worldmock.state.interaction.requests import REQUEST_MODELS
 
 _REST = main_arguments("interact", "家", "测试休息")
@@ -37,12 +38,15 @@ def test_prompt_fingerprint_binds_every_formal_template(monkeypatch, layer: str)
     assert life_prompt.life_prompt_sha256() != original
 
 
-@pytest.mark.parametrize("tool", [MAIN_TOOL, SIDE_TOOL, SEARCH_TOOL])
+@pytest.mark.parametrize("tool", [MAIN_TOOL, SIDE_TOOL, SEARCH_TOOL, ASSISTANT_TOOL])
 def test_tool_fingerprint_binds_each_start_tool_description(monkeypatch, tool: str) -> None:
-    """@brief 两个开始工具与 search_world 任何一个的用途说明变更都会改变实际工具指纹。"""
-    original = life_agent.life_tool_schema_sha256()
+    """@brief 两个开始工具、search_world 与 ask_assistant 任何一个的用途说明变更都会改变实际工具指纹。"""
+    original_full = life_agent.life_tool_schema_sha256(has_assistant=True)
+    original_base = life_agent.life_tool_schema_sha256(has_assistant=False)
     monkeypatch.setitem(life_prompt.TOOL_DESCRIPTIONS, tool, life_prompt.TOOL_DESCRIPTIONS[tool] + "改")
-    assert life_agent.life_tool_schema_sha256() != original
+    assert life_agent.life_tool_schema_sha256(has_assistant=True) != original_full
+    if tool != ASSISTANT_TOOL:
+        assert life_agent.life_tool_schema_sha256(has_assistant=False) != original_base
 
 
 class _FailingScriptedModel(ScriptedModel):
@@ -120,8 +124,8 @@ async def test_followup_requests_hide_receipts_and_keep_memory_pairing_and_initi
     assert all(user == users[0] for user in users) and all(system == systems[0] for system in systems)
     for item in client.requests:
         names = {tool["function"]["name"] for tool in item["tools"]}
-        assert "finish" not in names
-        assert set(REQUEST_MODELS) <= names
+        assert "finish" not in names and ASSISTANT_TOOL not in names
+        assert (set(REQUEST_MODELS) - {ASSISTANT_TOOL}) <= names
         assert len(item["tools"]) == 11
 
 

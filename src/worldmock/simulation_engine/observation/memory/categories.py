@@ -24,7 +24,7 @@ from worldmock.recording_engine.projections.commerce.action_orders import placed
 from worldmock.recording_engine.storage.store import FootprintStore
 from worldmock.resource_engine.catalog.models import App, Catalog, Content, channel_key
 from worldmock.simulation_engine.activities.content.location_activities import location_units
-from worldmock.state.interaction.actions import SEARCH_TOOL, START_TOOLS
+from worldmock.state.interaction.actions import ASSISTANT_TOOL, SEARCH_TOOL, START_TOOLS
 from worldmock.state.interaction.control_items import CONTROL_TOOLS
 from worldmock.state.model.memory import MEMORY_CATEGORIES, MemoryCategory
 from worldmock.state.world.activity import ActivityState
@@ -157,6 +157,9 @@ def activity_derivation(book: CategoryBook, activity: ActivityState, goods_ids: 
         return Derivation(goods_category(book, goods_ids), 2)
     if activity.kind == ActivityKind.SEARCH:
         return Derivation(search_category(book, activity.data, activity.started_at), 2)
+    if activity.kind == ActivityKind.ASSISTANT:
+        app = book.catalog.apps[activity.data["app_id"]]
+        return _override(app) or Derivation(assistant_category(book, activity.data, activity.started_at), 2)
     if activity.kind == ActivityKind.TRAVEL:
         commute = _commutes(book, activity.location_id, activity.destination_id, activity.started_at)
         return Derivation(_WORK, 4) if commute else Derivation(_LIFE, 7)
@@ -182,13 +185,23 @@ def goods_category(book: CategoryBook, goods_ids: Sequence[str]) -> MemoryCatego
 
 def search_category(book: CategoryBook, data: Mapping[str, Any], started_at: int = 0) -> MemoryCategory:
     """@brief 搜索活动的类别：命中的商品或地点含食品线索、或检索词含食品词时为饮食，涉及工作日班次时为工作，否则生活。"""
+    return _qa_category(book, data, "query", started_at)
+
+
+def assistant_category(book: CategoryBook, data: Mapping[str, Any], started_at: int = 0) -> MemoryCategory:
+    """@brief 个人助手活动的类别：核验卡片或提问含食品线索时为饮食，涉及工作日班次或工作地时为工作，否则生活。"""
+    return _qa_category(book, data, "prompt", started_at)
+
+
+def _qa_category(book: CategoryBook, data: Mapping[str, Any], text_key: str, started_at: int) -> MemoryCategory:
+    """@brief 搜索与个人助手共用的核验卡片及提问文本确定性类别推导。"""
     answer = data.get("answer") or {}
     goods_rows = answer.get("goods_rows") or ()
     place_rows = answer.get("place_rows") or ()
-    query = str(data.get("query", ""))
-    if _search_has_food(book, goods_rows, place_rows, query):
+    text = str(data.get(text_key, ""))
+    if _search_has_food(book, goods_rows, place_rows, text):
         return _FOOD
-    if _search_has_work(book, place_rows, query, started_at):
+    if _search_has_work(book, place_rows, text, started_at):
         return _WORK
     return _LIFE
 
@@ -226,6 +239,8 @@ def rejected_category(book: CategoryBook, store: FootprintStore, request: Event)
     tool, arguments = request.data["tool_name"], request.data["request"]
     if tool == SEARCH_TOOL:
         return _FOOD if _food_name(book, arguments["query"]) else _LIFE
+    if tool == ASSISTANT_TOOL:
+        return _rejected_assistant(book, arguments["app"], arguments["prompt"])
     if tool not in START_TOOLS or arguments["action"] == "sleep":
         return _LIFE
     if tool == START_TOOLS[0] and arguments["action"] == "travel":
@@ -247,7 +262,7 @@ def request_category(book: CategoryBook, store: FootprintStore, request: Event, 
     :param activity_categories: 调用方为本条目读到的每项活动算出的类别（活动身份 → 类别）。
     """
     tool = request.data["tool_name"]
-    if tool in START_TOOLS or tool == SEARCH_TOOL:
+    if tool in START_TOOLS or tool in (SEARCH_TOOL, ASSISTANT_TOOL):
         identity = None if result.data.get("status") == "rejected" else result.activity_id
     elif tool in CONTROL_TOOLS or tool == "continue_activity":
         identity = result.data["data"]["activity_ids"][0] if result.data["status"] == "completed" else None
@@ -401,6 +416,22 @@ def _rejected_location(book: CategoryBook, target: str, detail: str, moment: int
                  if channel_key(item.name) == channel_key(detail)), None)
     derived = None if unit is None else _location_rules(book, unit.contents[0], place.location_id, moment)
     return _LIFE if derived is None else derived.category
+
+
+def _rejected_assistant(book: CategoryBook, app_name: str, prompt: str) -> MemoryCategory:
+    """@brief 被拒个人助手请求：命中带显式覆盖的个人助手应用时取覆盖，否则按提问文本判定饮食或生活。"""
+    key = channel_key(app_name)
+    app = next(
+        (
+            book.catalog.apps[aid]
+            for aid in book.catalog.assistant_app_ids
+            if channel_key(book.catalog.apps[aid].name) == key
+        ),
+        None,
+    )
+    if app is not None and app.memory_category is not None:
+        return app.memory_category
+    return _FOOD if _food_name(book, prompt) else _LIFE
 
 
 def _food_name(book: CategoryBook, name: str) -> bool:

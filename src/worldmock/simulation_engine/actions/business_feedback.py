@@ -33,7 +33,7 @@ def _affected_fields(request: dict, code: str) -> list[tuple[str | int, ...]]:
     """@brief 依据工具实际结构和业务条件定位，不暴露内部价格、身份或时长。"""
     if isinstance(request.get("items"), list):
         return [("items", index, "activity_name") for index in range(len(request["items"]))]
-    for field in ("task_name", "goals", "query", "target"):
+    for field in ("task_name", "goals", "query", "app", "target"):
         if field in request:
             return [(field,)]
     return []

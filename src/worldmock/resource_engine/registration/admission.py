@@ -127,6 +127,7 @@ def _check_content_apps(values, apps) -> None:
     """@brief 地点、商品、内容与提醒只可引用内容 app。"""
     _check_bindings(values, apps)
     if any(apps[key].role != "content" for key in values):
+        _LOGGER.error("Content-only binding references non-content app in %s", values)
         raise RegistrationError("APP_ROLE_BINDING_INVALID")
 
 
@@ -391,25 +392,31 @@ def _check_method_reference(source: str, value: str, methods: frozenset[str]) ->
 
 
 def _check_apps(rows, methods: frozenset[str]) -> None:
-    """@brief 功能 app 至少有购买或出行方式一种绑定，内容 app 不得携带绑定且至少有内容或接单。"""
+    """@brief 功能 app 至少有购买或出行方式一种绑定，内容 app 不得携带绑定且至少有内容或接单，个人助手 app 排他独立。"""
     names = {channel_key(p.display_name) for p in rows["locations"]}
     for number, app in enumerate(rows["apps"], start=1):
         if channel_key(app.name) in names:
+            _LOGGER.error("App %s name collides with a location display_name", app.app_id)
             raise RegistrationError("APP_NAME_COLLIDES_LOCATION")
         if app.role == "function":
             if not app.actions and not app.travel_method_ids:
+                _LOGGER.error("Function app %s declares neither actions nor travel_method_ids", app.app_id)
                 raise RegistrationError("APP_UNBOUND")
             _check_order(app.actions)
             _check_order(app.travel_method_ids)
             for value in app.travel_method_ids:
                 _check_method_reference(f"app-catalog.jsonl:{number}", value, methods)
             continue
-        if {"actions", "travel_method_ids"} & app.model_fields_set:
+        if app.actions or app.travel_method_ids or ({"actions", "travel_method_ids"} & app.model_fields_set):
+            _LOGGER.error("Non-function app %s (role=%s) declares actions or travel_method_ids", app.app_id, app.role)
             raise RegistrationError("APP_ROLE_BINDING_INVALID")
+        if app.role == "assistant":
+            continue
         explicit = any(app.app_id in c.app_ids for c in rows["contents"])
         directory = any(app.app_id in g.app_ids for g in rows["goods"]) or any(
             app.app_id in p.app_ids and any(p.kind in g.store_kinds for g in rows["goods"]) for p in rows["locations"])
         if not explicit and not directory:
+            _LOGGER.error("Content app %s has neither content nor merchant bindings", app.app_id)
             raise RegistrationError("APP_UNBOUND")
 
 
@@ -438,14 +445,20 @@ def _check_callbacks(rows, apps, methods: frozenset[str]) -> None:
             _time_minutes(trigger.time)
         if effect.type == "state_delta":
             if effect.state not in states:
+                _LOGGER.error("Callback rule %s references unregistered state %s", rule.rule_id, effect.state)
                 raise RegistrationError("CALLBACK_STATE_UNREGISTERED")
             if effect.delta == 0:
+                _LOGGER.error("Callback rule %s declares zero state delta", rule.rule_id)
                 raise RegistrationError("ENVIRONMENT_NUMBER_INVALID")
         if effect.type == "footprint_chain":
             if not effect.steps or any(not step.app_pool for step in effect.steps):
+                _LOGGER.error("Callback rule %s declares an empty footprint_chain or app_pool", rule.rule_id)
                 raise RegistrationError("CALLBACK_FOOTPRINT_EMPTY")
             for step in effect.steps:
                 _check_bindings(step.app_pool, apps)
+                if any(apps[key].role == "assistant" for key in step.app_pool):
+                    _LOGGER.error("Callback rule %s footprint_chain app_pool references assistant app", rule.rule_id)
+                    raise RegistrationError("APP_ROLE_BINDING_INVALID")
         _check_notify(rule, states, apps)
 
 

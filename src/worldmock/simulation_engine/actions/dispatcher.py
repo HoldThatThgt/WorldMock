@@ -14,6 +14,7 @@ from worldmock.recording_engine.events.models import EventDraft
 from worldmock.simulation_engine.actions import admission
 from worldmock.simulation_engine.actions.name_resolution import resolution_data
 from worldmock.simulation_engine.actions.start_group import StartGroups, ToolInvocation, frozen_observation
+from worldmock.simulation_engine.activities.assistant.assistant_activity import start_assistant
 from worldmock.simulation_engine.activities.content.interact import InteractivityRuntime
 from worldmock.simulation_engine.activities.content.location_activities import unit_done
 from worldmock.simulation_engine.activities.lifecycle import activity_control, sessions
@@ -28,7 +29,7 @@ from worldmock.simulation_engine.scheduling.plans import errands
 from worldmock.simulation_engine.world.context import EngineContext
 from worldmock.simulation_engine.world.world_updates import _put_activity, _put_agent, place_names
 from worldmock.state.decisions.results import ActionResult
-from worldmock.state.interaction.actions import START_TOOLS
+from worldmock.state.interaction.actions import ASSISTANT_TOOL, START_TOOLS
 from worldmock.state.interaction.control_items import control_errands, control_items
 from worldmock.state.interaction.errors import ErrorItem
 from worldmock.state.interaction.request_errors import argument_report
@@ -122,6 +123,8 @@ class ActionHandlers:
         changed = changed.model_copy(update={"activities": activities})
         owner = changed.agents[pending.agent_id]
         if any(item.kind == ActivityKind.SEARCH for item in selected) and owner.suspended_loop is not None:
+            changed = _put_agent(changed, owner.model_copy(update={"suspended_loop": None}, deep=True))
+        elif any(item.kind == ActivityKind.ASSISTANT for item in selected) and owner.suspended_loop is not None:
             changed = _put_agent(changed, owner.model_copy(update={"suspended_loop": None}, deep=True))
         if departed:
             changed = sessions.end_transit(
@@ -411,11 +414,17 @@ class ActionHandlers:
             status=ActionStatus.COMPLETED, occurred_at=state.current_time, activity_id=activity.activity_id,
             message="Activity changed", data={"activity": activity.model_dump(mode="json")})
 
+    def _ask_assistant(self, state: WorldState, pending: ToolInvocation) -> tuple[WorldState, ActionResult]:
+        """@brief 受理 ask_assistant 并在副槽位启动个人助手咨询活动。"""
+        return start_assistant(self.context, state, pending)
+
     def dispatch(self, state: WorldState, group: Sequence[ToolInvocation]) -> tuple[WorldState, list[ActionResult]]:
         """@brief 在独立世界副本上执行一条或多条同次动作调用，返回新世界与各动作结果。"""
         tools = [pending.tool_name for pending in group]
-        if not group or any(tool not in REQUEST_MODELS or tool in {"recall_task_summary", "search_world"}
-                            for tool in tools):
+        if not group or any(
+            tool not in REQUEST_MODELS or tool in {"recall_task_summary", "search_world", ASSISTANT_TOOL}
+            for tool in tools
+        ):
             _LOGGER.error("Unsupported or read-only tool reached world dispatch")
             raise BusinessRuleError("ACTION_REQUEST_INVALID")
         changed = state.model_copy(deep=True)

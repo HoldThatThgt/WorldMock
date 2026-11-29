@@ -23,6 +23,7 @@ from worldmock.recording_engine.projections.commerce.action_orders import placed
 from worldmock.recording_engine.projections.presentation.display_wording import TITLE_LIST_LIMIT, delivery_delay_phrase
 from worldmock.recording_engine.storage.store import FootprintStore
 from worldmock.simulation_engine.activities.lifecycle import activity_control
+from worldmock.simulation_engine.observation.layers.assistant_projection import format_card_lines
 from worldmock.simulation_engine.observation.memory.categories import (
     CategoryBook,
     activity_category,
@@ -47,9 +48,10 @@ from worldmock.simulation_engine.observation.wording.settled_text import (
     receipt_phrase,
     track_kits,
 )
-from worldmock.state.interaction.actions import SEARCH_TOOL, START_TOOLS
+from worldmock.state.interaction.actions import ASSISTANT_TOOL, SEARCH_TOOL, START_TOOLS
 from worldmock.state.interaction.control_items import CONTROL_TOOLS, control_items
 from worldmock.state.model.memory import MEMORY_CATEGORIES, MemoryCategory
+from worldmock.state.observation.labels import prompt_summary
 from worldmock.state.planning.errands import CANCELLED_KIND, COMPLETED_KIND, REGISTERED_KIND, UPDATED_KIND
 from worldmock.state.world.activity import ActivityState
 from worldmock.state.world.kinds import ActivityKind, ActivityStatus
@@ -75,8 +77,8 @@ CLOSING_CLOCK = "24:00"
 #: 四种自述前缀。
 PROGRESS_PREFIX, VIEW_PREFIX, MEMORY_PREFIX, BODY_PREFIX = "进展·", "看法·", "记住：", "正文："
 #: 核验行的种类闭集。
-LINE_KINDS = ("ending", "purchase", "delivery", "pickup", "receipt", "errand_done", "search", "pause", "start",
-              "rejection", "errand_change", "revise", "fallback", "crossing")
+LINE_KINDS = ("ending", "purchase", "delivery", "pickup", "receipt", "errand_done", "search", "assistant",
+              "pause", "start", "rejection", "errand_change", "revise", "fallback", "crossing")
 #: 自述项的种类闭集与渲染次序档位（routine 只进全文）。
 SELF_RANKS = {"summary": 0, "progress": 0, "view": 1, "memory": 2, "routine": 2, "continue": 2, "body": 3}
 #: 缓存读的本人事件类型。
@@ -487,7 +489,7 @@ def _purchase_drafts(scope: _Scope) -> list[_Draft]:
 
 
 def _ending_drafts(scope: _Scope, bought: set[str]) -> list[_Draft]:
-    """@brief 结束事件落在窗口里的本人活动：搜索做完一行搜索行，有购买行的购买活动不写，其余一行结束行。"""
+    """@brief 结束事件落在窗口里的本人活动：搜索与个人助手做完各出专行，有购买行的购买活动不写，其余一行结束行。"""
     upper = scope.windows[-1][1]
     drafts = []
     for activity_id, ending in scope.cached.endings.items():
@@ -498,8 +500,13 @@ def _ending_drafts(scope: _Scope, bought: set[str]) -> list[_Draft]:
             raise _fail("Ended activity has no terminal snapshot")
         if activity.kind == ActivityKind.PURCHASE and activity.origin_action_id in bought:
             continue
-        done = activity.kind == ActivityKind.SEARCH and activity.status == ActivityStatus.COMPLETED
-        drafts.append(_Draft("search" if done else "ending", (ending.event_seq, 0, activity.started_at, activity_id),
+        if activity.kind == ActivityKind.SEARCH and activity.status == ActivityStatus.COMPLETED:
+            kind = "search"
+        elif activity.kind == ActivityKind.ASSISTANT and activity.status == ActivityStatus.COMPLETED:
+            kind = "assistant"
+        else:
+            kind = "ending"
+        drafts.append(_Draft(kind, (ending.event_seq, 0, activity.started_at, activity_id),
                              _event_ids(ending, _result_at(scope.cached, seq)), (activity_id,)))
     return drafts
 
@@ -572,8 +579,10 @@ def _own_drafts(scope: _Scope, requests: Sequence[Event], results: Sequence[Even
     for req, res in accepted:
         if req.data["tool_name"] == "pause_activity":
             drafts.extend(_Draft("pause", (), _event_ids(req, res), (cid,)) for cid in _control_ids(req, res))
-    starts = sorted([(req, res) for req, res in accepted if req.data["tool_name"] in (*START_TOOLS, SEARCH_TOOL)],
-                    key=lambda pair: _slot_rank(pair[0]))
+    starts = sorted(
+        [(req, res) for req, res in accepted if req.data["tool_name"] in (*START_TOOLS, SEARCH_TOOL, ASSISTANT_TOOL)],
+        key=lambda pair: _slot_rank(pair[0]),
+    )
     if starts:
         ids = [res.activity_id for _, res in starts]
         if any(identity is None for identity in ids):
@@ -588,11 +597,11 @@ def _own_drafts(scope: _Scope, requests: Sequence[Event], results: Sequence[Even
 
 
 def _slot_rank(request: Event) -> int:
-    """@brief 开始组里 start_main_activity 在前、其余按开始/搜索顺排。"""
+    """@brief 开始组里 start_main_activity 在前、其余按开始/搜索/咨询顺排。"""
     tool = request.data["tool_name"]
     if tool in START_TOOLS:
         return START_TOOLS.index(tool)
-    return 2 if tool == SEARCH_TOOL else 0
+    return 2 if tool in (SEARCH_TOOL, ASSISTANT_TOOL) else 0
 
 
 def _errand_change_drafts(scope: _Scope, requests: Sequence[Event]) -> list[_Draft]:
@@ -851,15 +860,25 @@ def _search_line(scope: _Scope, facts: _Facts, draft: _Draft) -> tuple[str, str,
     text = f"搜索{target}：查到 {len(goods_rows)} 项商品、{len(place_rows)} 个地点"
     clock = entry_clock(activity.ended_at, scope.day, zone)
     where = "全部途径" if app_id is None else catalog.apps[app_id].name
-    answers = [f"{clock} 在{where}搜{activity.data['query']}"]
-    answers += [f"{row['name']} {row.get('price', compact_money_phrase(row['price_fen']))}"
-                f"{'' if row.get('available', True) else '，当时不可买'}" for row in goods_rows]
-    answers += [
-        f"{row['name']}（{row['kind']}，"
-        f"{'、'.join(row['today_hours']) if isinstance(row.get('today_hours'), list) else row.get('today_hours', '')}）"
-        for row in place_rows
-    ]
-    return text, text, text, tuple(answers)
+    answers = (f"{clock} 在{where}搜{activity.data['query']}", *format_card_lines(goods_rows, place_rows))
+    return text, text, text, answers
+
+
+def _assistant_line(scope: _Scope, facts: _Facts, draft: _Draft) -> tuple[str, str, str, tuple[str, ...]]:
+    """@brief 个人助手行「〈时刻前缀〉咨询〈app 名〉〈问题摘要〉：已获答」与全文里的「当时咨询」。"""
+    activity = facts.snapshots[draft.activities[0]]
+    answer = activity.data["answer"]
+    app_name = scope.book.catalog.apps[activity.data["app_id"]].name
+    prompt = str(activity.data["prompt"])
+    text = f"{_prefix(scope, activity.ended_at)}咨询{app_name}{prompt_summary(prompt)}：已获答"
+    clock = entry_clock(activity.ended_at, scope.day, scope.book.timezone)
+    goods_rows, place_rows = answer.get("goods_rows", ()), answer.get("place_rows", ())
+    answers = (
+        f"{clock} 问{app_name}：{prompt_summary(prompt, 60)}",
+        f"答：{prompt_summary(str(answer['reply']), 120)}",
+        *format_card_lines(goods_rows, place_rows),
+    )
+    return text, text, text, answers
 
 
 def _errand_done_line(scope: _Scope, facts: _Facts, draft: _Draft) -> tuple[str, str, str, tuple[str, ...]]:
@@ -905,6 +924,8 @@ def _action_object(request: Event) -> str:
         return "购买" + "、".join(arguments["target"])
     if tool == SEARCH_TOOL:
         return f"搜索{arguments['query']}"
+    if tool == ASSISTANT_TOOL:
+        return f"咨询{arguments['app']}"
     if tool in CONTROL_TOOLS:
         names = (short_name(item.activity_name) for item in control_items(tool, arguments))
         return _CONTROL_VERBS[tool] + "、".join(names)
@@ -935,7 +956,8 @@ def _crossing_line(scope: _Scope, facts: _Facts, draft: _Draft) -> tuple[str, st
 #: 各种核验行的写法，按 LINE_KINDS 的次序逐一对应。
 _WRITERS: dict[str, Callable[[_Scope, _Facts, _Draft], tuple[str, str, str, tuple[str, ...]]]] = dict(zip(LINE_KINDS, (
     _ending_line, _purchase_line, _arrival_line, _arrival_line, _receipt_line, _errand_done_line, _search_line,
-    _pause_line, _start_line, _rejection_line, _errand_change_line, _revise_line, _fallback_line, _crossing_line),
+    _assistant_line, _pause_line, _start_line, _rejection_line, _errand_change_line, _revise_line, _fallback_line,
+    _crossing_line),
     strict=True))
 
 
@@ -1022,14 +1044,18 @@ def short_name(name: str) -> str:
 
 
 def entry_full(entry: TodayEntry, category: str | None = None) -> dict | None:
-    """@brief 条目全文（完整行、当时查到与全部自述，不截断）；给出类别时是这一类的部分，这一类没有行和项时为 None。"""
+    """@brief 条目全文（完整行、当时查到、当时咨询与全部自述，不截断）；给出类别时是这一类的部分，没有行和项时为 None。"""
     lines = [line for line in entry.lines if category is None or line.category == category]
     items = [item for item in entry.items if category is None or item.category == category]
     if category is not None and not lines and not items:
         return None
     full: dict[str, Any] = {"时刻": entry.clock, "类别": entry.category if category is None else category}
-    parts = (("核验", [line.full for line in lines]), ("当时查到", [text for line in lines for text in line.answers]),
-             ("自述", [item.text for item in items]))
+    parts = (
+        ("核验", [line.full for line in lines]),
+        ("当时查到", [text for line in lines if line.kind == "search" for text in line.answers]),
+        ("当时咨询", [text for line in lines if line.kind == "assistant" for text in line.answers]),
+        ("自述", [item.text for item in items]),
+    )
     full.update((key, values) for key, values in parts if values)
     return full
 

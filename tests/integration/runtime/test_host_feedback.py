@@ -132,7 +132,7 @@ async def test_protocol_feedback_is_the_shared_structure_with_the_fixed_instruct
 
 def test_argument_errors_are_written_per_field_without_any_validation_dump() -> None:
     """类型、范围、十六进制身份与多余字段全部精确定位，JSON 原值不字符串化。"""
-    _, models = _life_turn_tools(2, False)
+    _, models = _life_turn_tools(False)
     memory = _memory("我记得 3e71a031bb3d4103 那会儿很累。", importance=1.5)
     arguments = {**_conclude_args(_WAIT, memories=[[memory]]), "extra": 1}
     error = validate_single_tool_call(LoopToolCall("conclude_activity", arguments, "c1"), models)
@@ -150,7 +150,7 @@ def test_argument_errors_are_written_per_field_without_any_validation_dump() -> 
 @pytest.mark.asyncio
 async def test_protocol_feedback_is_a_structure_with_its_evidence_text() -> None:
     """ProtocolFeedback 是不可变结构；模型证据的 error 与它的 text 一致。"""
-    _, models = _life_turn_tools(2, False)
+    _, models = _life_turn_tools(False)
     wrong = {**_WAIT_CHOICE, "action": "bad"}
     error = validate_single_tool_call(LoopToolCall(MAIN_TOOL, wrong, "c1"), models)
     copied = copy.deepcopy(error)

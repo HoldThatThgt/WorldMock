@@ -249,6 +249,35 @@ def test_search_category_derives_food_work_life(tmp_path):
                                  answer={"goods_rows": [], "place_rows": [{"location_id": "office"}]})) == ("工作", 2)
 
 
+def test_assistant_activity_and_rejected_ask_assistant_categories(tmp_path, store):
+    """个人助手活动按规则 0 显式覆盖优先，其次按提问与核验卡片推导饮食/工作/生活；被拒 ask_assistant 同理。"""
+    root = add_rows(
+        sample(tmp_path), "app-catalog.jsonl", "app_id",
+        {"app_id": "chatgpt", "name": "ChatGPT", "role": "assistant"},
+        {"app_id": "work-ai", "name": "工作助手", "role": "assistant", "memory_category": "工作"},
+    )
+    doc = tomlkit.parse((root / "config.toml").read_text(encoding="utf-8"))
+    doc["model_routing"]["assistant"] = "reasoner"
+    (root / "config.toml").write_text(tomlkit.dumps(doc), encoding="utf-8", newline="\n")
+    book = book_of(root)
+    moment = at(MONDAY, "10:00")
+    assert derive(book, activity("assistant", "home", moment, app_id="work-ai", prompt="随便聊聊")) == ("工作", 0)
+    assert derive(book, activity("assistant", "home", moment, app_id="chatgpt", prompt="周末去哪玩")) == ("生活", 2)
+    assert derive(book, activity("assistant", "home", moment, app_id="chatgpt", prompt="晚饭吃什么")) == ("饮食", 2)
+    assert derive(book, activity("assistant", "home", moment, app_id="chatgpt", prompt="推荐一下",
+                                 answer={"goods_rows": [{"goods_id": "lemon-tea"}], "place_rows": []})) == ("饮食", 2)
+    assert derive(book, activity("assistant", "home", moment, app_id="chatgpt", prompt="去公司怎么走")) == ("工作", 2)
+    assert rejected_category(
+        book, store, requested(store, "ask_assistant", {"app": "工作助手", "prompt": "喝奶茶", "new_chat": False})
+    ) == "工作"
+    assert rejected_category(
+        book, store, requested(store, "ask_assistant", {"app": "ChatGPT", "prompt": "喝奶茶", "new_chat": False})
+    ) == "饮食"
+    assert rejected_category(
+        book, store, requested(store, "ask_assistant", {"app": "ChatGPT", "prompt": "今天穿什么", "new_chat": False})
+    ) == "生活"
+
+
 def test_commute_between_home_and_workplace_on_a_workday_is_work(tmp_path):
     book = book_of(sample(tmp_path))
     for origin, destination in (("home", "office"), ("office", "home")):

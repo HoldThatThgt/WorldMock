@@ -5,12 +5,12 @@ from worldmock.state.interaction.actions import START_TOOLS, binding_action, sta
 from worldmock.simulation_engine.actions.name_resolution import named_supply_row, sleep_row
 
 
-@pytest.mark.parametrize("action", ["travel", "purchase", "sleep", "interact", "search"])
+@pytest.mark.parametrize("action", ["travel", "purchase", "sleep", "interact", "search", "assistant"])
 def test_binding_row_carries_action_detail_and_note(action):
     """动作行恒有动作、detail 与不可用备注三个键；detail 是调用里要写的名称。"""
     assert binding_action(action) == {"action": action, "detail": None, "note": None}
     assert binding_action(action, "步行") == {"action": action, "detail": "步行", "note": None}
-    assert set(ACTIVITY_ACTIONS) == {"travel", "purchase", "sleep", "interact", "search"}
+    assert set(ACTIVITY_ACTIONS) == {"travel", "purchase", "sleep", "interact", "search", "assistant"}
 
 
 @pytest.mark.parametrize("action", ["walk", "drive", "take_taxi", "take_bus", "wait", "do", "travel_to", "call", ""])

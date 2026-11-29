@@ -125,7 +125,7 @@ def person(agent_id: int = 1, frozen=None) -> LifeAgent:
     from worldmock.agents.life_agent import LifeAgent, person_inputs
 
     env = frozen or inputs()
-    return LifeAgent(person_inputs(env.persona_by_id[agent_id]))
+    return LifeAgent(person_inputs(env.persona_by_id[agent_id], has_assistant=bool(env.catalog.assistant_app_ids)))
 
 
 async def turns_with_history(
@@ -165,7 +165,8 @@ async def decide(engine, label: str, responses, agent_id: int = 1):
     model = ScriptedModel(responses)
     frozen = engine.context.inputs
     binding = resolved_binding(model, frozen=frozen, stage="action", agent_id=agent_id)
-    outcome = await LifeAgent(person_inputs(frozen.persona_by_id[agent_id])).decide_wakeup(wakeup, sandbox, binding)
+    agent_inputs = person_inputs(frozen.persona_by_id[agent_id], has_assistant=bool(frozen.catalog.assistant_app_ids))
+    outcome = await LifeAgent(agent_inputs).decide_wakeup(wakeup, sandbox, binding)
     engine.commit_barrier([outcome])
     committed = [
         event for event in engine.context.store.iter_events(engine.context.store.last_event_seq)

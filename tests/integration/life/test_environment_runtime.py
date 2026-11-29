@@ -64,7 +64,7 @@ def test_public_layers_validate_and_contain_four_felt_signals(engine_factory):
     assert data["environment_layer"]["location"]["name"] == "家"
     assert all(isinstance(value, str) for value in data["environment_layer"]["body"].values())
     assert not any(row["kind"] == "person" for row in data["tool_layer"]["targets"])
-    assert data["known_activity_actions"] == ["travel", "purchase", "sleep", "interact", "search"]
+    assert data["known_activity_actions"] == ["travel", "purchase", "sleep", "interact", "search", "assistant"]
 
 
 @pytest.mark.parametrize("method,identity,seconds,fare,exertion", [

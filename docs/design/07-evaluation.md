@@ -39,9 +39,9 @@ flowchart LR
 
 `behavior-metrics-4` 报告实际内容消费、人物经过时间、睡眠、唤醒、早到、食品多样性、
 外部约束、班次出勤与作息偏离。经过时间使用实际区间并集，跨槽并行不重复计算。
-内容接触只取实际正向播放；搜索、推送和系统应用足迹不算消费。
+内容接触只取实际正向播放；搜索、个人助手咨询、推送和系统应用足迹不算消费。
 食品样本只取本人实际 `snack`、`meal` 收货；付款和待领取订单不算收货。地点内容做完时的完成效果不算用餐收货，不计入食品样本。
-`metrics.py` 计算模型与观察门控指标时：`_decision_model_requests` 明确排除 `data.purpose == "search_session"` 的搜索子会话调用，避免子会话回合混入数字人决策轮统计；`_observation_gate` 按 `(agent_id, wakeup_id)` 取每次唤醒的第一条 `model_request`，若消息以 `role == "user"` 结尾（日初首轮或短测试样本）取 `("user", user_text)` 作为观察签名，若消息以 `role == "tool"` 结尾（同日续行唤醒）取末尾连续配对 `role: "tool"` 差量消息正文元组 `("tool", tuple(trailing_tool_contents))` 作为观察签名，同时严格校验任何一条 `_decision_model_requests` 中的 `role == "user"` 消息总数不得超过 `1`（出现多条 `user` 消息直接判门禁失败），并在报告中补充缓存命中率与日内 Compaction 摘要字段。
+`metrics.py` 计算模型与观察门控指标时：`_decision_model_requests` 明确排除所有 `data.purpose` 非空的调用（含 `data.purpose == "search_session"` 的搜索子会话调用与 `data.purpose == "assistant_session"` 的个人助手子会话调用），避免子会话回合混入数字人决策轮统计；`_observation_gate` 按 `(agent_id, wakeup_id)` 取每次唤醒的第一条 `model_request`，若消息以 `role == "user"` 结尾（日初首轮或短测试样本）取 `("user", user_text)` 作为观察签名，若消息以 `role == "tool"` 结尾（同日续行唤醒）取末尾连续配对 `role: "tool"` 差量消息正文元组 `("tool", tuple(trailing_tool_contents))` 作为观察签名，同时严格校验任何一条 `_decision_model_requests` 中的 `role == "user"` 消息总数不得超过 `1`（出现多条 `user` 消息直接判门禁失败），并在报告中补充缓存命中率与日内 Compaction 摘要字段。
 
 作息偏离 `routine_deviation` 之后是两项回顾报告，只读 `memory_digest_generated` 事件，只报告、不进门禁，
 `behavior-metrics-4` 标识不变：
@@ -112,7 +112,7 @@ flowchart LR
   都由认证核对（[记录引擎](05-recording-engine.md)「完整导出认证」）；认证失败时它抛出的 `IntegrityError` 原样上抛，工具不重复这些
   核对。认证之后只读 `manifest.json`、`events.jsonl`、`purchases.jsonl`、`quality.json` 与 `assets/<sha256>`；不读运行目录和人物
   工作区，除 `--output` 指定的报告外不写任何文件。
-- 只接收当前代码写出的导出：认证用当前代码重算质量报告（`quality.json` `schema_version = 12`，对应 `RUN_MANIFEST_SCHEMA_VERSION = 9` 与 `EXPORT_SCHEMA_VERSION = 10`）并与 `quality.json` 逐字节比较，旧代码写出的导出通不过认证，
+- 只接收当前代码写出的导出：认证用当前代码重算质量报告（`quality.json` `schema_version = 13`，对应 `RUN_MANIFEST_SCHEMA_VERSION = 10` 与 `EXPORT_SCHEMA_VERSION = 11`）并与 `quality.json` 逐字节比较，旧代码写出的导出通不过认证，
   工具不另查版本号。分层记忆提案的两次基线运行 V、B（质量版本 9、目录格式 5）因此不能作为输入。试点报告与 V、B 并列时只取提案
   第四章「试点指标」表与 P0 一条里写出数字的项：M2 0% 与 2 次，M3 21/134，M4 3/4，M5 0.4 次/天与 100% 为空，M6 取提案第二章
   写出的各层大小，M7 0.336，M8 $0.338，M12 5/18 与 B 0/17，措辞回声 V 60/406。提案表里 M1 写作「P0 测」，不在旧运行上计算：
@@ -143,8 +143,8 @@ flowchart LR
 | 名词 | 定义 |
 | --- | --- |
 | 唤醒 `d` | 一条 `decision_started`：`wakeup_id`、时刻 `t_d`、日期 `D_d = local(t_d)`（同名按 `(agent_id, wakeup_id)` 门控） |
-| 唤醒回合请求 | `wakeup_id == d` 且 `data.purpose` 缺失或为 `null` 的 `model_request`（明确排除 `data.purpose == "search_session"` 等非主唤醒调用），按 `event_seq` 排列；对应的 `model_response` 按 `caused_by` 找到 |
-| 首个请求 | 回合请求里 `event_seq` 最小的一条；日初首次唤醒（`day_session is None`）的 `messages` 为 `[system, user]` 两条快照，同日后续唤醒与搜索恢复沿用日会话前缀并在末尾追加配对 `role: "tool"` 差量消息 |
+| 唤醒回合请求 | `wakeup_id == d` 且 `data.purpose` 缺失或为 `null` 的 `model_request`（明确排除 `data.purpose == "search_session"`、`"assistant_session"` 等非主唤醒调用），按 `event_seq` 排列；对应的 `model_response` 按 `caused_by` 找到 |
+| 首个请求 | 回合请求里 `event_seq` 最小的一条；日初首次唤醒（`day_session is None`）的 `messages` 为 `[system, user]` 两条快照，同日后续唤醒以及搜索或个人助手恢复沿用日会话前缀并在末尾追加配对 `role: "tool"` 差量消息 |
 | 回合数 | 回合请求 `call_id` 里 `:model:NNNN:` 的不同 `NNNN` 的个数（每次模型调用都分配新的 `NNNN`，截断重试与纠错回合也不例外） |
 | 唤醒的观察 `O_d` | `wakeup_id == d` 的 `observation` 事件 |
 | 世界请求、受理与结果 | `wakeup_id == d` 的 `action_requested`；它的受理是 `caused_by` 含它的 `action_accepted`（活动快照为 `data.activity`）；它的结果是 `caused_by` 含它的 `action_result` 中 `event_seq` 最小的一条，凡说「结果为 `completed`」都只看这一条的 `data.status`；被拒是 `caused_by` 含它的 `action_rejected` |
@@ -256,12 +256,12 @@ flowchart LR
   null 时为 null。
 - 输出 `{layers, memory_layer_by_observation, fallback_rewrites, persona_layer_identical, token_ratio}`。
 
-**M7 缓存**。读 `quality.json` 的 `model_usage.by_call_class`（含单列的 `search_session`、`day_plan`、`memory_digest` 等调用类）。`fresh_decision_turn` 一行 `priced_tokens` 的
+**M7 缓存**。读 `quality.json` 的 `model_usage.by_call_class`（含单列的 `search_session`、`assistant_session`、`plan_day`、`memory_digest` 等调用类）。`fresh_decision_turn` 一行 `priced_tokens` 的
 `cache_hit_input_tokens / (cache_hit_input_tokens + cache_miss_input_tokens)` 为命中率。输出
 `{fresh_decision_turn: {hit_tokens, miss_tokens, value}, by_call_class: {调用类: 命中率}}`，命中率保留四位；`priced_tokens` 为
 null 的类命中率为 null（`fresh_decision_turn` 的两个 token 数同为 null），两项输入 token 都为 0 时命中率也为 null。
 
-**M8 费用**。一律按冻结的峰时价：取 `quality.json` 的 `model_usage.pricing_snapshot.peak`，每个调用类（含 `search_session`）的费用为
+**M8 费用**。一律按冻结的峰时价：取 `quality.json` 的 `model_usage.pricing_snapshot.peak`，每个调用类（含 `search_session` 与 `assistant_session`）的费用为
 `(hit·cache_hit_input + miss·cache_miss_input + out·output) / 1,000,000`，`priced_tokens` 为 null 的类记 0。除以运行日数得每模拟日
 费用。输出 `{days, per_day_usd, by_call_class: {调用类: 每日美元}, complete}`，`days` 是运行日数，美元保留六位小数，`complete` 照抄
 `model_usage.estimated_cost.complete`。
@@ -270,13 +270,13 @@ null 的类命中率为 null（`fresh_decision_turn` 的两个 token 数同为 n
 - 每天唤醒数：按唤醒日期计数，`decisions_per_day` 是每个运行日（升序）到唤醒数；带宽 `decision_band` 为 `[81×0.85, 81×1.15]`
   （两位小数）；不在带宽内的日子列入 `days_outside_band`。
 - 拒绝：`rejections` 是 `action_rejected` 事件数；上限 `rejection_limit = 2 × 6 × 运行日数 / 5`（四位小数；基线 6 次出自 5 天的运行）。
-- 回合：每次唤醒的回合数；`exhausted` 是回合数达到 `frozen_run_manifest.model_identity`（v9 中对应人物绑定档的 `max_react_turns`）的唤醒数；`p99`
+- 回合：每次唤醒的回合数；`exhausted` 是回合数达到 `frozen_run_manifest.model_identity`（v10 中对应人物绑定档的 `max_react_turns`）的唤醒数；`p99`
   （一位小数）、`max` 只报告；回合数不少于 6 的唤醒逐个列出 `{wakeup_id, time, turns}`。
 - `run_failures` 是 `run_failed` 事件数。`capacity_compressions` 统计导出事件中 `event_type == "environment_event"` 且 `data.kind == "day_session_compacted"` 的日内 Compaction 事件次数（与 `quality.json` 的 `compaction_count` 对齐）。
 - 刚了结又重新开始：一项活动的结束事件（「做饭活动」一行的口径，含收尾取消与截断）落在上一次唤醒的观察事件与本唤醒的观察事件
   之间（两端都不含），本唤醒受理的某项活动与它目标相同，即在 `restarted` 里列出 `{wakeup_id, time, target}`。目标按受理快照
   （结束的一方按结束事件里的终态快照）的事件身份取，不解析活动名：用内容 app 为 `["app", app_id]`；在地点做的事为 `["content", 系列标题或 content_id]`；购买为 `["purchase", 商品身份升序]`；搜索为
-  `["search", app_id, query]`；出行为 `["travel", destination_id]`；睡眠为 `["sleep"]`。
+  `["search", app_id, query]`；个人助手为 `["assistant", app_id, prompt]`；出行为 `["travel", destination_id]`；睡眠为 `["sleep"]`。
 - 输出 `{decisions_per_day, decision_band, days_outside_band, rejections, rejection_limit, turns, run_failures,
   capacity_compressions, restarted}`，`turns` 为 `{max_react_turns, p99, max, exhausted, six_or_more}`（`same_second_followups` 与跨决策同秒续接链统计随同秒续接架构一并退役）。
 

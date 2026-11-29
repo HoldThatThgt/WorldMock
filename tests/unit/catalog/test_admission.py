@@ -148,3 +148,104 @@ def test_declaration_file_without_rows_leaves_the_map_unchanged(catalog_dir):
     catalog = load_catalog(catalog_dir, 7)
     assert "map.jsonl" in [entry.path for entry in catalog.manifest.files]
     assert catalog.map_sha256 == FIXTURE_MAP_SHA256
+
+
+def test_assistant_apps_admitted_without_bindings_and_sorted_in_catalog(tmp_path):
+    """@brief role='assistant' 豁免静态内容与商户绑定，按 app_id 升序导出 assistant_app_ids 并保留可选记忆分类。"""
+    import shutil
+    from tests.data_paths import MULTI_AGENT_ENVIRONMENT_ROOT
+    from tests.life.environment_inputs import catalog_rows, copy_environment, write_catalog_rows
+
+    multi_dir = MULTI_AGENT_ENVIRONMENT_ROOT / "catalog"
+    try:
+        validate_catalog_files(multi_dir)
+        multi = load_catalog(multi_dir, 7)
+    except Exception as exc:
+        raise AssertionError(f"Assistant apps without static bindings must be admitted: {exc}") from exc
+    assert multi.assistant_app_ids == ("chatgpt", "claude")
+    assert multi.apps["chatgpt"].role == "assistant" and multi.apps["claude"].role == "assistant"
+    assert "chatgpt" not in multi.apps_by_action["purchase"]
+    assert all("chatgpt" not in bound for bound in multi.apps_by_travel_method.values())
+
+    env_copy = copy_environment(tmp_path / "with-kimi")
+    apps = catalog_rows(env_copy, "app-catalog.jsonl")
+    apps.append({"app_id": "kimi", "memory_category": "生活", "name": "Kimi", "role": "assistant"})
+    apps.sort(key=lambda row: row["app_id"])
+    write_catalog_rows(env_copy, "app-catalog.jsonl", apps)
+    cat_copy = env_copy / "catalog"
+    validate_catalog_files(cat_copy)
+    loaded = load_catalog(cat_copy, 7)
+    assert loaded.assistant_app_ids == ("kimi",)
+    assert loaded.apps["kimi"].memory_category == "生活"
+    shutil.rmtree(env_copy)
+
+
+@pytest.mark.parametrize("case,expected_code", [
+    ("actions_nonempty", "APP_ROLE_BINDING_INVALID"),
+    ("travel_methods_nonempty", "APP_ROLE_BINDING_INVALID"),
+    ("actions_empty_explicit", "APP_ROLE_BINDING_INVALID"),
+    ("travel_methods_empty_explicit", "APP_ROLE_BINDING_INVALID"),
+    ("location_ref", "APP_ROLE_BINDING_INVALID"),
+    ("goods_ref", "APP_ROLE_BINDING_INVALID"),
+    ("content_ref", "APP_ROLE_BINDING_INVALID"),
+    ("reminder_ref", "APP_ROLE_BINDING_INVALID"),
+    ("footprint_pool_ref", "APP_ROLE_BINDING_INVALID"),
+    ("collides_location", "APP_NAME_COLLIDES_LOCATION"),
+    ("unsorted_id", "ENVIRONMENT_KIND_INVALID"),
+    ("duplicate_name", "ENVIRONMENT_ID_DUPLICATE"),
+])
+def test_assistant_app_rejects_exclusive_bindings_and_external_references(tmp_path, case, expected_code):
+    """@brief 个人助手应用携带动作/出行字段（含显式空数组）、被外部目录或回调引用、撞名或乱序均拒绝。"""
+    from tests.life.environment_inputs import catalog_rows, copy_environment, write_catalog_rows
+
+    root = copy_environment(tmp_path / case)
+    apps = catalog_rows(root, "app-catalog.jsonl")
+    assistant_row = {"app_id": "chatgpt", "name": "ChatGPT", "role": "assistant"}
+    if case == "actions_nonempty":
+        assistant_row["actions"] = ["purchase"]
+    elif case == "travel_methods_nonempty":
+        assistant_row["travel_method_ids"] = ["walking"]
+    elif case == "actions_empty_explicit":
+        assistant_row["actions"] = []
+    elif case == "travel_methods_empty_explicit":
+        assistant_row["travel_method_ids"] = []
+    elif case == "collides_location":
+        assistant_row["name"] = " 三杯咖啡 "
+    elif case == "duplicate_name":
+        assistant_row["name"] = " 美团 "
+
+    if case == "unsorted_id":
+        apps.append(assistant_row)
+    else:
+        apps = sorted([*apps, assistant_row], key=lambda row: row["app_id"])
+    write_catalog_rows(root, "app-catalog.jsonl", apps)
+
+    if case == "location_ref":
+        locs = catalog_rows(root, "location.jsonl")
+        next(row for row in locs if row["location_id"] == "home")["app_ids"] = ["chatgpt"]
+        write_catalog_rows(root, "location.jsonl", locs)
+    elif case == "goods_ref":
+        goods = catalog_rows(root, "merchant-catalog.jsonl")
+        next(row for row in goods if row["goods_id"] == "online-notebook")["app_ids"] = ["bilibili", "chatgpt"]
+        write_catalog_rows(root, "merchant-catalog.jsonl", goods)
+    elif case == "content_ref":
+        contents = catalog_rows(root, "content-catalog.jsonl")
+        next(row for row in contents if row["content_id"] == "c-article")["app_ids"] = ["bilibili", "chatgpt"]
+        write_catalog_rows(root, "content-catalog.jsonl", contents)
+    elif case == "reminder_ref":
+        write_catalog_rows(root, "callbacks.jsonl", [
+            {"state": "stock", "initial": 1, "cap": 3, "reset_on_goods": []},
+            {"rule_id": "r1", "trigger": {"class": "time", "key": "run_start"},
+             "effect": {"type": "state_delta", "state": "stock", "delta": -1},
+             "notify": {"when": {"state": "stock", "below": 1}, "channel": "app_push",
+                        "app_id": "chatgpt", "text": "提醒"}},
+        ])
+    elif case == "footprint_pool_ref":
+        write_catalog_rows(root, "callbacks.jsonl", [
+            {"rule_id": "r1", "trigger": {"class": "time", "key": "run_start"},
+             "effect": {"type": "footprint_chain",
+                        "steps": [{"kind": "browse", "app_pool": ["chatgpt"], "pick": "random"}]}},
+        ])
+
+    failure = refusal(root / "catalog")
+    assert failure.code == expected_code

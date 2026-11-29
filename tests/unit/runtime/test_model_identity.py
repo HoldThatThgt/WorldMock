@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from tests.frozen_inputs import fixture_metadata
 from worldmock.configuration.inputs.environment import load_environment
 from worldmock.configuration.inputs.models import referenced_profile_ids
+from worldmock.runtime.framework.setup import model_identity as build_model_identity
 from worldmock.state.identity import (
     RUN_MANIFEST_SCHEMA_VERSION,
     ModelIdentity,
@@ -62,8 +63,8 @@ def _model_identity_from_fixture() -> ModelIdentity:
 
 
 def test_run_manifest_schema_version_and_stage_profile_excludes_credentials():
-    """运行清单结构版本为 9，StageProfileIdentity 冻结端点、压缩阈值、缓存键开关与有效输出上限且不含凭据字段。"""
-    assert RUN_MANIFEST_SCHEMA_VERSION == 9
+    """运行清单结构版本为 10，StageProfileIdentity 冻结端点、压缩阈值、缓存键开关与有效输出上限且不含凭据字段。"""
+    assert RUN_MANIFEST_SCHEMA_VERSION == 10
     loaded = load_environment(SOURCE, metadata_loader=fixture_metadata)
     reasoner = loaded.config.models["reasoner"]
     reasoner_meta = loaded.model_metadata["reasoner"]
@@ -103,7 +104,7 @@ def test_run_manifest_schema_version_and_stage_profile_excludes_credentials():
 
 
 def test_model_identity_requires_exact_routed_profiles_and_stage_digests():
-    """ModelIdentity 核对 profiles 与 routing 引用集完全一致，且主/搜索提示与工具指纹成对完整。"""
+    """ModelIdentity 核对 profiles 与 routing 引用集完全一致，且按是否启用个人助手路由要求两套或三套指纹。"""
     identity = _model_identity_from_fixture()
     assert set(identity.profiles) == {"reasoner", "fast_search"}
     assert identity.model_dump(mode="json")["routing"]["search"] == "fast_search"
@@ -117,7 +118,11 @@ def test_model_identity_requires_exact_routed_profiles_and_stage_digests():
             tool_schema_sha256s=identity.tool_schema_sha256s,
         )
 
-    for bad_digests in ({"action": _SHA_A}, {"action": _SHA_A, "search": "not-sha256"}):
+    for bad_digests in (
+        {"action": _SHA_A},
+        {"action": _SHA_A, "search": "not-sha256"},
+        {"action": _SHA_A, "search": _SHA_B, "assistant": _SHA_C},
+    ):
         with pytest.raises(ValidationError, match="prompt_sha256s"):
             ModelIdentity(
                 profiles=identity.profiles,
@@ -125,6 +130,32 @@ def test_model_identity_requires_exact_routed_profiles_and_stage_digests():
                 prompt_sha256s=bad_digests,
                 tool_schema_sha256s=identity.tool_schema_sha256s,
             )
+
+    loaded = load_environment(SOURCE, metadata_loader=fixture_metadata)
+    base_built = build_model_identity(loaded.config, loaded.model_metadata)
+    assert set(base_built.prompt_sha256s) == {"action", "search"}
+    assert set(base_built.tool_schema_sha256s) == {"action", "search"}
+
+    with_assistant_cfg = loaded.config.model_copy(
+        update={
+            "model_routing": loaded.config.model_routing.model_copy(
+                update={"assistant": "reasoner", "assistant_apps": {"chatgpt": "fast_search"}}
+            )
+        }
+    )
+    asst_built = build_model_identity(with_assistant_cfg, loaded.model_metadata)
+    assert set(asst_built.prompt_sha256s) == {"action", "search", "assistant"}
+    assert set(asst_built.tool_schema_sha256s) == {"action", "search", "assistant"}
+    assert asst_built.prompt_sha256s["action"] != base_built.prompt_sha256s["action"]
+    assert asst_built.tool_schema_sha256s["action"] != base_built.tool_schema_sha256s["action"]
+
+    with pytest.raises(ValidationError, match="prompt_sha256s"):
+        ModelIdentity(
+            profiles=asst_built.profiles,
+            routing=asst_built.routing,
+            prompt_sha256s={"action": _SHA_A, "search": _SHA_B},
+            tool_schema_sha256s=asst_built.tool_schema_sha256s,
+        )
 
 
 def test_run_identity_and_persona_sha256s_validation():

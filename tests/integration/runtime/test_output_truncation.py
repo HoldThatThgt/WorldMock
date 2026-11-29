@@ -318,7 +318,7 @@ async def test_the_exported_quality_report_counts_the_truncations_the_run_record
         "method": quality["truncations"]["method"],
     }
     assert quality["truncations"]["wasted_output_tokens"] == 24001 == quality["truncations"]["reasoning_tokens"]
-    assert quality["schema_version"] == 12
+    assert quality["schema_version"] == 13
 
 
 @pytest.mark.asyncio

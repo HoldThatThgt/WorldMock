@@ -2,13 +2,13 @@
 
 ## 单一状态归属
 
-完整环境由不可变输入对象承载，世界由唯一已提交 `WorldState` 承载。运行状态结构版本 `WORLD_SCHEMA_VERSION` 为 `18`，运行清单结构版本 `RUN_MANIFEST_SCHEMA_VERSION` 为 `9`；
+完整环境由不可变输入对象承载，世界由唯一已提交 `WorldState` 承载。运行状态结构版本 `WORLD_SCHEMA_VERSION` 为 `19`，运行清单结构版本 `RUN_MANIFEST_SCHEMA_VERSION` 为 `10`；
 `personas/*.toml` 与 `config.toml` 各自的 `schema_version` 写在[配置](08-configuration.md)「人物声明」与「运行配置」的字段表里。
 不接受旧结构、兼容字段、迁移和 fallback；所有当前模型拒绝未知字段，原始 JSONL/TOML 输入规则归
 [配置](08-configuration.md)与[资源引擎](03-resource-engine.md)。
 一个结构号只守一种结构：字段集合、取值闭集或可接受的取值域变了才升号，只有取值变了不升号。
-运行清单结构版本不是 `9` 的运行不能打开、恢复或重放，报 `Runtime environment identity mismatch`；
-导出里冻结的运行清单不是 `9` 时，导出认证报 `Export frozen run manifest or environment identity is invalid`。
+运行清单结构版本不是 `10` 的运行不能打开、恢复或重放，报 `Runtime environment identity mismatch`；
+导出里冻结的运行清单不是 `10` 时，导出认证报 `Export frozen run manifest or environment identity is invalid`。
 
 ```mermaid
 flowchart LR
@@ -23,9 +23,9 @@ flowchart LR
 ## 世界、人物与活动
 
 世界保存完整环境身份、`persona_sha256s`（全员人物原字节摘要映射）、`config_sha256`、唯一种子与随机根、分城每日天气事实（`WorldState.weather_by_date` 为 `dict[str, dict[str, str]]`，按 `local_date -> {city_id: condition}` 索引）、
-共同时钟、全员人物集合（`len(agents) >= 1`）、N+1 个资金账户（`external:scenario` 加每位注册人物的 `agent:{agent_id}`）、活动、订单、调度边界、`processed_actions`（`StoredAction` 已移除 `receipt` 字段）、跨模块屏障状态与调度视图 `SchedulingState`（`state/decisions/round.py`；已彻底删除 `WorldState.presentation_state` 与商品呈递状态）。跨模块边界传输对象统一在 `state/decisions/barrier.py` 与新建的 `state/decisions/day_session.py`（归属 `FOUNDATION`，同时导出 `FIVE_LAYER_KEYS` 供 `observe.py` 复用）定义：包括 `DaySessionState`、`SuspendedLoopState`、`AgentWakeupInput`（删除 `pending_presentation`，新增 `run_id`、`local_date`、`day_session`、`boundary_delta_payload`、`settled_day_events`）、`ToolDispatchResult`（新增 `activity_id: str | None = None`）、`SandboxOutcome`（删除 `pending_presentation`，新增 `day_session: DaySessionState` 与 `compaction_records: tuple[dict[str, Any], ...] = ()`）、`SearchTaskSpec`、`SearchSessionOutcome`、`SearchCommitReceipt`、`BarrierCommitReceipt`。
-人物保存实际地点、身体、当前槽位活动、内容共享进度、个人事务、日计划、回调状态、每日幂等标记、已激活商业住宿有效期（`AgentState.lodging_stays` 为 `dict[str, int]`，映射 `location_id -> checkout_epoch`）、可选的无栈挂起载荷 `suspended_loop: SuspendedLoopState | None` 以及日会话连续状态 `day_session: DaySessionState | None = None`（初建为 `None`，日内首次唤醒提交后赋值，午夜零点重置与反事实干预时置为 `None`）。
-已删除 `same_moment_rounds`、`same_moment_stage` 与 `same_second_continuation`。
+共同时钟、全员人物集合（`len(agents) >= 1`）、N+1 个资金账户（`external:scenario` 加每位注册人物的 `agent:{agent_id}`）、活动、订单、调度边界、`processed_actions`（`StoredAction` 已移除 `receipt` 字段）、跨模块屏障状态与调度视图 `SchedulingState`（`state/decisions/round.py`；已彻底删除 `WorldState.presentation_state` 与商品呈递状态）。跨模块边界传输对象统一在 `state/decisions/barrier.py`、`state/decisions/assistant_thread.py`（由 `barrier.py` 重导出）与 `state/decisions/day_session.py`（均归属 `FOUNDATION`，同时导出 `FIVE_LAYER_KEYS` 供 `observe.py` 复用）定义：包括 `DaySessionState`、`AssistantThreadState`、`AssistantTurnRecord`、`SuspendedLoopState`、`AgentWakeupInput`（`mode` 取 `Literal["regular", "resume_search", "resume_assistant"]`，以通用字段 `resume_result_payload: dict[str, Any] | None = None` 取代已删除的单用途 `search_result_payload`，并持有 `run_id`、`local_date`、`day_session`、`boundary_delta_payload`、`settled_day_events`）、`ToolDispatchResult`（含 `activity_id: str | None = None`）、`SandboxOutcome`（含 `day_session: DaySessionState` 与 `compaction_records: tuple[dict[str, Any], ...] = ()`）、`SearchTaskSpec`、`SearchSessionOutcome`、`SearchCommitReceipt`、`AssistantTaskSpec`、`AssistantSessionOutcome`、`AssistantCommitReceipt`、`BarrierCommitReceipt`。
+人物保存实际地点、身体、当前槽位活动、内容共享进度、个人事务、日计划、回调状态、每日幂等标记、已激活商业住宿有效期（`AgentState.lodging_stays` 为 `dict[str, int]`，映射 `location_id -> checkout_epoch`）、跨唤醒与跨日持久化的个人助手会话历史 `assistant_threads: dict[str, AssistantThreadState] = Field(default_factory=dict)`（以已登记个人助手 `app_id` 为键，跨本地午夜、检查点恢复与反事实分支均原样保留）、可选的无栈挂起载荷 `suspended_loop: SuspendedLoopState | None` 以及日会话连续状态 `day_session: DaySessionState | None = None`（初建为 `None`，日内首次唤醒提交后赋值，午夜零点重置与反事实干预时置为 `None`）。
+已删除 `same_moment_rounds`、`same_moment_stage`、`same_second_continuation` 与 `search_result_payload`。
 
 `DaySessionState`（定义于 `state/decisions/day_session.py`，继承 `StateModel` 的 `FrozenModel` 配置，确保 `model_dump(mode="json")` 与 `canonical_json` 往返无损）显式持有十个字段：
 
@@ -42,14 +42,33 @@ flowchart LR
 | `compacted_through_seq` | `int = 0`（`ge=0`） | 最近一次 Compaction 折叠覆盖的最大已提交 `event_seq` |
 | `last_prompt_tokens` | `int \| None = None`（`ge=0`） | 上一次模型调用观测到的输入令牌数（估算与诊断参考） |
 
-`SuspendedLoopState`（随 `AgentState.suspended_loop` 序列化到世界状态与检查点；已删除冗余的 `messages` 与 `base_layers` 字段）显式持有十三个字段：
+`AssistantThreadState` 与 `AssistantTurnRecord`（定义于 `state/decisions/assistant_thread.py`，滑窗上限常量 `MAX_ASSISTANT_THREAD_TURNS = 12`；`EngineContext._validate_world_keys` 校验 `AgentState.assistant_threads` 全部键均属于 `catalog.assistant_app_ids` 且 `thread.app_id == key`）字段定义如下：
+
+| 模型与字段 | 类型与默认 | 约束与语义 |
+| --- | --- | --- |
+| `AssistantTurnRecord.turn_index` | `int`（`ge=1`） | 当前会话内从 `1` 开始单调递增的已完成轮次号 |
+| `AssistantTurnRecord.asked_at` | `int`（`ge=0`） | 数字人发起本次提问的世界时钟 UTC 秒 |
+| `AssistantTurnRecord.answered_at` | `int`（`ge=0`） | 个人助手完成回复的世界时钟 UTC 秒（校验 `answered_at >= asked_at`） |
+| `AssistantTurnRecord.prompt` | `str`（`min_length=1`） | 数字人提问原文（非空白且去首尾空白后 `<= 1000` 字） |
+| `AssistantTurnRecord.reply` | `str`（`min_length=1`） | 个人助手自然语言解答正文（非空白、去首尾空白后 `<= 2000` 字且不含八位以上十六进制内部串） |
+| `AssistantTurnRecord.referenced_goods_ids` | `tuple[str, ...] = ()` | 本轮经 `Fact Guard` 核验的商品标识元组（`0..10` 项去重） |
+| `AssistantTurnRecord.referenced_place_ids` | `tuple[str, ...] = ()` | 本轮经 `Fact Guard` 核验的地点标识元组（`0..10` 项去重） |
+| `AssistantThreadState.app_id` | `str`（`min_length=1`，`\S`） | 所属个人助手应用 `app_id` |
+| `AssistantThreadState.thread_id` | `str`（`min_length=1`，`\S`） | 确定性非十六进制会话标识 `f"assistant-thread:{agent_id}:{app_id}:{now}:{seq}"` |
+| `AssistantThreadState.created_at` | `int`（`ge=0`） | 当前会话创建或最近一次 `new_chat = True` 重置时刻 |
+| `AssistantThreadState.updated_at` | `int`（`ge=0`） | 最近一次变更时刻（校验 `updated_at >= created_at`） |
+| `AssistantThreadState.turn_count` | `int = 0`（`ge=0`） | 当前会话累计已完成总轮数（超出 `12` 轮滑窗淘汰最旧轮后仍单调递增） |
+| `AssistantThreadState.turns` | `tuple[AssistantTurnRecord, ...] = ()` | 最近至多 `12` 轮已完成问答记录（校验 `turn_index` 严格连续、末项等于 `turn_count` 且 `len(turns) == min(turn_count, 12)`） |
+
+`SuspendedLoopState`（定义于 `state/decisions/suspended.py`，随 `AgentState.suspended_loop` 序列化到世界状态与检查点；已删除冗余的 `messages` 与 `base_layers` 字段）显式持有十四个字段，统一承载世界搜索与个人助手两类无栈挂起：
 
 | 字段 | 类型 | 语义 |
 | --- | --- | --- |
+| `kind` | `Literal["search", "assistant"]` | 挂起来源判别字段（`AgentWakeupInput.validate_resume_state` 核对 `resume_search` 与 `resume_assistant` 模式严格匹配对应 `kind`） |
 | `wakeup_id` | `str` | 触发本次唤醒的确定性身份 |
-| `action_id` | `str` | 发起挂起搜索的动作身份 |
-| `activity_id` | `str` | 对应的 `ActivityKind.SEARCH` 活动身份 |
-| `pending_tool_call_id` | `str` | 挂起模型回合里等待回填的 `search_world` `tool_call_id` |
+| `action_id` | `str` | 发起挂起搜索或个人助手咨询的动作身份 |
+| `activity_id` | `str` | 对应的 `ActivityKind.SEARCH` 或 `ActivityKind.ASSISTANT` 活动身份 |
+| `pending_tool_call_id` | `str` | 挂起模型回合里等待回填的 `search_world` 或 `ask_assistant` `tool_call_id` |
 | `turn_used` | `int` | 挂起前已消耗的主循环回合数 |
 | `memory_search_count` | `int` | 挂起前已触发的记忆检索次数 |
 | `accepted_action_ids` | `tuple[str, ...]` | 挂起前沙盒内已受理的零耗时动作身份集合 |
@@ -60,20 +79,26 @@ flowchart LR
 | `observation_parts` | `dict[str, str]` | 观察分件摘要索引 |
 | `suspended_at` | `int` | 发起挂起时的世界时钟 UTC 秒 |
 
+个人助手屏障传输对象（定义于 `state/decisions/barrier.py`，模型调用用途常量 `ASSISTANT_SESSION_PURPOSE = "assistant_session"` 定义于 `state/model/exchange.py`）包括：
+- `AssistantTaskSpec`：内部调度与锚定字段为 `action_id`、`agent_id`、`activity_id`、`origin_wakeup_id`、`app_id`、`thread_id`、`anchor_location_id`、`in_transit`；面向子会话首条用户消息的公开字段为 `app_name`、`thread_turn`、`new_chat`、`turn_budget`、`prior_turns`、`persona_summary`、`environment_snapshot`、`todo_snapshot`、`open_apps`、`category_overview`、`prompt`。
+- `AssistantSessionOutcome`：`action_id`、`agent_id`、`activity_id`、`reply`、`referenced_goods_ids`、`referenced_place_ids`、`evidence_drafts`。
+- `AssistantCommitReceipt`：`completed_count`（`ge=0`）、`activity_ids`、`event_seq_last`（`ge=0`）。
+
 人物状态的 `navigation_foreground` 记录导航 app 此刻是否在前台：`null` 表示不在前台；非空时是
 `{activity_id, app_id, opened_at}`，分别是所属的出行活动、这趟出行选定的导航 app 和这一段回到前台的时刻。
 非空而所指出行不是该人物进行中的出行、`opened_at` 早于出行开始或晚于当前时刻，或者同时存在进行中的副槽位活动，
 世界状态在写入和加载检查点时以 `navigation foreground disagrees with active activities` 拒绝。
 不保存消息、邮件、闹钟、聊天对象、燃油、自然语言目标自动进展和已删除的情绪参数。
 
-活动种类为 `sleep`、`travel`、`interact`、`purchase`、`search`（由 `ActivityKind.SEARCH` 取代 `query`）。活动保存原请求身份、`origin_wakeup_id`（取代 `origin_decision_id`）、当前状态、真实结算区间、
-计划时长、暂停和终局，以及相应路径、内容、搜索或订单数据；详细生命周期归[模拟引擎](04-simulation-engine.md)。
+活动种类为 `sleep`、`travel`、`interact`、`purchase`、`search`（`ActivityKind.SEARCH`）、`assistant`（`ActivityKind.ASSISTANT`）。活动保存原请求身份、`origin_wakeup_id`（取代 `origin_decision_id`）、当前状态、真实结算区间、
+计划时长、暂停和终局，以及相应路径、内容、搜索、个人助手或订单数据；详细生命周期归[模拟引擎](04-simulation-engine.md)。
 活动的 `resource_claims` 保存它占的槽位，取值保持 `first`（主槽位）与 `second`（副槽位）：
-出行、睡眠和地点 `interact` 占 `first`，购买、搜索和内容 app 的 `interact` 占 `second`，占用与此不符的活动由世界状态拒绝。
+出行、睡眠和地点 `interact` 占 `first`，购买、搜索、个人助手和内容 app 的 `interact` 占 `second`，占用与此不符的活动由世界状态拒绝。
 睡眠活动的私有数据记录 `declared_duration_seconds`（人物写的时长，600 到 43200 秒）和 `oversleep_seconds`
 （多睡的时长，0，或 1200 到 3600 之间 60 的整数倍）；计划时长是两项之和，受理时定下，恢复后不重新抽取。
 出行活动保存所用出行方式的 `travel_method_id`（自带的步行是 `walking`，其余是数据集的身份），其他活动为空；出行活动的动作是 `travel`，私有数据的 `exertion` 记录受理时取的代谢当量键。
-搜索活动（`ActivityKind.SEARCH`）由 `SearchWorldRequest`（`query`、`prefer` 与 `self_note`）发起：开始受理阶段私有数据记下 `action`（`"search"`）、`query`、`prefer`、`accepted_event_id`，且 `app_id` **仅当 `prefer` 非空并解析匹配到开放下单 app 时才填入对应 `app_id`（`scoped = True`），否则为 `None`（`scoped = False`）**；搜索子会话内部工具（`search_goods`、`inspect_goods_offers`、`search_places`、`submit_search_results`）模型定义在 `state/interaction/search_requests.py`（全部遵守 `deepseek_strict_schema`）。做完的搜索在 `complete_searches` 阶段完成 `app_use` 归属（原 `data.app_id` 为 `None` 时按返回 `goods_rows` 中可下单商品 `selling_app_id` 众数或 `search-app:{action_id}` 随机流写回 `data.app_id`，保持原 `data.scoped`），并由 `Fact Guard` 写入确定性回答 `data.answer`（含 `query`、`prefer`、`scoped`、`goods_rows`、`place_rows`、`summary`：其中 `goods_rows` 保持 `{goods_id, name, category, category_label, price_fen, price_yuan, selling_app_ids, selling_apps, available, reason, fulfillment, total_price_fen, delivery_fee_fen?, selling_app_id, selling_app, store_id, store, rating, expected_at}`，`fulfillment` 取 `pickup`、`delivery`、`station_pickup`、`instant` 或 `None`，门店商品限定当前城市、地点限定当前城市及从当前地点直达的异地枢纽，地点行 `place_rows` 含 `{location_id, name, kind, open_now, today_hours, rating, sleepable, accepts_parcels, units, travel_options}`）；提前取消或被截断的搜索没有回答字段。`interact` 活动的私有数据恒带非空的 `content_id`。
+搜索活动（`ActivityKind.SEARCH`）由 `SearchWorldRequest`（`query`、`prefer` 与 `self_note`）发起：开始受理阶段私有数据记下 `action`（`"search"`）、`query`、`prefer`、`accepted_event_id`，且 `app_id` **仅当 `prefer` 非空并解析匹配到开放下单 app 时才填入对应 `app_id`（`scoped = True`），否则为 `None`（`scoped = False`）**；搜索子会话内部工具（`search_goods`、`inspect_goods_offers`、`search_places`、`submit_search_results`）模型定义在 `state/interaction/search_requests.py`（全部遵守 `deepseek_strict_schema`）。做完的搜索在 `complete_searches` 阶段完成 `app_use` 归属（原 `data.app_id` 为 `None` 时按返回 `goods_rows` 中可下单商品 `selling_app_id` 众数或 `search-app:{action_id}` 随机流写回 `data.app_id`，保持原 `data.scoped`），并由 `Fact Guard` 写入确定性回答 `data.answer`（含 `query`、`prefer`、`scoped`、`goods_rows`、`place_rows`、`summary`：其中 `goods_rows` 保持 `{goods_id, name, category, category_label, price_fen, price_yuan, selling_app_ids, selling_apps, available, reason, fulfillment, total_price_fen, delivery_fee_fen?, selling_app_id, selling_app, store_id, store, rating, expected_at}`，`fulfillment` 取 `pickup`、`delivery`、`station_pickup`、`instant` 或 `None`，门店商品限定当前城市、地点限定当前城市及从当前地点直达的异地枢纽，地点行 `place_rows` 含 `{location_id, name, kind, open_now, today_hours, rating, sleepable, accepts_parcels, units, travel_options}`）；提前取消或被截断的搜索没有回答字段。
+个人助手活动（`ActivityKind.ASSISTANT`）由 `AskAssistantRequest`（定义于 `state/interaction/requests.py`：`app`、`prompt` 去首尾空白 `1..1000` 字、`new_chat: bool`，配合回复信封携带 `self_note`，全部无缺省值）发起：开始受理阶段私有数据记录 `{"action": "assistant", "app_id": str, "thread_id": str, "thread_turn": int, "new_chat": bool, "prompt": str, "accepted_event_id": str}`（其中 `app_id` 必属于 `catalog.assistant_app_ids`）；个人助手子会话内部六个严格工具模型定义于 `state/interaction/assistant_requests.py`（`ASSISTANT_SESSION_MODELS`：依次映射 `query_memories` -> `QueryMemoriesRequest`、`query_footprints` -> `QueryFootprintsRequest`、`search_goods` -> `SearchGoodsRequest`、`inspect_goods_offers` -> `InspectGoodsOffersRequest`、`search_places` -> `SearchPlacesRequest`、`submit_assistant_reply` -> `SubmitAssistantReplyRequest`，直接单源复用 `requests.py` 与 `search_requests.py` 的校验器及目录查询模型，全部符合 `deepseek_strict_schema`）。做完的个人助手活动在 `complete_assistants` 阶段经混合式 `Fact Guard` 二次校验并写入 `data.answer = {"reply": str, "goods_rows": [...], "place_rows": [...]}`（报价行与地点行同构于 `search`）；提前取消或运行截止截断的个人助手活动不含 `answer` 字段。`interact` 活动的私有数据恒带非空的 `content_id`。
 商品履约记录（`DeliveryState`）的履约方式 `FulfillmentKind` 闭集为 `delivery`、`pickup`、`station_pickup`、`instant`；`pending` 状态允许尚未付款，只有实际付款才有 `paid_at`；已取消的记录永不收货。
 商品履约记录的付款字段按订单取值：同一次购买里 `app_id` 相同的记录是一张订单，`payment_app_id`、`payment_duration_seconds`、
 `payment_started_at`、`payment_ended_at` 在同一张订单的记录上相同。`payment_app_id` 为 `null` 表示直付；
@@ -106,18 +131,18 @@ flowchart LR
 
 五项环境身份是 `environment_id`、`environment_version`、`rules_version`、`catalog_content_sha256`、`map_sha256`。
 全部人物 `personas/*.toml` 按 `agent_id` 映射各自原字节摘要进 `persona_sha256s: dict[int, str]`，`config.toml` 保存 `config_sha256`，生成地图按规范 JSON 加 LF 冻结。
-新建运行的清单顶层字段包含 `schema_version`（`9`）、`run_id`、`source_group_id`、`environment_identity`、`environment_assets`、
+新建运行的清单顶层字段包含 `schema_version`（`10`）、`run_id`、`source_group_id`、`environment_identity`、`environment_assets`、
 `persona_sha256s`、`config_sha256`、`agent_ids`、`code_sha256`、`git_commit`、`git_dirty`、`model_identity`、`input_warnings`、`persona_habit_responses`、`window` 与 `lineage`。新建运行的
 `lineage` 为空数组；恢复与重放分支另带分支来源字段，`lineage` 是父运行的 `lineage` 加一项父运行这一段，见
 [记录引擎](05-recording-engine.md)「冻结输入、检查点与分支」。
-清单不再包含退场的 `persona_sha256`、`stage_model_identity` 或顶层零散 `model_metadata`：其中 `model_identity` 为 `ModelIdentity` 模型（[identity.py](../../src/worldmock/state/identity.py)），包含四个字段：
+清单不再包含退场的 `persona_sha256`、`stage_model_identity` 或顶层零散 `model_metadata`：其中 `model_identity` 为 `ModelIdentity` 模型（[identity.py](../../src/worldmock/state/identity.py)），包含四个字段（由 `include_assistant = has_assistant_routing(routing)` 条件控制是否冻结 `"assistant"` 阶段指纹）：
 
 | `ModelIdentity` 字段 | 形状与内容 |
 | --- | --- |
-| `profiles` | `dict[str, StageProfileIdentity]`，仅冻结被 `model_routing`（含 `agent_overrides`）实际引用的配置段 |
-| `routing` | `dict[str, Any]`，冻结 `action`、`search`、`plan_day`、`digest` 与 `agent_overrides` |
-| `prompt_sha256s` | `dict[str, str]`，`{"action": life_prompt_sha256(), "search": search_prompt_sha256()}` |
-| `tool_schema_sha256s` | `dict[str, str]`，`{"action": life_tool_schema_sha256(), "search": search_tool_schema_sha256()}` |
+| `profiles` | `dict[str, StageProfileIdentity]`，仅冻结被 `referenced_profile_ids(model_routing)`（含 `assistant`、`assistant_apps` 与 `agent_overrides`）实际引用的配置段 |
+| `routing` | `dict[str, Any]`，冻结 `action`、`search`、`plan_day`、`digest`、可选 `assistant`、`assistant_apps` 与 `agent_overrides` |
+| `prompt_sha256s` | `dict[str, str]`：隐藏模式键集严格等于 `{"action", "search"}`（取 `life_prompt_sha256(False)`）；启用个人助手时键集严格等于 `{"action", "search", "assistant"}`（取 `life_prompt_sha256(True)` 与 `assistant_prompt_sha256()`） |
+| `tool_schema_sha256s` | `dict[str, str]`：隐藏模式键集严格等于 `{"action", "search"}`（取 `life_tool_schema_sha256(False)`）；启用个人助手时键集严格等于 `{"action", "search", "assistant"}`（取 `life_tool_schema_sha256(True)` 与 `assistant_tool_schema_sha256()`） |
 
 其中每个 `StageProfileIdentity` 冻结该模型档的全部身份与运行时参数（严禁包含 `api_key_env` 凭据值）：
 
@@ -131,7 +156,7 @@ flowchart LR
 | `compact_trigger_tokens` | `int`（`strict=True, ge=16384`，且 `< int(context_window * 0.85)`） | 日内 Compaction 触发阈值，与 `ModelProfileConfig` 同步冻结 |
 | `prompt_cache_key` | `StrictBool = False` | 是否为主循环 `action` 请求注入 `extra_body.prompt_cache_key` |
 | `max_retries`、`transport_max_retries` | `int`（`0..10`） | 非传输与传输服务重试预算 |
-| `max_react_turns` | `int`（`1..64`） | 单次唤醒或搜索子会话最大回合预算 |
+| `max_react_turns` | `int`（`1..64`） | 单次唤醒、搜索子会话或个人助手子会话最大回合预算 |
 | `reflection_validation_max_retries`、`day_plan_validation_max_retries` | `int`（`0..5`） | 回顾与日计划输出校验重试预算 |
 | `model_metadata` | `dict[str, Any]` | 从服务元数据接口冻结的真实 `context_window` 与 `max_output_tokens` |
 | `effective_max_tokens` | `int` | `min(max_output_tokens, model_metadata.max_output_tokens)` |
@@ -158,7 +183,7 @@ flowchart LR
 | `近三天` | 对象，键是饮食、工作、生活的子集并按此次序，值是格子数组 |
 | `今天` | 数组，每项是一条今天条目（已彻底废除按小时合成的 `计数行`） |
 | `折叠摘要`（可选） | 仅日内 Compaction 重建 `messages[1]` 时附带，含 `folded_through_seq`、`folded_until_clock`、`completed_activities`、`places_visited`、`purchases`、`body_and_balance_notes`、`open_commitments` |
-| 今天条目 | 封闭对象（由 `WakeupCommit` 按 `(wakeup_id, local_date)` 归并产生，静默 `continue_activity` 返回 `None` 不写入）：键 `时刻`（`HH:MM`）、`类别`（类别串），可选 `核验`、`自述`（至少有一），各是至少一项的非空字符串数组；渲染时键序为时刻、类别、核验、自述；条目全文另有 `当时查到`（出自已终结搜索活动权威载荷），不进提示 |
+| 今天条目 | 封闭对象（由 `WakeupCommit` 按 `(wakeup_id, local_date)` 归并产生，静默 `continue_activity` 返回 `None` 不写入）：键 `时刻`（`HH:MM`）、`类别`（类别串），可选 `核验`、`自述`（至少有一），各是至少一项的非空字符串数组；渲染时键序为时刻、类别、核验、自述；条目全文按 `时刻`、`类别`、`核验`、`当时查到`、`当时咨询`、`自述` 键序另存已终结搜索活动与个人助手活动的权威载荷，不进渲染提示 |
 | 近三天格子 | `近三天` 的键是启用的类别、按饮食、工作、生活的次序，值是至多三格、按日期升序的数组；饮食格、生活格是封闭对象，键依次为 `日期`（YYYY-MM-DD）、`星期`（`WEEKDAY_NAMES` 之一）、`回顾`（1–1000 字）；工作格在 `星期` 与 `回顾` 之间另有必有的 `安排`（工作日或休息日）；未整理的格 `回顾` 为 `null`，末尾带 `未整理: true`；那天这一类没有记录时不写这一格；Schema 是 `_RECENT_CELLS` |
 
 类别串是饮食、工作、生活里互不相同的一到三项，以「、」相连。记忆层经 `render_layer_json` 渲染：键序即构建顺序，中文不转义，`null`、空列表与空对象原样保留；
@@ -166,7 +191,7 @@ Schema 是 [prompt_schemas.py](../../src/worldmock/agents/prompt/prompt_schemas.
 
 ### 工具层
 
-工具层的顶层按顺序为 `layer`（常量「工具层」）、`gate`（顶层全局门禁闭集对象，含 `main_slot_busy`、`side_slot_busy`、`sleeping`、`in_transit`、`pending_conclusions` 五键）、`targets`（紧凑形式为 `groups`）与 `callable_index`（`goods` 与 `prefer_apps`）。Schema 见 [prompt_schemas.py](../../src/worldmock/agents/prompt/prompt_schemas.py) 的 `TOOL_LAYER_SCHEMA` 与 `COMPACT_TOOL_LAYER_SCHEMA`；行为见[人物](06-agent.md)「提示与工具」。
+工具层的顶层按顺序为 `layer`（常量「工具层」）、`gate`（顶层全局门禁闭集对象，含 `main_slot_busy`、`side_slot_busy`、`sleeping`、`in_transit`、`pending_conclusions` 五键）、`targets`（紧凑形式为 `groups`）与 `callable_index`（含必填键 `goods`、`prefer_apps`，以及在 `has_assistant` 为真时附带可选键 `assistant_apps`，每项为 `{"app": str, "session": "未开启对话" | "已聊 N 轮"}`；`has_assistant` 为假时完全省略 `assistant_apps`）。Schema 见 [prompt_schemas.py](../../src/worldmock/agents/prompt/prompt_schemas.py) 的 `TOOL_LAYER_SCHEMA` 与 `COMPACT_TOOL_LAYER_SCHEMA`；行为见[人物](06-agent.md)「提示与工具」。
 
 ### 待办层
 
@@ -184,7 +209,7 @@ Schema 是 [prompt_schemas.py](../../src/worldmock/agents/prompt/prompt_schemas.
 
 ## 事件与检查点
 
-事件编码为确定性 UTF-8 JSON，资金只在信封 `resource_changes` 中记录。事件信封与派生结构使用 `wakeup_id`（取代 `decision_id`/`round_id`/`round_order`）；`DECISION_STARTED_FIELDS = frozenset({"wakeup_id", "world_state_version", "wake_reasons"})`，`MEMORY_UPDATE_KEYS` 与 `ModelCallEvidence`/`MemoryUpdateEvidence` 同理使用 `wakeup_id`。搜索子会话的内部模型交互草稿在信封设置 `activity_id = search_activity_id` 且 `data.purpose = "search_session"`。
+事件编码为确定性 UTF-8 JSON，资金只在信封 `resource_changes` 中记录。事件信封与派生结构使用 `wakeup_id`（取代 `decision_id`/`round_id`/`round_order`）；`DECISION_STARTED_FIELDS = frozenset({"wakeup_id", "world_state_version", "wake_reasons"})`，`MEMORY_UPDATE_KEYS` 与 `ModelCallEvidence`/`MemoryUpdateEvidence` 同理使用 `wakeup_id`。搜索子会话与个人助手子会话的内部模型交互草稿分别在信封设置 `activity_id = search_activity_id`（`data.purpose = "search_session"`）与 `activity_id = assistant_activity_id`（`data.purpose = "assistant_session"`）。
 运行目录里的 `manifest.json`、`status.json`、`heartbeat.json`、`result.json` 和反事实干预文件一律按 UTF-8 读写，不依赖系统默认编码。
 `status.json` 与 `heartbeat.json` 是规范 JSON，字段见[运行装配与决策循环](10-runtime.md)「运行与恢复」；其中的时刻都是 UTC 的 ISO 8601 文本。
 运行库的观察分件表 `parts` 与观察的存储形式归[记录引擎](05-recording-engine.md)「事件与来源」，编码同样是确定性 UTF-8 JSON。
@@ -195,7 +220,7 @@ Schema 是 [prompt_schemas.py](../../src/worldmock/agents/prompt/prompt_schemas.
 ## 人物工作区
 
 每位数字人（编号 N）的工作区是运行目录下的 `agents/agent_NNNN/`，NNNN 是补足四位的人物编号，例如 `agents/agent_0001/`、`agents/agent_0002/`。新建运行在建引擎之前按全员 `personas/*.toml` 为每人建出空工作区，目录已存在时以 `FileExistsError("Agent workspace already exists: <路径>")` 停止。
-某位人物第一次唤醒提交步尾保存之前，其对应工作区为空；提交成功后恰有两个普通文件：`MEMORY.md` 与 `memory/episodes.jsonl`，没有别的文件。在 `AgentLoop` 内部回合、`search_world` 挂起或跨人物资源冲突回滚时，绝不提前写入这两个文件。
+某位人物第一次唤醒提交步尾保存之前，其对应工作区为空；提交成功后恰有两个普通文件：`MEMORY.md` 与 `memory/episodes.jsonl`，没有别的文件。在 `AgentLoop` 内部回合、`search_world` 或 `ask_assistant` 挂起、或跨人物资源冲突回滚时，绝不提前写入这两个文件。
 两个文件都按 UTF-8 编码、LF 换行直接写字节；新内容的字节与现有文件相同时不写。人物第一次步尾保存时还没有条目，条目文件写成空文件。
 全员人物工作区随每个共同检查点快照，快照格式与恢复时的校验见[记录引擎](05-recording-engine.md)「冻结输入、检查点与分支」。
 

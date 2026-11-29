@@ -32,7 +32,7 @@ from scripts.recorded_response_run import (
 RUN1, RUN2, CHECKPOINT = "1" * 32, "2" * 32, "c" * 32
 BASE_URL, METADATA_URL = "https://api.example.invalid/beta", "https://api.example.invalid/models"
 T0 = 1767571200
-CONFIG = ('schema_version = 4\nseed = 7\n\n[models.reasoner]\nprovider = "openai_compatible"\n'
+CONFIG = ('schema_version = 5\nseed = 7\n\n[models.reasoner]\nprovider = "openai_compatible"\n'
           f'base_url = "{BASE_URL}"\nrequested_model = "test-model"\napi_key_env = "TEST_MODEL_KEY"\n'
           f'metadata_url = "{METADATA_URL}"\ncontext_window = 262144\n'
           'thinking = true\nmax_output_tokens = 16000\n'
@@ -600,3 +600,23 @@ def test_raw_order_detects_a_key_order_difference(tmp_path):
     report = json.loads((tmp_path / "order.json").read_text(encoding="utf-8"))
     assert code == 1 and [item["call"] for item in report["mismatches"]] == [3]
     assert report["mismatches"][0]["paths"][0]["path"] == ".tools[0].function"
+
+
+def test_purpose_recognizes_assistant_session_and_rewrites_assistant_profile_urls(tmp_path):
+    """@brief 录音偏差报告识别 assistant_session 用途，且多模型档输入复原同步改写个人助手模型地址。"""
+    assert tool._purpose(_request(), "assistant_session") == "assistant_session"
+    assistant_base = "https://assistant.example.invalid/v1"
+    assistant_meta = "https://assistant.example.invalid/v1/models"
+    multi_cfg = (
+        CONFIG
+        + f'\n[models.gpt_assistant]\nprovider = "openai_compatible"\nbase_url = "{assistant_base}"\n'
+        'requested_model = "test-gpt-assistant"\napi_key_env = "ASSISTANT_MODEL_KEY"\n'
+        f'metadata_url = "{assistant_meta}"\ncontext_window = 262144\nthinking = true\n'
+        'max_output_tokens = 8192\nmax_react_turns = 8\n'
+        '\n[model_routing.assistant_apps]\nchatgpt = "gpt_assistant"\n'
+    )
+    rewritten = tomllib.loads(
+        rewrite_model_urls(multi_cfg, (BASE_URL, METADATA_URL, assistant_base, assistant_meta), 6666)
+    )
+    assert rewritten["models"]["gpt_assistant"]["base_url"] == "http://127.0.0.1:6666/v1"
+    assert rewritten["models"]["gpt_assistant"]["metadata_url"] == "http://127.0.0.1:6666/v1/models"

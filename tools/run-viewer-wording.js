@@ -25,11 +25,14 @@ const ViewerWording = {};
   /* 三种手机事件的种类文字。 */
   const PHONE_LABELS = {app_foreground: 'app 前台', order_notification: '订单通知', payment_notification: '消费通知'};
   /* 没有专门写法的种类写的种类名：worldmock.state.observation.labels.ACTIVITY_KIND_LABELS 的镜像。 */
-  const ACTIVITY_KIND_LABELS = {sleep: '睡觉', travel: '出行', interact: '互动', purchase: '购买', search: '搜索'};
+  const ACTIVITY_KIND_LABELS = {sleep: '睡觉', travel: '出行', interact: '互动', purchase: '购买', search: '搜索',
+    assistant: '个人助手'};
   /* 查看器各行里写统一写法的种类；出行、睡眠照原格式，没有专门写法的种类在目标处是「—」。 */
-  const WORDED_KINDS = new Set(['interact', 'purchase', 'search']);
+  const WORDED_KINDS = new Set(['interact', 'purchase', 'search', 'assistant']);
   /* 一串内容标题照列的最多条数：worldmock.recording_engine.projections.presentation.display_wording.TITLE_LIST_LIMIT 的镜像。 */
   const TITLE_LIST_LIMIT = 3;
+  /* 个人助手提问在写法里的最大 Unicode 码点长度：worldmock.state.observation.labels.PROMPT_SUMMARY_LIMIT 的镜像。 */
+  const PROMPT_SUMMARY_LIMIT = 24;
 
   /** @brief 同一个键只写一次英文错误的报告函数；页面传入它自己的（随换一份导出清空），单独加载时用这一个。 */
   function onceReporter() {
@@ -206,14 +209,29 @@ const ViewerWording = {};
     return appId == null ? `搜索${query}` : `搜索${query}（${name('app', appId)}）`;
   }
 
-  /** @brief 一项活动的写法：互动、购买、搜索、出行各有专门的写法，其余种类写中文种类名，种类名表里没有的写「—」。
+  /** @brief 折叠连续空白为单个空格并替换半角竖线，超出码点上限时截断并追加省略号：labels.prompt_summary 的镜像。 */
+  function promptSummary(text, limit = PROMPT_SUMMARY_LIMIT) {
+    const cleaned = String(text ?? '').trim().replace(/\s+/g, ' ').replaceAll('|', '｜');
+    const chars = Array.from(cleaned);
+    return chars.length <= limit ? cleaned : `${chars.slice(0, limit).join('')}…`;
+  }
+
+  /** @brief 个人助手写「咨询<app 名>：<提问摘要>」：app 名按 data.app_id 取，缺提问时按缺名容错显示并写英文错误。 */
+  function assistantPhrase(snapshot) {
+    const appName = name('app', snapshot.data?.app_id);
+    const summary = promptSummary(snapshot.data?.prompt);
+    return `咨询${appName}：${summary || missing('prompt')}`;
+  }
+
+  /** @brief 一项活动的写法：互动、购买、搜索、个人助手、出行各有专门的写法，其余种类写中文种类名，种类名表里没有的写「—」。
    *  contentIds 是这一行各条事件指向的内容身份（按事件先后，相邻重复在这里去掉）；orders 是订单身份到商品履约记录
    *  （读 goods_id 与 app_id）的 Map。快照只读 kind、location_id、destination_id、travel_method_id、data.app_id、
-   *  data.order_ids、data.query。 */
+   *  data.order_ids、data.query、data.prompt。 */
   function activityPhrase(snapshot, contentIds, orders) {
     if (snapshot.kind === 'interact') return interactPhrase(snapshot, distinct(contentIds));
     if (snapshot.kind === 'purchase') return purchasePhrase(snapshot, orders);
     if (snapshot.kind === 'search') return searchPhrase(snapshot);
+    if (snapshot.kind === 'assistant') return assistantPhrase(snapshot);
     if (snapshot.kind === 'travel') {
       return `${name('travel_method', snapshot.travel_method_id)}去${name('location', snapshot.destination_id)}`;
     }
@@ -221,11 +239,12 @@ const ViewerWording = {};
   }
 
   /** @brief 查看器一行里活动的写法：summary 是页面合并后的活动或一条事件的摘要字段（kind、location、appId、orderIds、
-   *  query），contentIds 是这一行指向的内容身份。互动、购买与搜索给统一写法；其余种类返回 null，由页面照原格式写。 */
+   *  query、prompt），contentIds 是这一行指向的内容身份。互动、购买、搜索与个人助手给统一写法；其余种类返回 null。 */
   function targetPhrase(summary, contentIds, orders) {
     if (!WORDED_KINDS.has(summary.kind)) return null;
     return activityPhrase({kind: summary.kind, location_id: summary.location,
-      data: {app_id: summary.appId, order_ids: summary.orderIds, query: summary.query}}, contentIds, orders);
+      data: {app_id: summary.appId, order_ids: summary.orderIds, query: summary.query, prompt: summary.prompt}},
+      contentIds, orders);
   }
 
   /** @brief 是不是三种手机事件之一（app 前台区间、订单通知、消费通知）。 */
@@ -382,7 +401,7 @@ const ViewerWording = {};
     return use ? ` · 接续 ${formatTime(use.start)} 起的连续使用` : '';
   }
 
-  Object.assign(ViewerWording, {loadCatalog, reset, namesFrom, name, eventContentId, activityPhrase, targetPhrase,
-    orderChannel, isPhone, phonePhrase, continuousUses, useLaneRows, continuousUseLabel, continuousUseMark,
-    continuationNote});
+  Object.assign(ViewerWording, {loadCatalog, reset, namesFrom, name, eventContentId, promptSummary, activityPhrase,
+    targetPhrase, orderChannel, isPhone, phonePhrase, continuousUses, useLaneRows, continuousUseLabel,
+    continuousUseMark, continuationNote});
 }

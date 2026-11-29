@@ -1,6 +1,6 @@
 """@brief 只从实际应用快照、前台区间事件、通知和推送投影八种数字使用事实。
 
-应用快照来自自带 app 的活动：人物点名使用的内容 app 与搜索归属的 app。
+应用快照来自自带 app 的活动：人物点名使用的内容 app、搜索归属的 app 与个人助手 app。
 """
 
 from __future__ import annotations
@@ -75,8 +75,8 @@ class _Projection:
 def project_app_usage(events: list[dict]) -> list[dict]:
     """@brief app 使用行在前、按各行第一条来源事件的先后排列，其余事实按事件先后跟在后面。
 
-    自带 app 的活动（人物点名使用的内容 app、搜索归属的 app）输出活动的实际执行区间；引擎代为使用的 app（导航、下单、支付）同一活动、同一 app 一行，
-    区间是全部前台区间合并的结果，状态取所属活动的最后状态。
+    自带 app 的活动（人物点名使用的内容 app、搜索归属的 app、个人助手 app）输出活动的实际执行区间；引擎代为使用的 app
+    （导航、下单、支付）同一活动、同一 app 一行，区间是全部前台区间合并的结果，状态取所属活动的最后状态。
     """
     projection = _project(events)
     uses = {identity: {**_common("app_use", activity["agent_id"], _app_binding(activity), source),
@@ -101,7 +101,7 @@ def _common(kind: str, agent_id: int, app_id: str, source: str) -> dict:
 
 
 def _app_binding(activity: dict) -> str | None:
-    """@brief 自带 app 的活动（内容 app 的使用与搜索）的应用身份；没有 app 时为 None，不形成持续使用。"""
+    """@brief 自带 app 的活动（内容 app、搜索、个人助手）的应用身份；没有 app 时为 None，不形成持续使用。"""
     return activity.get("data", {}).get("app_id")
 
 
@@ -162,7 +162,10 @@ def _visit(event: dict, projection: _Projection, ended: set[str]) -> None:
         if event["event_type"] == "action_accepted" and sessions:
             _change_session(projection, activity["agent_id"], sessions[-1])
         if activity["kind"] in APP_BOUND_ACTIONS:
-            if _app_binding(activity) is not None:
+            binding = _app_binding(activity)
+            if activity["kind"] == "assistant" and (not isinstance(binding, str) or not binding):
+                _invalid_source("Assistant activity snapshot requires an actual app identity")
+            if binding is not None:
                 _app_snapshot(event, activity, projection)
             elif activity["kind"] == "search":
                 _unscoped_search_snapshot(event, activity, projection)

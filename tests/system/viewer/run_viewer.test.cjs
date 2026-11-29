@@ -213,7 +213,8 @@ test('context navigation, stage filter and all rule paths are available through 
       ['environment', 'tomorrow 写下一个本地日的日期、星期和那天是工作日还是休息日'],
       ['progress', '事务提醒到点（errand_reminder）与环境确认办成（errand_completed）两种记录只写事务名称，' +
         '由人物可见的事务事件派生；办成同时在记忆层「今天」的核验里写成「办成「事务名」」。'],
-      ['tools', '所有决策回合与截断重试保持全部十一个工具定义与恒定思考开关，不删减只读工具以保护前缀缓存。']]) {
+      ['tools', '同一运行的所有决策回合与截断重试保持恒定工具定义（十一或十二个）与恒定思考开关，不删减只读工具以保护前缀缓存。'],
+      ['assistant_session', '只读记忆、近期足迹与同城目录工具检索真实世界事实，最后由 submit_assistant_reply 提交正文及推荐商品/地点身份。']]) {
       await app.get('#ctx-rule').onchange({target: {value: rule}});
       assert.ok(app.get('#ctx-body').innerHTML.includes(sentence), sentence);
     }
@@ -281,9 +282,9 @@ test('context drills into current tools and progress records', async () => {
       'conclude_activity', 'revise_day_plan', 'search_memory', 'lookup_targets']);
     await app.get('button:tools').onclick();
     const filled = app.get('#ctx-body').innerHTML;
-    assert.ok(filled.includes('<dt>填入</dt><dd>八个世界请求工具（两个开始工具、continue_activity、search_world、' +
-      '三个活动控制工具与计划修订）、一个只读参数检索工具（lookup_targets）、一个回看工具（recall_task_summary）' +
-      '与一个记忆检索工具（search_memory），共十一个，严格参数结构，整次运行字节相同。</dd>'),
+    assert.ok(filled.includes('<dt>填入</dt><dd>未配置个人助手应用时含八个世界请求工具（两个开始工具、continue_activity、search_world、' +
+      '三个活动控制工具与计划修订）、lookup_targets、recall_task_summary 与 search_memory 共十一个；' +
+      '配置个人助手应用时加入 ask_assistant 共十二个，严格参数结构，整次运行字节相同。</dd>'),
     filled);
     assert.doesNotMatch(filled, /query_world|memory_recent|memory_time_range|三个记忆查询|共十个/);
   } finally { app.close(); }
@@ -332,9 +333,9 @@ test('context drills into an inline current tool layer and lists travel methods 
     // 工具定义块的「填入」说明是现行工具面的定稿，不读录制样例：含 continue_activity 与 lookup_targets，共十一个。
     await app.get('button:tools').onclick();
     const filled = app.get('#ctx-body').innerHTML;
-    assert.ok(filled.includes('<dt>填入</dt><dd>八个世界请求工具（两个开始工具、continue_activity、search_world、' +
-      '三个活动控制工具与计划修订）、一个只读参数检索工具（lookup_targets）、一个回看工具（recall_task_summary）' +
-      '与一个记忆检索工具（search_memory），共十一个，严格参数结构，整次运行字节相同。</dd>'),
+    assert.ok(filled.includes('<dt>填入</dt><dd>未配置个人助手应用时含八个世界请求工具（两个开始工具、continue_activity、search_world、' +
+      '三个活动控制工具与计划修订）、lookup_targets、recall_task_summary 与 search_memory 共十一个；' +
+      '配置个人助手应用时加入 ask_assistant 共十二个，严格参数结构，整次运行字节相同。</dd>'),
     filled);
     assert.doesNotMatch(filled, /query_world|世界查询|三个记忆查询|共十个/);
     assert.deepEqual(app.errors, []);
@@ -1015,17 +1016,87 @@ test('current reminder wakes list delivered errands and preserve plan-only remin
   assert.deepEqual(view.errors, []);
 });
 
-test('midnight plan and search_session model requests are named by their recorded purpose', async t => {
+test('midnight plan, search_session and assistant_session model requests are named by their recorded purpose', async t => {
   const request = {model: 'deepseek-flash', messages: []};
   const view = await viewer([
     event('model_request', {phase: 'request', purpose: 'plan_day', attempt: 2, request}),
     event('model_request', {phase: 'request', purpose: 'search_session', attempt: 1, request}),
+    event('model_request', {phase: 'request', purpose: 'assistant_session', attempt: 1, request}),
     event('model_request', {phase: 'request', attempt: 1, request}),
   ]);
   t.after(() => view.close());
   assert.equal(view.summary(1), '零点计划模型请求 deepseek-flash · 第2次尝试');
   assert.equal(view.summary(2), '搜索子会话模型请求 deepseek-flash · 第1次尝试');
-  assert.equal(view.summary(3), '模型请求 deepseek-flash · 第1次尝试');
+  assert.equal(view.summary(3), '个人助手子会话模型请求 deepseek-flash · 第1次尝试');
+  assert.equal(view.summary(4), '模型请求 deepseek-flash · 第1次尝试');
+});
+
+test('ask_assistant requests and assistant_session trajectories render isolated sub-sessions and stage filters', async () => {
+  const askTurn1 = {model: 'test-gpt-assistant', messages: [
+    {role: 'system', content: '你是人物手机上的个人助手应用 ChatGPT。'},
+    {role: 'user', content: '{"current_prompt":"帮我推荐清淡午饭","prior_turns":[]}'},
+  ], tools: [{type: 'function', function: {name: 'query_memories'}},
+    {type: 'function', function: {name: 'submit_assistant_reply'}}]};
+  const askTurn2 = {model: 'test-gpt-assistant', messages: [
+    ...askTurn1.messages,
+    {role: 'assistant', content: '', reasoning_content: '先看今天饮食记忆。',
+      tool_calls: [{id: 'a-1', type: 'function',
+        function: {name: 'query_memories', arguments: '{"category":"饮食","time":"今天","keyword":null}'}}]},
+    {role: 'tool', tool_call_id: 'a-1', content: '{"结果":[]}'},
+  ], tools: askTurn1.tools};
+  const askOther = {model: 'test-claude-assistant', messages: [
+    {role: 'system', content: '你是人物手机上的个人助手应用 Claude。'},
+    {role: 'user', content: '{"current_prompt":"那家店现在开门吗","prior_turns":[{"prompt":"吃什么","reply":"推荐柠檬茶"}]}'},
+  ], tools: [{type: 'function', function: {name: 'search_places'}}]};
+  const reply1 = {choices: [{message: {content: '', reasoning_content: '先看今天饮食记忆。',
+    tool_calls: askTurn2.messages[2].tool_calls}}]};
+  const reply2 = {choices: [{message: {content: '', reasoning_content: '给出建议。',
+    tool_calls: [{id: 'a-2', type: 'function', function: {name: 'submit_assistant_reply',
+      arguments: '{"reply":"推荐三杯咖啡的柠檬茶","referenced_goods_ids":["lemon-tea"],"referenced_place_ids":["cafe"]}'}}]}}]};
+  const app = await viewer([
+    event('action_requested', {tool_name: 'ask_assistant', request: {
+      app: 'ChatGPT', prompt: '帮我推荐清淡午饭', new_chat: true}}),
+    event('action_requested', {tool_name: 'ask_assistant', request: {
+      app: 'Claude', prompt: '那家店现在开门吗 | 顺便看看配送费刚好超过二十四个字了', new_chat: false}}),
+    event('model_request', {phase: 'request', purpose: 'assistant_session', call_id: 'ac-1', attempt: 1,
+      request: askTurn1}, {event_id: 'a-head', wakeup_id: 'wakeup-ask-1', activity_id: 'ask-act-1'}),
+    event('model_response', {phase: 'response', purpose: 'assistant_session', call_id: 'ac-1', response: reply1},
+      {caused_by: ['a-head'], wakeup_id: 'wakeup-ask-1', activity_id: 'ask-act-1'}),
+    event('model_request', {phase: 'request', purpose: 'assistant_session', call_id: 'ac-2', attempt: 1,
+      request: askTurn2}, {event_id: 'a-next', wakeup_id: 'wakeup-ask-1', activity_id: 'ask-act-1'}),
+    event('model_response', {phase: 'response', purpose: 'assistant_session', call_id: 'ac-2', response: reply2},
+      {caused_by: ['a-next'], wakeup_id: 'wakeup-ask-1', activity_id: 'ask-act-1'}),
+    event('model_request', {phase: 'request', purpose: 'assistant_session', call_id: 'ac-other', attempt: 1,
+      request: askOther}, {event_id: 'a-other', wakeup_id: 'wakeup-ask-2', activity_id: 'ask-act-2'}),
+  ], {catalog: withCatalog({apps: [
+    {app_id: 'chatgpt', name: 'ChatGPT', role: 'assistant'},
+    {app_id: 'claude', name: 'Claude', role: 'assistant'}]})});
+  try {
+    assert.equal(app.run('TOOL_LABELS.ask_assistant'), '咨询个人助手');
+    assert.equal(app.run('KIND_LABELS.assistant'), '个人助手');
+    assert.equal(app.summary(1), '请求 咨询个人助手 · 咨询 · ChatGPT · 新对话 · 帮我推荐清淡午饭');
+    assert.equal(app.summary(2),
+      '请求 咨询个人助手 · 咨询 · Claude · 追问 · 那家店现在开门吗 ｜ 顺便看看配送费刚好超过二十…');
+    const items = app.run('ContextView.index()');
+    assert.deepEqual(Array.from(items, item => item.stage),
+      ['assistant_session', 'assistant_session', 'assistant_session']);
+    const model = await app.run('ContextView.read(5)');
+    assert.equal(model.current.stage, 'assistant_session');
+    assert.equal(model.sessionItems.length, 2, 'Trajectory must isolate by activity_id');
+    assert.equal(model.previous.seq, 3);
+    await app.run('ContextView.select(5)');
+    const html = app.get('#ctx-body').innerHTML;
+    assert.ok(html.includes('个人助手子会话多源只读检索'));
+    assert.ok(html.includes('个人助手子会话内部轨迹（活动 ask-act-1 · 共 2 轮）'));
+    assert.ok(html.includes('检索步 1 · query_memories'));
+    assert.ok(html.includes('检索步 2 · submit_assistant_reply（本轮响应）'));
+    const traceHtml = /<details class="cx-trace">[\s\S]*?<\/details>/.exec(html)[0];
+    assert.ok(!traceHtml.includes('ask-act-2') && !traceHtml.includes('data-context-seq="7"'));
+    assert.ok(!html.includes('那家店现在开门吗'));
+    await app.get('#ctx-stage').onchange({target: {value: 'assistant_session'}});
+    assert.ok(app.get('#ctx-body').innerHTML.includes('个人助手子会话'));
+    assert.equal(app.errors.length, 0, app.errors.join('\n'));
+  } finally { app.close(); }
 });
 
 test('activities page lists location sessions from the final world state', async t => {

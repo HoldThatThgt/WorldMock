@@ -21,7 +21,7 @@ flowchart LR
 | --- | --- | --- | --- | --- |
 | `manifest.json` | 必需 | 记录版本与在场文件字节摘要 | 无法加载 | 不适用（单个 JSON 对象） |
 | `location.jsonl` | 必需 | 全部实际地点、商铺评分、营业时段、住宿与驿站资格 | 无法加载 | `location_id` 升序 |
-| `app-catalog.jsonl` | 必需 | 手机上的内容 app 与功能 app | 无法加载 | `app_id` 升序 |
+| `app-catalog.jsonl` | 必需 | 手机上的内容 app、功能 app 与个人助手 app | 无法加载 | `app_id` 升序 |
 | `merchant-catalog.jsonl` | 必需 | 商品类别、固定价格与售卖容器 | 无法加载 | `goods_id` 升序 |
 | `content-catalog.jsonl` | 必需 | 地点活动与手机内容、时长与效果 | 无法加载 | `content_id` 升序 |
 | `map.jsonl` | 可选 | 显式固定两地直达距离、跨城通行方式、发车时段与票证消耗 | 同城按种子随机生成街区边，不生成跨城边 | `(a, b)` 升序 |
@@ -37,7 +37,7 @@ flowchart LR
 | JSONL 结构 | 每行恰是一个完整 JSON 对象；禁止空行、纯空白行、跨行 JSON 或 `NaN`、`Infinity` |
 | 主键与引用数组 | 行与行按主键升序无重复；`app_ids`、`city_ids`、`location_kinds`、`store_kinds`、`travel_method_ids`、`reset_on_goods`、`gain_on_goods` 等数组按 ASCII 字符串升序无重复 |
 | 省略优于 `null` | 除了 `Location.branch_label`、`Content.series`、`SummarySource.url`、`SummarySource.notice` 四个明确允许 `null` 的字段外，不声明某项可选功能就直接省略该键（或按字段要求填布尔值或空数组）；写 `null` 会触发 `ENVIRONMENT_KIND_INVALID` |
-| 规则与格式版本 | `manifest.json` 的 `format_version` 与 `rules_version` 均写 `7` |
+| 规则与格式版本 | `manifest.json` 的 `format_version` 与 `rules_version` 均写 `8` |
 
 字段完整定义与加载校验顺序见[资源引擎](../design/03-resource-engine.md)。
 
@@ -187,19 +187,22 @@ WorldMock 不在环境包里保存 `map.json`；每次加载时，引擎按 `cit
 
 核心常驻工具层只列出关键生活锚点（当前地点、住处、工作地点、本城驿站、跨城枢纽）、从当前地点存在跨城声明边直连的异地枢纽，以及本周期经 `lookup_targets` 载入的地点：同城已列目的地下展示 `步行`（如有）与允许的同城方式（`city_wide: true` 及直连边允许的方式），跨城枢纽下只展示该跨城声明边 `travel_method_ids` 允许的方式（同城其余地点可通过 `lookup_targets` 或 `search_world` 检索，或按全名直呼）。所有出行方式（含 `city_wide: false`）均沿用同一张天气系数表；余额不足、发车窗口外或缺少票证状态的声明边方式照样列出并标明此刻不可用。
 
-#### `app-catalog.jsonl`：内容 app 与功能 app 分工明确
+#### `app-catalog.jsonl`：内容 app、功能 app 与个人助手 app 分工明确
 
-app 行只管身份、名称、角色和两项功能绑定，**没有任何时长字段**（写了已删除的 `browse_duration_seconds` 会按未知字段拒绝）。
+app 行只管身份、名称、角色、可选 `memory_category` 和两项功能绑定，**没有任何时长字段**（写了已删除的 `browse_duration_seconds` 会按未知字段拒绝）。
 
 | 角色（`role`） | 谁来选用 | 允许绑定的能力字段 | 生效条件与注意点 |
 | --- | --- | --- | --- |
 | `function`（功能 app） | 引擎后台自动抽取，人物不能打开也不能写进 `prefer` | `actions`（只能写 `["purchase"]` 作为支付 app 候选）与 `travel_method_ids`（绑定可导航的 `travel_method_id` 或 `"walking"`） | 两项绑定至少写一项非空，全空报 `APP_UNBOUND`；某出行方式没绑定任何导航 app 时，该趟出行不写导航记录 |
 | `content`（内容 app） | 人物可感知；有内容时可打开，接单时可写进 `prefer` | 严禁出现 `actions` 和 `travel_method_ids`（写了 `[]` 也会报 `APP_ROLE_BINDING_INVALID`）；可选 `memory_category` | 必须至少拥有一条内容，或在商品 `app_ids`、营业门店 `app_ids` 里被引用；只接单没有内容的 app 是合法的**下单 app**，但不能单独打开 |
+| `assistant`（个人助手 app） | 人物在地点停留或出行在途均可调用 `ask_assistant` 打开对话 | 严禁出现 `actions` 和 `travel_method_ids`（写了 `[]` 也会报 `APP_ROLE_BINDING_INVALID`）；可选 `memory_category` | **无需绑定静态内容或商品即合法成立**，且严禁被地点、商品、内容、回调状态提醒或回调 `footprint_chain.steps[].app_pool` 引用；一旦目录登记了个人助手 app，`config.toml` 必须为其声明可解析的模型路由（未登记时系统自动隐藏 `ask_assistant` 工具，且 `config.toml` 必须省略助手路由） |
 
 ```json
 {"actions":["purchase"],"app_id":"alipay","name":"支付宝","role":"function"}
 {"app_id":"amap","name":"高德地图","role":"function","travel_method_ids":["bus","driving","taxi","walking"]}
 {"app_id":"bilibili","name":"哔哩哔哩","role":"content"}
+{"app_id":"chatgpt","name":"ChatGPT","role":"assistant"}
+{"app_id":"claude","name":"Claude","role":"assistant"}
 {"app_id":"dingtalk","name":"钉钉","role":"content"}
 {"app_id":"meituan","name":"美团外卖","role":"content"}
 {"app_id":"wechat","name":"微信","role":"content"}
@@ -384,11 +387,11 @@ flowchart LR
 
 | 构成部分 | 合法JSON形状示例 | 编写要点 |
 | --- | --- | --- |
-| 动作触发 | `{"class":"action","key":"purchase"}` 或 `{"class":"action","key":"travel","travel_method_id":"driving"}` | 普通动作 `key` 可取 `purchase`、`interact`、`sleep`（不可带 `travel_method_id`，`search` 与旧 `query` 均不可订阅）；`travel` 必须指定单一 `travel_method_id`（含 `walking`），没有通配写法——想让驾车和打车都扣油就要写两条规则 |
+| 动作触发 | `{"class":"action","key":"purchase"}` 或 `{"class":"action","key":"travel","travel_method_id":"driving"}` | 普通动作 `key` 可取 `purchase`、`interact`、`sleep`（不可带 `travel_method_id`，`search`、`assistant` 与旧 `query` 均不可订阅）；`travel` 必须指定单一 `travel_method_id`（含 `walking`），没有通配写法——想让驾车和打车都扣油就要写两条规则 |
 | 时间触发 | `{"class":"time","key":"hourly"}` 或 `{"class":"time","day":15,"key":"monthly","time":"10:00"}` | 固定时刻 `key` 可取 `hourly`、`daily`、`run_start`、`run_stop`；月度触发需写 `day`（`1` 到 `31`）与 `time`（`HH:MM`） |
 | 状态与事件触发 | `{"class":"state","key":"fuel","below":5}` 或 `{"class":"event","key":"delivery_arrival"}` | `below` 取 `1..cap`；`event` 键限预排与唤醒事件闭集，见[资源引擎](../design/03-resource-engine.md#声明式回调)；不触发级联 |
 | 状态增量效果 | `{"type":"state_delta","state":"fuel","delta":-1}` | `delta` 为非零整数；按日限次可加 `"once_per":"local_day"`，不限次直接省略，禁止写 `null` |
-| 转账与足迹效果 | `{"type":"transfer","direction":"income","amount_fen":1000}` 或 `{"type":"footprint_chain","steps":[...]}` | `direction` 取 `income` 或 `expense`，在人物账户与 `external:scenario` 间结算；足迹链补充无资金流动的 app 触达痕迹 |
+| 转账与足迹效果 | `{"type":"transfer","direction":"income","amount_fen":1000}` 或 `{"type":"footprint_chain","steps":[...]}` | `direction` 取 `income` 或 `expense`，在人物账户与 `external:scenario` 间结算；足迹链补充无资金流动的 app 触达痕迹，`app_pool` 仅允许内容 app 与功能 app（禁止引用个人助手 app） |
 | 提醒配对 `notify` | `{"when":{"state":"fuel","below":5},"channel":"app_push","app_id":"wechat","text":"..."}` 或 `{"visible":true}` | 状态提醒 `StateReminder` 只能配 `state_delta` 且必须指向内容 app；可见提示 `VisibleHint` 只能配 `footprint_chain` |
 
 #### 场景：跨城出行票证、发车时刻与商业酒店入住
@@ -466,8 +469,8 @@ flowchart LR
     {"path": "merchant-catalog.jsonl", "sha256": "da2bd690cfa439798b6afd7ead121c35645c581fd59e18e05cde7a7c067a91ec", "size_bytes": 851},
     {"path": "travel-method.jsonl", "sha256": "ef3ed0fd547b63c2a668f04a513dd8c4c734266384aca3063413e05e49ce397c", "size_bytes": 415}
   ],
-  "format_version": 7,
-  "rules_version": 7
+  "format_version": 8,
+  "rules_version": 8
 }
 ```
 
@@ -489,7 +492,7 @@ worldmock validate --environment D:/datasets/my-world
 
 | 报错或警告码 | 说明哪里出了问题 | 怎么改 |
 | --- | --- | --- |
-| `RULES_VERSION_MISMATCH` | 清单的 `rules_version` 不是 `7` | 把 `manifest.json` 的 `format_version` 和 `rules_version` 都改成 `7`，按当前格式修正目录并刷新清单 |
+| `RULES_VERSION_MISMATCH` | 清单的 `rules_version` 不是 `8` | 把 `manifest.json` 的 `format_version` 和 `rules_version` 都改成 `8`，按当前格式修正目录并刷新清单 |
 | `ENVIRONMENT_STALE_FILE` | 环境根目录（如残留旧式 `persona.toml`）、`personas/` 子目录或 `catalog/` 里出现了约定以外的文件、目录或链接 | 删除详情路径里指出的多余文件、`persona.toml` 或非 `.toml` 杂项 |
 | `ENVIRONMENT_FILE_UNLISTED` | `manifest.json` 漏记了必需文件，或目录里多放了可选文件却没进清单 | 运行 `refresh_manifest_identity` 重新写入清单文件表 |
 | `ENVIRONMENT_IDENTITY_MISMATCH` | 实际文件字节大小或 SHA-256 与清单不一致，或存在符号链接 | 确认没有链接后重新运行 `refresh_manifest_identity` |
@@ -500,7 +503,7 @@ worldmock validate --environment D:/datasets/my-world
 | `ENVIRONMENT_REF_UNKNOWN` | 引用了未登记的 `app_id`、`location_id`、`goods_id`（含 `gain_on_goods`）、`travel_method_id`（含边 `travel_method_ids`）、`state`（含 `sleep_consumes_state` 与边 `consumes_state`）或人设地点显示名 | 核对目标对象是否在对应文件登记并拼写完全一致 |
 | `HOME_LOCATION_REQUIRED` / `HOME_NOT_SLEEPABLE` | 没有标记 `is_home: true` 的地点，或某位人物 `personas/*.toml` 的住处没标 `sleepable: true` | 给对应住处的地点同时加上 `"is_home": true` 与 `"sleepable": true` |
 | `PARCEL_STATION_REQUIRED` | 存在非即时的 app 侧商品（`app_ids` 非空且 `instant: false`）但某位人物住处所属城市内没有驿站，或任一已声明 `accepts_parcels: true` 的驿站类型没有绑定任何地点内容 | 在每位人物 `home_location` 所属城市声明至少一个 `"accepts_parcels": true` 地点，并为所有已声明驿站的 `kind` 写至少一条地点内容 |
-| `APP_ROLE_BINDING_INVALID` / `APP_UNBOUND` | 内容 app 写了 `actions` 或 `travel_method_ids`，地点、商品、内容引用了功能 app，或功能/内容 app 没有任何绑定来源 | 划清功能 app 与内容 app 的边界，删掉内容 app 上的功能字段，确保每个 app 至少有一条有效绑定 |
+| `APP_ROLE_BINDING_INVALID` / `APP_UNBOUND` | 内容 app 或个人助手 app 写了 `actions` 或 `travel_method_ids`，地点、商品、内容、状态提醒引用了功能 app 或个人助手 app，回调 `footprint_chain.steps[].app_pool` 引用了个人助手 app，或功能/内容 app 没有任何绑定来源 | 划清功能 app、内容 app 与个人助手 app 的边界：删掉内容 app 和个人助手 app 上的功能字段，移除任何容器或回调对个人助手 app 的引用，并确保每个功能/内容 app 至少有一条有效绑定（个人助手 app 无需静态绑定） |
 | `APP_NAME_COLLIDES_LOCATION` | 某个 app 的 `name` 与某个地点的显示名重名 | 修改 app 或地点的显示名使其区分开 |
 | `GOODS_BINDING_MISSING` / `GOODS_BINDING_SIDE_EXCLUSIVE` / `GOODS_BINDING_DANGLING` | 商品容器缺失、同时绑定地点与 app，或 `store_kinds` 指向不存在的地点类型 | 只保留 `store_kinds` 或 `app_ids` 其中一侧非空，并确保类型有实际地点 |
 | `CONTENT_CONTAINER_MISSING` / `CONTENT_CONTAINER_SIDE_EXCLUSIVE` / `CONTENT_BINDING_DANGLING` | 内容容器缺失、同时绑定地点与 app，或顶层 `location_kinds`、前提 `location_kinds` / `city_ids` 指向不存在的地点类型或未登记城市 | 只保留 `location_kinds` 或 `app_ids` 其中一侧非空，并核对地点 `kind` 与 `city_id` 拼写 |
@@ -521,8 +524,8 @@ worldmock validate --environment D:/datasets/my-world
 | 「订单已发货」通知在付款之后、送达之前发出，时刻取付款到送达这段时间的十分之一处 | 只针对外卖与快递；到店与即时电子商品（`instant: true`）没有发货与送达通知。付款后 `22` 分钟送达的一单，付款后 `2` 分 `12` 秒就显示已发货 | [模拟引擎](../design/04-simulation-engine.md)「购买、付款与收货」的通知表 |
 | 人物购买时可以在 `prefer` 里写想用的 app。当前所在城市营业、卖这件商品的店里有登记了这个 app 的，就在这些店里选一家、经它下单，可以因此换到更远的同城店；没有时照原规则在当前城市选店，下单 app 按店铺和当地日期抽取。只在 app 里卖的线上商品（快递与即时电子商品），`prefer` 在商品登记的 app 之内就用它，否则按商品和当地日期抽取 | 人设里写「用美团外卖点午餐」时，要让本城卖午餐的店在 `app_ids` 里登记美团外卖，否则订单会落到这家店登记的别的 app 上；票务与酒店房晚标 `instant: true` 后在任意城市下单均可付款即收货。习惯里 app 名的写法见[编写 personas/*.toml](personas.md)「关系、习惯与口味」 | [模拟引擎](../design/04-simulation-engine.md)「购买、付款与收货」；[配置](../design/08-configuration.md)「唯一种子与随机键」 |
 | 人停在卖这件商品的地点时一律到店购买，不看 `prefer`；这个地点已打烊时这次购买被拒，不会改成外卖 | 这时手机上没有下单 app，至多最后 `10` 到 `20` 秒是支付 app；抽到直付时一个 app 都没有 | [模拟引擎](../design/04-simulation-engine.md)「购买、付款与收货」 |
-| 出发时没有别的 app 在用、也没有正在下的单，导航就从出发那一秒起在前台，不会晚于出发才打开；路上用别的 app 或下单时让出，那项活动停下后有一半机会回到前台。带着正在用的 app 或正在下的单出发时（与出发同一次回复里开始的也算），导航要等它停下才可能出现。到达那一秒导航关闭 | 「出门五分钟后才打开导航」这类行为数据集安排不出来。出行方式没有绑定任何导航 app 时，这一趟没有导航记录 | [模拟引擎](../design/04-simulation-engine.md)「出行、内容与搜索」 |
-| 没有登记任何内容的内容 app 不能单独打开，只在下单和通过 `search_world` 搜索时出现 | 这类 app 在手机上只有下单的那几分钟和搜索的 `3` 到 `7` 分钟（`180` 至 `420` 秒），没有「打开看看」的时段。人设里的写法见[编写 personas/*.toml](personas.md)「关系、习惯与口味」 | [资源引擎](../design/03-resource-engine.md)「app、内容与候选呈现」；[模拟引擎](../design/04-simulation-engine.md)「动作、名称与并行」 |
+| 出发时没有别的 app 在用、也没有正在下的单或咨询中的个人助手，导航就从出发那一秒起在前台，不会晚于出发才打开；路上用别的 app、线上购买或调用 `ask_assistant` 咨询个人助手时让出，那项活动停下后有一半机会回到前台。带着正在用的 app、正在下的单或正在咨询的个人助手出发时（与出发同一次回复里开始的也算），导航要等它停下才可能出现。到达那一秒导航关闭 | 「出门五分钟后才打开导航」这类行为数据集安排不出来。出行方式没有绑定任何导航 app 时，这一趟没有导航记录 | [模拟引擎](../design/04-simulation-engine.md)「出行、内容与搜索」 |
+| 没有登记任何内容的内容 app 不能单独打开，只在下单和通过 `search_world` 搜索时出现；`role: "assistant"` 的个人助手 app 没有预置内容，只在人物调用 `ask_assistant` 咨询时打开 | 纯下单 app 在手机上只有下单的那几分钟和搜索的 `3` 到 `7` 分钟（`180` 至 `420` 秒）；个人助手 app 每次咨询按真实执行区间产生 `1` 到 `4` 分钟（`60` 至 `240` 秒）的 `app_use` 前台记录，并按应用跨唤醒与跨零点保留最近 `12` 轮对话历史。人设里的写法见[编写 personas/*.toml](personas.md)「关系、习惯与口味」 | [资源引擎](../design/03-resource-engine.md)「app、内容与候选呈现」；[模拟引擎](../design/04-simulation-engine.md#simulation-engine-个人助手) |
 | 用内容 app 时放完一条自动接下一条：接同系列下一集须未耗尽且满足该集前提；接另一部系列或独立内容只在未耗尽且待播代表集满足前提、`pushable` 为 `true` 的单元里挑；一次使用到人物结束它、或没有可接的内容才停 | 时间线上一次使用是一整段，里面一条接一条，每条照自己的时长；一个 app 里没看过的可推送内容越多，一段越长。打卡、电话、聊天、邮件、天气这类内容写成 `pushable` 为 `true`，就可能被接在同一个 app 的别的内容后面 | [模拟引擎](../design/04-simulation-engine.md)「出行、内容与搜索」 |
 | 用 `app_ids` 绑定的内容，`title` 要写成这个 app 里会出现的一条内容的标题。引擎不检查标题 | 时间线上这一行写成 app 名加书名号里的标题，例如「使用哔哩哔哩《散步装备准备》」。标题写成一个动作，读的人会以为人物在做这件事；推送的标题和简介同理 | [记录引擎](../design/05-recording-engine.md)「显示写法与检查工具」 |
 | 食品和零食在收到的那一刻吃掉，饮料和商品在收到的那一刻用掉，没有库存 | 「买明天的食材」不能靠库存表达：食材写成食品或零食，一送到就被当成一顿吃掉。想让人物在家吃一顿不花钱的饭，用上文写了 `completion_effects.food` 的地点内容；想让做饭要先买食材，用上文的 `consumes_state`，食材的类别写 `goods` | [交换引擎](../design/02-exchange-engine.md)「收货与费用」 |

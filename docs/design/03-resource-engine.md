@@ -28,8 +28,8 @@ flowchart LR
 
 | 文件 | 是否必需 | 登记内容 | 不存在时 |
 | --- | --- | --- | --- |
-| `manifest.json` | 必需 | `format_version: 7`、环境身份和版本、`rules_version: 7`、每个存在的目录 JSONL 的路径、摘要和字节数，以及 `catalog_content_sha256` | 加载失败 |
-| `app-catalog.jsonl` | 必需 | app 身份、名称、角色，以及功能 app 的购买绑定与出行方式绑定，可选的记忆类别覆盖 `memory_category` | 加载失败 |
+| `manifest.json` | 必需 | `format_version: 8`、环境身份和版本、`rules_version: 8`、每个存在的目录 JSONL 的路径、摘要和字节数，以及 `catalog_content_sha256` | 加载失败 |
+| `app-catalog.jsonl` | 必需 | app 身份、名称、角色（`content`、`function`、`assistant`），以及功能 app 的购买绑定与出行方式绑定，可选的记忆类别覆盖 `memory_category` | 加载失败 |
 | `location.jsonl` | 必需 | 全部实际地点、所属城市 `city_id`、显示名、自由类型、内容 app、住宿（含可选 `sleep_consumes_state`）和驿站资格、营业安排、实际售卖商品的商铺评分 | 加载失败 |
 | `merchant-catalog.jsonl` | 必需 | 商品身份、名称、四类商品、固定价格、地点类型或内容 app 绑定，以及线上商品可选的即时电子履约标记 `instant` | 加载失败 |
 | `content-catalog.jsonl` | 必需 | 内容身份、标题、时长、体力消耗、推送与自动接续资格、心理缓解档位、摘要与容器；可选是否可重复消费 `repeatable`；绑定到 app 的内容可以另写前提 `prerequisite`（含 `city_ids`、`location_kinds` 与 `opens`）；绑定到地点类型的内容可以另写凭状态 `consumes_state` 与完成效果 `completion_effects`；任何内容都可以另写记忆类别覆盖 `memory_category` | 加载失败 |
@@ -37,7 +37,7 @@ flowchart LR
 | `map.jsonl` | 可选 | 声明的两地距离与可选边限制（`travel_method_ids`、`consumes_state` 与 `opens`） | 没有声明，分城内部全随机生成（不跨城建边） |
 | `travel-method.jsonl` | 可选 | 数据集定义的出行方式与可选的同城通用标记 `city_wide` | 只有引擎自带的步行 |
 
-规则版本 `RULES_VERSION` 是 `7`（定义于 `exchange_engine/definitions/constants.py`），目录格式 `format_version` 是 `7`；这两个号只在本节维护，直接拒绝规则版本 `6` 的环境包。
+规则版本 `RULES_VERSION` 是 `8`（定义于 `exchange_engine/definitions/constants.py`），目录格式 `format_version` 是 `8`；这两个号只在本节维护，直接拒绝规则版本 `7` 及更早的环境包。
 
 内容行与 app 行的 `memory_category` 取「饮食」「工作」「生活」之一，省略表示按推导规则；它只用于记忆的类别（[人物](06-agent.md#agent-记忆的类别)「记忆的类别」中的目录覆盖规则），不参与索引、准入、结算、名称解析和任何提示层。
 写成 `null` 由行模型拒绝；同一系列各集必须写同一个值或都不写，系列检查在比较 `consumes_state` 之后比较它，接着再比较 `repeatable`。
@@ -128,8 +128,8 @@ app、地点显示名、商品名分别在所属文件唯一。app 名不得与�
 | `HOME_LOCATION_REQUIRED` | 没有显式住宿地点，或任一人物住处未解析到住宿地点 |
 | `HOME_NOT_SLEEPABLE` | 某位人物住处没有标 `sleepable`；原因 `The persona home must be marked sleepable.`，详情对应该人物配置中的 `home_location` |
 | `PARCEL_STATION_REQUIRED` | 目录存在非即时线上商品（`app_ids` 非空且 `instant` 为假）而未登记任何驿站，或在环境加载时某位人物住处所属城市（`home_location.city_id`）内没有任何驿站；或已声明的驿站类型没有绑定地点内容 |
-| `APP_ROLE_BINDING_INVALID` | 内容 app 带有 `actions` 或 `travel_method_ids` 字段（空数组也算），或地点、商品、内容、提醒引用功能 app；原因 `Only function apps may bind actions or travel methods, and only content apps may be referenced by locations, goods or contents.` |
-| `APP_UNBOUND` | 内容 app 没有有效内容来源，或功能 app 的 `actions` 与 `travel_method_ids` 都为空；原因 `An app must have content, or an action or travel method binding, for its role.` |
+| `APP_ROLE_BINDING_INVALID` | 内容 app 或个人助手 app（`role == "assistant"`）带有 `actions` 或 `travel_method_ids` 字段（空数组也算），或地点、商品、内容、状态提醒引用功能 app 或个人助手 app，或回调规则 `footprint_chain.steps[].app_pool` 引用个人助手 app；原因 `Only function apps may bind actions or travel methods, and only content apps may be referenced by locations, goods or contents.` |
+| `APP_UNBOUND` | 内容 app 没有有效内容来源，或功能 app 的 `actions` 与 `travel_method_ids` 都为空（个人助手 app 无需绑定静态内容、商品或动作即合法放行）；原因 `An app must have content, or an action or travel method binding, for its role.` |
 | `APP_NAME_COLLIDES_LOCATION` | app 名与地点显示名碰撞 |
 | `GOODS_BINDING_MISSING`、`GOODS_BINDING_SIDE_EXCLUSIVE`、`GOODS_BINDING_DANGLING` | 商品容器缺失、两侧同时绑定、类型没有实际地点 |
 | `CONTENT_CONTAINER_MISSING`、`CONTENT_CONTAINER_SIDE_EXCLUSIVE` | 内容容器缺失、两侧同时绑定 |
@@ -315,7 +315,15 @@ app 行和回调规则可以像引用数据集的方式一样引用 `walking`。
 <a name="resource-engine-地点发现与候选呈现"></a>
 ## app、内容与候选呈现
 
-app 必填 `app_id`、`name`、`role`。功能 app 是 `role` 为 `function`、由引擎代为选用的 app，它的绑定分成两个字段。
+app 必填 `app_id`、`name`、`role`，其中 `role` 取 `Literal["content", "function", "assistant"]` 闭集。三种角色在绑定准入与目录索引上完全互斥：
+
+| 角色（`role`） | 允许字段与绑定要求 | 排他禁止项（违反报 `APP_ROLE_BINDING_INVALID`） | 目录导出与运行表现 |
+| --- | --- | --- | --- |
+| `function`（功能 app） | 可选 `actions`（仅允许 `["purchase"]`）与 `travel_method_ids`（`travel_method_id` 或 `"walking"` 升序去重）；两数组至少一个非空，全空报 `APP_UNBOUND` | 不得被地点、商品、内容或状态提醒引用 | 由引擎代为选用支付或导航 app，导出 `apps_by_action` 与 `apps_by_travel_method` |
+| `content`（内容 app） | 至少承载一条显式内容、供应线上商品或由售货地点绑定（全无报 `APP_UNBOUND`）；可选 `memory_category` | 不得携带 `actions` 或 `travel_method_ids`（显式空数组 `[]` 亦拒绝） | 有内容时可点名打开，接单时列入下单 app（供 `purchase` 与 `search_world` 的 `prefer` 使用） |
+| `assistant`（个人助手 app） | 仅含 `app_id`、`name`、`role: "assistant"` 与可选 `memory_category`；**免于 `APP_UNBOUND` 静态内容或商品绑定要求** | 不得携带 `actions` 或 `travel_method_ids`（显式空数组 `[]` 亦拒绝）；不得被地点、商品、静态内容、状态提醒 `notify.app_id` 或回调足迹链 `footprint_chain.steps[].app_pool` 引用 | `Catalog` 导出按 `app_id` ASCII 升序排列的只读元组 `assistant_app_ids: tuple[str, ...]`（未登记时为 `()`，控制主循环工具动态显隐） |
+
+功能 app 的两个绑定字段定义如下：
 
 | 字段 | 约束 | 含义 |
 | --- | --- | --- |
@@ -324,17 +332,18 @@ app 必填 `app_id`、`name`、`role`。功能 app 是 `role` 为 `function`、�
 
 ```json
 {"app_id": "amap", "name": "高德地图", "role": "function", "travel_method_ids": ["bus", "driving", "taxi", "walking"]}
+{"app_id": "chatgpt", "name": "ChatGPT", "role": "assistant"}
 ```
 
 功能 app 的两个数组至少有一个非空，都为空报 `APP_UNBOUND`；`actions` 里出现 `purchase` 以外的值（包括 `travel` 和已删除的出行动作名）报 `ENVIRONMENT_KIND_INVALID`。
-内容 app 不得携带这两个字段，即使空数组也以 `APP_ROLE_BINDING_INVALID` 拒绝。
-目录索引 `apps_by_action` 只保留 `purchase` 一个键，`apps_by_travel_method` 见「出行方式」。
-只有内容 app 可以被地点、商品、内容、阈值提醒引用。功能 app 的自动选择和足迹由模拟引擎处理。
+内容 app 与个人助手 app 均不得携带这两个字段，即使空数组也以 `APP_ROLE_BINDING_INVALID` 拒绝。
+目录索引 `apps_by_action` 只保留 `purchase` 一个键，`apps_by_travel_method` 见「出行方式」，`assistant_app_ids` 直接由加载器收集全部 `role == "assistant"` 的升序 `app_id`。
+只有内容 app 可以被地点、商品、内容、阈值提醒引用。功能 app 的自动选择和足迹、个人助手 app 的对话咨询与足迹均由模拟引擎处理。
 
 内容 app 至少承载一条显式内容，或供应 app 侧商品，或由实际供应商品的地点绑定。
 满足后两条之一的内容 app 能接单，叫下单 app：人物购买（`purchase`）和搜索（`search_world`）时可以把它的名称写进 `prefer`。
-app 行只有 `app_id`、`name`、`role` 和功能 app 的两个绑定字段，没有任何时长字段。
-没有登记内容的内容 app 仍是合法登记，它一定是下单 app，只用于下单与搜索引导，不能被单独打开，见[模拟引擎](04-simulation-engine.md)「动作、名称与并行」。
+app 行只有 `app_id`、`name`、`role`、可选 `memory_category` 和功能 app 的两个绑定字段，没有任何时长字段。
+没有登记内容的内容 app 仍是合法登记，它一定是下单 app，只用于下单与搜索引导，不能被单独打开；个人助手 app 仅通过 `ask_assistant` 打开对话，同样不能通过 `start_side_activity` 打开或写进 `prefer`，见[模拟引擎](04-simulation-engine.md)「动作、名称与并行」与[个人助手](04-simulation-engine.md#simulation-engine-个人助手)。
 
 内容必填身份、标题、`exertion`、`pushable`、`relaxation_relief`、`social_relief`、摘要、来源和时长。
 体力消耗档为 `idle`、`light`、`moderate`、`heavy`；两个心理缓解档独立取 `none`、`low`、`medium`、`high`，
@@ -451,7 +460,7 @@ app 侧只出现在 app 商品索引，不虚构店铺。任何类别都可绑�
 
 动作触发按受理的开始调用求值，每条调用一次，键是调用的 `action`；一次购买无论几件只触发一次。
 `key` 为 `travel` 时必须带 `travel_method_id`（文件里的身份或 `walking`），其他 `key` 不得出现这个字段，两种写错都报 `ENVIRONMENT_KIND_INVALID`，指向未登记的身份报 `ENVIRONMENT_REF_UNKNOWN`；已删除的出行动作名不再是合法的 `key`。
-动作触发的 `key` 只有 `purchase`、`interact`、`sleep` 三个值，出行另用带 `travel_method_id` 的写法。搜索或旧查询（`search`、`query`）都不是合法的 `key`，写了报 `ENVIRONMENT_KIND_INVALID`；受理 `search_world` 不触发任何动作回调。
+动作触发的 `key` 只有 `purchase`、`interact`、`sleep` 三个值，出行另用带 `travel_method_id` 的写法。搜索、个人助手或旧查询（`search`、`assistant`、`query`）都不是合法的 `key`，写了报 `ENVIRONMENT_KIND_INVALID`；受理 `search_world` 与 `ask_assistant` 均不触发任何动作回调。
 一条规则只订阅一种出行方式，不提供「任意方式」的写法：出行受理成功时触发原因带上这次出行的 `travel_method_id`，规则的 `key` 与方式都相同才匹配；带 `once_per: local_day` 的增量仍按出行活动实际结算的本地日期执行，匹配条件相同。
 
 ```json
@@ -460,7 +469,7 @@ app 侧只出现在 app 商品索引，不虚构店铺。任何类别都可绑�
 ```
 
 状态和提醒阈值是 `1..cap` 的严格整数。月度日号是 `1..31`，时刻为规范有效的 `HH:MM`。
-足迹 app 池非空且按身份升序无重复，允许功能 app；不存在空值候选。
+足迹 app 池非空且按身份升序无重复，仅允许内容 app 与功能 app，禁止引用个人助手 app（`role == "assistant"` 报 `APP_ROLE_BINDING_INVALID`）；不存在空值候选。
 事件键为 `delivery_arrival`、`app_push`、`calendar_flag`、`weather`，或
 `time_boundary`、`duty_boundary`、`reminder_due`、`event_arrival`、`state_change`、`outcome_feedback`。
 退役事件、可执行字段、账户字段、未知效果和非法提醒形状直接拒绝。
@@ -470,6 +479,6 @@ app 侧只出现在 app 商品索引，不虚构店铺。任何类别都可绑�
 ## 验证边界
 
 目录单元测试消费清单和它登记的 JSONL，核对字节身份、严格行定位、对象引用、清单检查的次序与错误优先级，
-并验证全量供给索引（含 `instant` 与条件性本城驿站检查）、内容系列（含放宽的应用系列分集前提与 `repeatable` 一致性）、营业安排、内容前提（含 `city_ids`）的登记、凭状态与完成效果的登记、地点 `city_id` 与 `sleep_consumes_state`、app 行已删字段的拒绝、回调登记（含 `gain_on_goods` 排重与与 `reset_on_goods` 互斥）、声明边限制、出行方式（含 `city_wide`）、分城运行种子地图生成（不跨城建随机边、单节点城合法）与双轨 `validate_route_limit` 检查；
+并验证全量供给索引（含 `instant` 与条件性本城驿站检查）、内容系列（含放宽的应用系列分集前提与 `repeatable` 一致性）、营业安排、内容前提（含 `city_ids`）的登记、凭状态与完成效果的登记、地点 `city_id` 与 `sleep_consumes_state`、个人助手 app（`role = "assistant"`）排他绑定与 `assistant_app_ids` 升序索引、app 行已删字段的拒绝、回调登记（含 `gain_on_goods` 排重与与 `reset_on_goods` 互斥）、声明边限制、出行方式（含 `city_wide`）、分城运行种子地图生成（不跨城建随机边、单节点城合法）与双轨 `validate_route_limit` 检查；
 测试夹具只放出行方式一个可选文件，其余带可选文件或只有步行的情形由测试在夹具副本上构造并刷新清单。
 环境加载再检查人物名称、每位人物住处所在城市驿站与冻结身份；动作、交易、实际消费、回调效果和恢复由对应集成及系统测试证明。

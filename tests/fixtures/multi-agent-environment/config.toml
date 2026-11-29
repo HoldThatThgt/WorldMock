@@ -1,4 +1,4 @@
-schema_version = 4
+schema_version = 5
 seed = 7
 timezone = "Asia/Shanghai"
 start_time = 2026-01-05T08:00:00+08:00
@@ -37,11 +37,38 @@ thinking = false
 max_output_tokens = 4096
 max_react_turns = 6
 
+[models.gpt_assistant]
+provider = "openai_compatible"
+base_url = "https://model.example.invalid/v1"
+requested_model = "test-gpt-assistant"
+api_key_env = "WORLDMOCK_TEST_API_KEY"
+metadata_url = "https://model.example.invalid/v1/models"
+context_window = 262144
+thinking = true
+max_output_tokens = 8192
+max_react_turns = 8
+
+[models.claude_assistant]
+provider = "openai_compatible"
+base_url = "https://model.example.invalid/v1"
+requested_model = "test-claude-assistant"
+api_key_env = "WORLDMOCK_TEST_API_KEY"
+metadata_url = "https://model.example.invalid/v1/models"
+context_window = 262144
+thinking = true
+max_output_tokens = 8192
+max_react_turns = 8
+
 [model_routing]
 action = "reasoner"
 search = "fast_search"
+assistant = "claude_assistant"
 plan_day = "reasoner"
 digest = "reasoner"
+
+[model_routing.assistant_apps]
+chatgpt = "gpt_assistant"
+claude = "claude_assistant"
 
 [model_routing.agent_overrides."2"]
 action = "fast_search"

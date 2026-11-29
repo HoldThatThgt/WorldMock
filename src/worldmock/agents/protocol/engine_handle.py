@@ -1,4 +1,4 @@
-"""@brief 人物决策与搜索子会话调用引擎能力的抽象协议边界。"""
+"""@brief 人物决策、搜索子会话与个人助手子会话调用引擎能力的抽象协议边界。"""
 
 from __future__ import annotations
 
@@ -62,3 +62,25 @@ class SearchCatalogHandle(Protocol):
 
     def validate_submission(self, request: BaseModel) -> dict[str, Any]:
         """@brief 核验子会话提交的商品与地点编号全部来自本轮真实检索结果且未越界。"""
+
+
+class AssistantContextHandle(Protocol):
+    """@brief SimulationEngine 为异步个人助手子会话绑定的多源只读查询与 Fact Guard 句柄。"""
+
+    def query_memories(self, request: BaseModel) -> dict[str, Any]:
+        """@brief 在冻结事件上界只读检索人物已发布的今天条目、往日回顾及沉淀看法。"""
+
+    def query_footprints(self, request: BaseModel) -> dict[str, Any]:
+        """@brief 在冻结事件上界只读统计并分页查询人物客观数字足迹。"""
+
+    def search_goods(self, request: BaseModel) -> dict[str, Any]:
+        """@brief 在锚定城市与线上应用目录中按关键词与过滤条件检索候选商品。"""
+
+    def inspect_goods_offers(self, request: BaseModel) -> dict[str, Any]:
+        """@brief 批量试算指定商品编号的实时权威报价、门店营业与在途可买状态。"""
+
+    def search_places(self, request: BaseModel) -> dict[str, Any]:
+        """@brief 在锚定城市与直达邻城枢纽目录中检索候选地点与实时出行方案。"""
+
+    def validate_submission(self, request: BaseModel) -> dict[str, Any]:
+        """@brief 核验个人助手提交的推荐商品与地点编号全部属于真实可见白名单。"""

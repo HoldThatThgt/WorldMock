@@ -89,6 +89,7 @@ def test_absent_and_empty_optional_file_load_the_same_world_under_different_iden
     for field in ("apps", "locations", "goods", "contents", "callback_states", "callback_rules", "travel_methods",
                   "apps_by_travel_method"):
         assert dict(getattr(empty, field)) == dict(getattr(absent, field))
+    assert empty.assistant_app_ids == absent.assistant_app_ids == ()
     assert empty.callback_states == {} and empty.callback_rules == {} and empty.travel_methods == {}
     assert dict(empty.apps_by_travel_method) == {"walking": ("amap",)}
     assert (empty.map_data, empty.map_sha256) == (absent.map_data, absent.map_sha256)
@@ -112,7 +113,7 @@ def test_refresh_registers_new_optional_files_and_removes_deleted_ones(catalog_d
     assert _manifest(catalog_dir) == before
     assert {key: before[key] for key in ("format_version", "rules_version", "environment_id",
                                          "environment_version")} == {
-        "format_version": 7, "rules_version": 7, "environment_id": "artificial-test", "environment_version": "4"}
+        "format_version": 8, "rules_version": 8, "environment_id": "artificial-test", "environment_version": "4"}
 
 
 def test_refresh_without_a_required_file_keeps_the_old_manifest(catalog_dir):

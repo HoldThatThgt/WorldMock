@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 from worldmock.foundation.errors import BusinessRuleError
 from worldmock.simulation_engine.activities.lifecycle import activity_control
 from worldmock.simulation_engine.activities.content import location_activities
-from worldmock.state.interaction.actions import START_TOOLS
+from worldmock.state.interaction.actions import ASSISTANT_TOOL, START_TOOLS
 from worldmock.exchange_engine.conditions.activity_rules import activity_slot
 from worldmock.simulation_engine.commerce.purchase.basket import quoted_basket
 from worldmock.simulation_engine.observation.wording.content_prerequisite import (
@@ -73,6 +73,8 @@ class Call:
         """@brief 这条调用要占的槽位，由动作与所用内容 app 唯一给出。"""
         if self.action == "search":
             return activity_slot("search", None)
+        if self.action == "assistant":
+            return activity_slot("assistant", None)
         first = self.rows[0]
         return activity_slot(self.action, first["object_id"] if first["kind"] == "app" else None)
 
@@ -99,15 +101,16 @@ def present_location(state: WorldState, agent_id: int) -> str | None:
 
 
 def group_refusal(context: Context, calls: Sequence[Call]) -> Blocked | None:
-    """@brief 整组按固定次序核验同槽位占用、睡眠约束、主调用、副调用与搜索条件及余额；全部成立时为 None。"""
+    """@brief 整组按固定次序核验同槽位占用、睡眠约束、主调用、副调用、搜索或助手条件及余额；全部成立时为 None。"""
     main = next((call for call in calls if call.tool == START_TOOLS[0]), None)
     side = next((call for call in calls if call.tool == START_TOOLS[1]), None)
     search = next((call for call in calls if call.action == "search"), None)
+    assistant = next((call for call in calls if call.action == "assistant"), None)
     slot_block = _slots_refusal(context, calls)
     if slot_block is not None:
         return slot_block
     for check in (_sleep_refusal, _main_refusal, _side_refusal, _funds_refusal):
-        blocked = check(context, main, side if check is not _sleep_refusal else (side or search))
+        blocked = check(context, main, side if check is not _sleep_refusal else (side or search or assistant))
         if blocked is not None:
             return blocked
     return None if search is None else _search_blocked(context, search)
@@ -141,6 +144,12 @@ def _slots_refusal(context: Context, calls: Sequence[Call]) -> Blocked | None:
 def search_refusal(context: Context) -> Refusal | None:
     """@brief 搜索世界调用与开始组共享同一套槽位、睡眠和在场准入。"""
     blocked = group_refusal(context, (Call("search_world", "search"),))
+    return None if blocked is None else blocked.refusal
+
+
+def assistant_refusal(context: Context) -> Refusal | None:
+    """@brief 个人助手咨询共享副槽位与睡眠互斥准入，在原地停留与出行在途均放行。"""
+    blocked = group_refusal(context, (Call(ASSISTANT_TOOL, "assistant"),))
     return None if blocked is None else blocked.refusal
 
 

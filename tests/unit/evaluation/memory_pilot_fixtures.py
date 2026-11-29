@@ -58,9 +58,9 @@ CONTENTS = (
 CALLBACKS = ({"cap": 1, "initial": 0, "reset_on_goods": ["kit-chestnut", "kit-wings"], "state": "groceries"},
              {"cap": 3, "initial": 3, "reset_on_goods": [], "state": "pantry"},
              {"cap": 1, "initial": 0, "reset_on_goods": ["detergent"], "state": "laundry"})
-#: 八个调用类。
-CALL_CLASSES = ("fresh_decision_turn", "turn_with_history", "truncation_retry", "search_session", "consolidation",
-                "reflection", "plan_day", "memory_digest")
+#: 九个调用类。
+CALL_CLASSES = ("fresh_decision_turn", "turn_with_history", "truncation_retry", "search_session",
+                "assistant_session", "consolidation", "reflection", "plan_day", "memory_digest")
 #: 冻结的峰时与非峰时价（每百万 token 美元）。
 PRICING = {"off_peak": {"cache_hit_input": 0.003, "cache_miss_input": 0.15, "output": 0.6},
            "peak": {"cache_hit_input": 0.006, "cache_miss_input": 0.3, "output": 1.2}}
@@ -436,7 +436,7 @@ class PilotExportBuilder:
                                             "model_identity": {"profiles": {"default": {"max_react_turns":
                                                                                         self.max_react_turns}},
                                                                "routing": {"action": "default"}}}}
-        quality = {"schema_version": 12, "model_usage": {
+        quality = {"schema_version": 13, "model_usage": {
             "by_call_class": list(self.call_classes.values()), "pricing_snapshot": PRICING,
             "estimated_cost": {"complete": self.complete}}}
         (self.root / "manifest.json").write_text(compact(manifest), encoding="utf-8")

@@ -2,15 +2,26 @@
 
 from datetime import timedelta
 
-from tests.life.conftest import action_identity, advance_next, advance_next_async, conclude_request, report_request, sleep, stub_day_session, tool_of, travel
-from worldmock.state.decisions.barrier import SearchSessionOutcome
+from tests.life.conftest import (
+    ASSISTANT_TOOL,
+    action_identity,
+    advance_next,
+    advance_next_async,
+    conclude_request,
+    report_request,
+    sleep,
+    stub_day_session,
+    tool_of,
+    travel,
+)
+from worldmock.state.decisions.barrier import AssistantSessionOutcome, SearchSessionOutcome
 from worldmock.state.decisions.suspended import SuspendedLoopState
 
 
-def _suspended_for(wakeup, action_id: str, activity_id: str) -> SuspendedLoopState:
+def _suspended_for(wakeup, action_id: str, activity_id: str, kind: str = "search") -> SuspendedLoopState:
     """@brief 为测试挂起分支构造确定性 SuspendedLoopState。"""
     return SuspendedLoopState(
-        wakeup_id=wakeup.wakeup_id, action_id=action_id, activity_id=activity_id,
+        kind=kind, wakeup_id=wakeup.wakeup_id, action_id=action_id, activity_id=activity_id,
         pending_tool_call_id="call-1", turn_used=1, memory_search_count=0,
         accepted_action_ids=(action_id,), pending_memories=(), verified_experiences=(),
         local_rejection_counts={}, observation_event_id=wakeup.observation["observation_event_id"],
@@ -23,8 +34,10 @@ def act(engine, label, request, tool=None, action_id=None):
     [wakeup] = engine.prepare_barrier((1,))
     sandbox = engine.open_sandbox(wakeup)
     identity = action_id or action_identity(label, 1, wakeup.agent_id)
-    res = sandbox.dispatch_world_tool(tool or tool_of(request), request, identity)
-    suspended = _suspended_for(wakeup, identity, res.activity_id) if res.suspended else None
+    tool_name = tool or tool_of(request)
+    res = sandbox.dispatch_world_tool(tool_name, request, identity)
+    kind = "assistant" if tool_name == ASSISTANT_TOOL else "search"
+    suspended = _suspended_for(wakeup, identity, res.activity_id, kind) if res.suspended else None
     outcome = sandbox.finish_wakeup(suspended, stub_day_session(wakeup))
     engine.commit_barrier([outcome])
     return wakeup.observation, action_result(engine, identity)
@@ -93,11 +106,27 @@ def _settle_due_searches(engine) -> bool:
     return True
 
 
+def _settle_due_assistants(engine) -> bool:
+    """若有到期个人助手活动，提交确定性回复以释放副槽位。"""
+    due = engine.due_assistants()
+    if not due:
+        return False
+    engine.complete_assistants([
+        AssistantSessionOutcome(
+            action_id=task.action_id, agent_id=task.agent_id,
+            activity_id=task.activity_id, reply="测试完成。",
+            referenced_goods_ids=(), referenced_place_ids=(),
+        )
+        for task, _ in due
+    ])
+    return True
+
+
 def reach(engine, target):
     """逐边界推进并处理实际决策机会，不跳过付款或内容边界。"""
     counter = 0
     while engine.context.state.current_time < target:
-        if _settle_due_searches(engine):
+        if _settle_due_searches(engine) or _settle_due_assistants(engine):
             continue
         if engine.scheduling_state().ready_agent_ids:
             counter += 1
@@ -113,7 +142,7 @@ def finish_activity(engine, result, label):
     """推进原始活动到真实终局，再按本人活动名称收尾。"""
     identity = result.activity_id
     while engine.context.state.activities[identity].status == "active":
-        if _settle_due_searches(engine):
+        if _settle_due_searches(engine) or _settle_due_assistants(engine):
             continue
         if engine.scheduling_state().ready_agent_ids:
             settle_decision(engine, f"{label}-report-{engine.context.state.current_time}")
@@ -126,9 +155,9 @@ def finish_activity(engine, result, label):
 
 
 def _step_to_end(engine, counter: int) -> bool:
-    """@brief 处理当前时刻的到期搜索或就绪决策，需要推进时间边界时返回 False。"""
+    """@brief 处理当前时刻的到期搜索、到期个人助手或就绪决策，需要推进时间边界时返回 False。"""
     assert counter < 2000
-    if _settle_due_searches(engine):
+    if _settle_due_searches(engine) or _settle_due_assistants(engine):
         return True
     if engine.scheduling_state().ready_agent_ids:
         _, result = settle_decision(engine, f"finish-{counter}")
@@ -164,6 +193,8 @@ def until_ended(engine, activity_id):
     不要用在会自动接续的 app 使用上，它会把整个可推送的内容放完；那种用 conclude_app_use。
     """
     while engine.context.state.activities[activity_id].status == "active":
+        if _settle_due_searches(engine) or _settle_due_assistants(engine):
+            continue
         if engine.scheduling_state().ready_agent_ids:
             settle_decision(engine, f"settle-{engine.context.state.current_time}")
         else:

@@ -50,6 +50,16 @@
       "returns": "Name(id='SearchCommitReceipt', ctx=Load())",
       "decorators": []
     },
+    "due_assistants": {
+      "arguments": "arguments(posonlyargs=[], args=[arg(arg='self')], kwonlyargs=[], kw_defaults=[], defaults=[])",
+      "returns": "Subscript(value=Name(id='tuple', ctx=Load()), slice=Tuple(elts=[Subscript(value=Name(id='tuple', ctx=Load()), slice=Tuple(elts=[Name(id='AssistantTaskSpec', ctx=Load()), Name(id='AssistantContextView', ctx=Load())], ctx=Load()), ctx=Load()), Constant(value=Ellipsis)], ctx=Load()), ctx=Load())",
+      "decorators": []
+    },
+    "complete_assistants": {
+      "arguments": "arguments(posonlyargs=[], args=[arg(arg='self'), arg(arg='outcomes', annotation=Subscript(value=Name(id='Sequence', ctx=Load()), slice=Name(id='AssistantSessionOutcome', ctx=Load()), ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",
+      "returns": "Name(id='AssistantCommitReceipt', ctx=Load())",
+      "decorators": []
+    },
     "record_failed_evidence": {
       "arguments": "arguments(posonlyargs=[], args=[arg(arg='self'), arg(arg='agent_id', annotation=Name(id='int', ctx=Load())), arg(arg='wakeup_id', annotation=Name(id='str', ctx=Load())), arg(arg='drafts', annotation=Subscript(value=Name(id='Sequence', ctx=Load()), slice=Name(id='EventDraft', ctx=Load()), ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",
       "returns": "Constant(value=None)",

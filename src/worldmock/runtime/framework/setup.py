@@ -16,6 +16,7 @@ from worldmock.configuration.inputs.models import (
     ModelMetadata,
     ModelProfileConfig,
     RunConfig,
+    has_assistant_routing,
     referenced_profile_ids,
 )
 from worldmock.configuration.inputs.warnings import content_empty_warnings, location_name_warnings
@@ -41,20 +42,30 @@ def stage_profile_identity(profile: ModelProfileConfig, metadata: ModelMetadata)
 
 
 def model_identity(config: RunConfig, metadata: Mapping[str, ModelMetadata]) -> ModelIdentity:
-    """@brief 冻结生效模型档、四维路由与各阶段提示及工具指纹，不包含凭据。"""
+    """@brief 冻结生效模型档、多维路由与各启用阶段提示及工具指纹，不包含凭据。"""
+    from worldmock.agents.assistant.assistant_prompt import (
+        assistant_prompt_sha256,
+        assistant_tool_schema_sha256,
+    )
     from worldmock.agents.life_agent import life_tool_schema_sha256
     from worldmock.agents.prompt.life_prompt import life_prompt_sha256
     from worldmock.agents.search.search_prompt import search_prompt_sha256, search_tool_schema_sha256
 
+    has_assistant = has_assistant_routing(config.model_routing)
     profiles = {
         profile_id: stage_profile_identity(config.models[profile_id], metadata[profile_id])
         for profile_id in referenced_profile_ids(config.model_routing)
     }
+    prompts = {"action": life_prompt_sha256(has_assistant), "search": search_prompt_sha256()}
+    tools = {"action": life_tool_schema_sha256(has_assistant), "search": search_tool_schema_sha256()}
+    if has_assistant:
+        prompts["assistant"] = assistant_prompt_sha256()
+        tools["assistant"] = assistant_tool_schema_sha256()
     return ModelIdentity(
         profiles=profiles,
         routing=config.model_routing.model_dump(mode="json"),
-        prompt_sha256s={"action": life_prompt_sha256(), "search": search_prompt_sha256()},
-        tool_schema_sha256s={"action": life_tool_schema_sha256(), "search": search_tool_schema_sha256()},
+        prompt_sha256s=prompts,
+        tool_schema_sha256s=tools,
     )
 
 

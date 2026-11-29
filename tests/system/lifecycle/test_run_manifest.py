@@ -56,7 +56,7 @@ async def test_native_environment_manifest_contains_full_declared_service_identi
     host = await new_run(prepared, OfflineClient())
     try:
         manifest = host.engine.context.store.manifest
-        assert manifest["schema_version"] == RUN_MANIFEST_SCHEMA_VERSION == 9
+        assert manifest["schema_version"] == RUN_MANIFEST_SCHEMA_VERSION == 10
         listed = [entry.path for entry in frozen.catalog.manifest.files]
         assert listed == ["app-catalog.jsonl", "content-catalog.jsonl", "location.jsonl", "merchant-catalog.jsonl",
                           "travel-method.jsonl"]
@@ -65,12 +65,14 @@ async def test_native_environment_manifest_contains_full_declared_service_identi
             *(f"catalog/{name}" for name in listed),
         }
         assert manifest["environment_identity"] == {
-            "environment_id": "artificial-test", "environment_version": "4", "rules_version": 7,
+            "environment_id": "artificial-test", "environment_version": "4", "rules_version": 8,
             "catalog_content_sha256": frozen.catalog.manifest.catalog_content_sha256,
             "map_sha256": frozen.catalog.map_sha256,
         }
         expected_model = model_identity(frozen.config, frozen.model_metadata).model_dump(mode="json")
         assert manifest["model_identity"] == expected_model
+        assert set(manifest["model_identity"]["prompt_sha256s"]) == {"action", "search"}
+        assert set(manifest["model_identity"]["tool_schema_sha256s"]) == {"action", "search"}
         assert "model_metadata" not in manifest and "stage_model_identity" not in manifest
         assert "api_key_env" not in json.dumps(manifest["model_identity"])
         assert manifest["persona_sha256s"] == {"1": frozen.persona_sha256s[1]}

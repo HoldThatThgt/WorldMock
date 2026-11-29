@@ -17,6 +17,7 @@ from worldmock.configuration.inputs.models import ModelMetadata
 from worldmock.configuration.model.model_client import REQUEST_KEYS
 from worldmock.simulation_engine.evidence import memory_digest
 from worldmock.simulation_engine.evidence.memory_digest import (
+    DAY_DIGEST_ASSISTANT_PROMPT,
     DAY_DIGEST_PROMPT,
     DIGEST_PROMPTS,
     MONTH_DIGEST_PROMPT,
@@ -78,7 +79,7 @@ def _row(number: str, sources: tuple[str, ...] | None = None, **fields) -> Diges
     return DigestRow(number, {"编号": number, **fields}, sources or (f"event-{number}",))
 
 
-def _inputs(food=(), work=(), life=(), tier="day", counts=None) -> DigestInputs:
+def _inputs(food=(), work=(), life=(), tier="day", counts=None, has_assistant: bool = False) -> DigestInputs:
     """手工构造的一期输入：日回顾带人物卡片，月、年回顾的类别值带下一级回顾与次数统计（统计行只在用户消息里）。"""
     rows = {"food": tuple(food), "work": tuple(work), "life": tuple(life)}
     lower = {"month": "日回顾", "year": "月回顾"}.get(tier)
@@ -87,7 +88,7 @@ def _inputs(food=(), work=(), life=(), tier="day", counts=None) -> DigestInputs:
         lines = [row.payload for row in rows[key]]
         payload[name] = lines if tier == "day" else {lower: lines, "次数统计": list((counts or {}).get(key, ()))}
     period = DigestPeriod(tier, {"day": "2026-01-05", "month": "2026-01", "year": "2026"}[tier])
-    return DigestInputs(period, payload, rows)
+    return DigestInputs(period, payload, rows, has_assistant=has_assistant)
 
 
 def _answer(**categories) -> dict:
@@ -113,13 +114,21 @@ _LIFE = _row("n1", 时刻="20:00", 核验=["开始测试闲聊"], 自述=["测�
 
 
 def test_digest_prompts_match_the_frozen_texts():
-    """日、月、年三份模板逐字等于本章「提示原文」，各为一行、没有首尾空白；按级取模板的映射恰为三级。"""
+    """日、月、年三份模板逐字等于本章「提示原文」，各为一行、没有首尾空白；含助手版日回顾模板额外说明「当时咨询」。"""
     assert (DAY_DIGEST_PROMPT, MONTH_DIGEST_PROMPT, YEAR_DIGEST_PROMPT) == (_DAY_PROMPT, _MONTH_PROMPT, _YEAR_PROMPT)
-    for prompt in (DAY_DIGEST_PROMPT, MONTH_DIGEST_PROMPT, YEAR_DIGEST_PROMPT):
+    for prompt in (DAY_DIGEST_PROMPT, DAY_DIGEST_ASSISTANT_PROMPT, MONTH_DIGEST_PROMPT, YEAR_DIGEST_PROMPT):
         assert "\n" not in prompt and prompt == prompt.strip()
+    assert "「当时咨询」" in DAY_DIGEST_ASSISTANT_PROMPT and "「当时咨询」" not in DAY_DIGEST_PROMPT
     assert tuple(DIGEST_PROMPTS) == ("day", "month", "year")
     assert (DIGEST_PROMPTS["day"], DIGEST_PROMPTS["month"], DIGEST_PROMPTS["year"]) == (
         DAY_DIGEST_PROMPT, MONTH_DIGEST_PROMPT, YEAR_DIGEST_PROMPT)
+    asst_req = prepare_digest_request(_inputs(life=[_LIFE], has_assistant=True), "test-model", _metadata())
+    assert asst_req["messages"][0]["content"] == DAY_DIGEST_ASSISTANT_PROMPT
+    month_req = prepare_digest_request(
+        _inputs(life=[_row("d1", 日期="2026-01-05", 回顾="睡了。")], tier="month", has_assistant=True),
+        "test-model", _metadata(),
+    )
+    assert month_req["messages"][0]["content"] == MONTH_DIGEST_PROMPT
 
 
 def test_submit_memory_digest_tool_and_schema_are_pinned():
@@ -299,9 +308,9 @@ def test_text_within_the_limit_is_accepted_whatever_it_mentions(tier, text):
 
 
 def test_removed_guard_names_no_longer_exist():
-    """已撤销守卫的数字记号与数量单位不在模块里；输入只剩期次、用户消息与行，行只剩编号、那一行与来源。"""
+    """已撤销守卫的数字记号与数量单位不在模块里；输入含期次、用户消息、行与 has_assistant，行只剩编号、那一行与来源。"""
     assert not hasattr(memory_digest, "NUMBER_TOKEN") and not hasattr(memory_digest, "QUANTITY_UNITS")
-    assert [item.name for item in dataclasses.fields(DigestInputs)] == ["period", "payload", "rows"]
+    assert [item.name for item in dataclasses.fields(DigestInputs)] == ["period", "payload", "rows", "has_assistant"]
     assert [item.name for item in dataclasses.fields(DigestRow)] == ["number", "payload", "sources"]
     removed = {"names", "goods_names", "kit_names", "food_required", "kits_cooked", "counts", "text", "verified"}
     assert removed.isdisjoint(item.name for kind in (DigestInputs, DigestRow) for item in dataclasses.fields(kind))

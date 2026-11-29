@@ -168,7 +168,8 @@ def _prepare_new_run(request: RunRequest) -> _PreparedRun:
     })
     from worldmock.agents.life_agent import person_inputs
 
-    agents = {persona.agent_id: person_inputs(persona) for persona in inputs.personas}
+    has_assistant = bool(inputs.catalog.assistant_app_ids)
+    agents = {persona.agent_id: person_inputs(persona, has_assistant=has_assistant) for persona in inputs.personas}
     records = {agent_id: () for agent_id in identity.agent_ids}
     return _PreparedRun(run_dir, request.run_id, inputs, inputs.config.start_time,
                         agents, records, run_identity=identity)
@@ -219,7 +220,8 @@ def _prepare_resume(
         parent.close()
     from worldmock.agents.life_agent import person_inputs
 
-    agents = {persona.agent_id: person_inputs(persona) for persona in inputs.personas}
+    has_assistant = bool(inputs.catalog.assistant_app_ids)
+    agents = {persona.agent_id: person_inputs(persona, has_assistant=has_assistant) for persona in inputs.personas}
     start = datetime.fromtimestamp(state["current_time"], ZoneInfo(inputs.config.timezone))
     _ops_log(destination, inputs.config.timezone, start, {
         "code": "RUN_RESUMED", "detail": "Run resumed from checkpoint", "run_id": manifest["run_id"],

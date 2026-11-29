@@ -5,7 +5,8 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, TypeVar
 from worldmock.simulation_engine.observation.targets import object_labels
-from worldmock.state.interaction.actions import START_TOOLS, binding_action, start_tool
+from worldmock.simulation_engine.observation.wording.guidance import Refusal
+from worldmock.state.interaction.actions import ASSISTANT_TOOL, START_TOOLS, binding_action, start_tool
 from worldmock.state.interaction.errors import MAX_CANDIDATES, Candidate, ErrorItem
 from worldmock.state.interaction.sleep import parse_sleep_minutes
 
@@ -13,6 +14,8 @@ _Entry = TypeVar("_Entry")
 MAIN_TOOL, SIDE_TOOL = START_TOOLS
 #: 只用于下单和搜索的 app 在名称簿里的对象类型：没有内部身份、没有动作行、不当近名候选，只为退回时认得它。
 ORDER_APP_KIND = "order_app"
+#: 已安装个人助手应用在名称簿里的对象类型：供误传给开始工具时给出改调 ask_assistant 的引导。
+ASSISTANT_APP_KIND = "assistant_app"
 #: 副工具各动作允许的对象类型：购买认商品，interact 认内容 app。
 _SIDE_KINDS = {"purchase": "supply", "interact": "app"}
 
@@ -159,6 +162,12 @@ def name_book(observation: Mapping[str, Any]) -> NameBook:
     opened = {target.label for target in targets if target.kind == "app"}
     targets.extend(Target(name, ORDER_APP_KIND, None, (), False) for name in
                    observation["tool_layer"]["callable_index"]["prefer_apps"] if name not in opened)
+    known_labels = {target.label for target in targets}
+    targets.extend(
+        Target(row["app"], ASSISTANT_APP_KIND, None, (), False)
+        for row in observation["tool_layer"]["callable_index"].get("assistant_apps", ())
+        if row["app"] not in known_labels
+    )
     places = {row["location_id"]: row["name"] for row in observation["locations"]}
     return NameBook(tuple(targets), places[observation["home_location_id"]], places[observation["location_id"]])
 
@@ -204,10 +213,10 @@ def resolve_start(book: NameBook, tool: str, request: Any) -> StartOutcome:
 
 
 def _kinds(item: StartItem) -> frozenset[str]:
-    """@brief 各动作规整时允许的对象类型：主工具只认地点；副工具按购买/interact 认商品或能打开的 app，并另认 order_app。"""
+    """@brief 各动作规整时允许的对象类型：主工具只认地点；副工具按购买/interact 认商品或能打开的 app，并另认下单与个人助手应用。"""
     if item.tool == MAIN_TOOL:
         return frozenset({"location"})
-    return frozenset({_SIDE_KINDS[item.action], ORDER_APP_KIND})
+    return frozenset({_SIDE_KINDS[item.action], ORDER_APP_KIND, ASSISTANT_APP_KIND})
 
 
 def _resolve_item(book: NameBook, item: StartItem) -> tuple:
@@ -226,6 +235,8 @@ def _resolve_item(book: NameBook, item: StartItem) -> tuple:
     target = matches[0]
     if target.kind == ORDER_APP_KIND:
         return None, _order_app_failure(target, item), ()
+    if target.kind == ASSISTANT_APP_KIND:
+        return None, _assistant_app_in_start_failure(target, item), ()
     options = tuple(option for option in target.options
                     if option.action == item.action and start_tool(target.kind, option.action) == item.tool)
     if not options:
@@ -336,6 +347,79 @@ def _order_app_failure(target: Target, item: StartItem) -> Failure:
                       "A target that the written action accepts is required; an app that only takes orders is "
                       "written in prefer.", why, ())
     return Failure(error, why, why)
+
+
+def _assistant_app_in_start_failure(target: Target, item: StartItem) -> Failure:
+    """@brief 个人助手应用被误填进开始工具 target 时返回改调 ask_assistant 的明确引导。"""
+    why = f"Use {ASSISTANT_TOOL} to consult {target.label}, not {item.tool}: personal assistant apps have no feed."
+    error = ErrorItem(
+        ("action",), item.action, "ACTION_NOT_OFFERED", (),
+        f"A target supported by {item.tool} is required; call {ASSISTANT_TOOL} for personal assistant apps.",
+        why, (),
+    )
+    return Failure(error, why, why)
+
+
+def resolve_assistant_app(
+    catalog: Any,
+    request: Any,
+) -> tuple[str | None, tuple[dict[str, str], ...], Refusal | None]:
+    """@brief 在目录已登记个人助手应用中无损解析 request.app，区分未安装、歧义、非个人助手应用与未知名称。"""
+    apps = [catalog.apps[aid] for aid in catalog.assistant_app_ids]
+    names = [app.name for app in apps]
+    if not apps:
+        why = "No personal assistant app is installed in this environment."
+        item = ErrorItem(
+            ("app",), request.app, "ACTION_NOT_OFFERED", (), "An installed assistant app is required.", why,
+        )
+        return None, (), Refusal("ACTION_NOT_OFFERED", why, fix="Choose another action.", items=(item,))
+    match = object_labels.resolve_name(request.app, names)
+    if match.name is not None:
+        chosen = next(app for app in apps if app.name == match.name)
+        resolved = () if match.name == request.app else ({"written": request.app, "as": match.name},)
+        return chosen.app_id, resolved, None
+    if match.matches:
+        return None, (), _assistant_ambiguous_refusal(request, names, match.matches)
+    return None, (), _assistant_unmatched_refusal(catalog, request, names)
+
+
+def _assistant_ambiguous_refusal(request: Any, names: Sequence[str], matches: Sequence[str]) -> Refusal:
+    """@brief 所写名称匹配多个个人助手应用时返回 NAME_AMBIGUOUS 与完整候选调用。"""
+    why = f"The name {request.app} identifies several personal assistant apps."
+    cands = tuple(
+        Candidate(ASSISTANT_TOOL, {"app": name, "prompt": request.prompt, "new_chat": request.new_chat}, None)
+        for name in matches[:MAX_CANDIDATES]
+    )
+    item = ErrorItem(
+        ("app",), request.app, "NAME_AMBIGUOUS", tuple(names),
+        "One unambiguous personal assistant app name is required.", why, cands,
+    )
+    return Refusal("NAME_AMBIGUOUS", why, fix="Use an exact assistant app name from assistant_apps.", items=(item,))
+
+
+def _assistant_unmatched_refusal(catalog: Any, request: Any, names: Sequence[str]) -> Refusal:
+    """@brief 未命中个人助手应用时区分写成了其他角色应用与未知应用名称。"""
+    non_assistant = [app.name for app in catalog.apps.values() if app.role != "assistant"]
+    other = object_labels.resolve_name(request.app, non_assistant)
+    other_name = other.name or (other.matches[0] if other.matches else None)
+    ranked = near_names(request.app, names) or list(names[:MAX_CANDIDATES])
+    cands = tuple(
+        Candidate(ASSISTANT_TOOL, {"app": name, "prompt": request.prompt, "new_chat": request.new_chat}, None)
+        for name in ranked[:MAX_CANDIDATES]
+    )
+    if other_name is not None:
+        why = f"The known app {other_name} is not a personal assistant app; choose an installed assistant app."
+        item = ErrorItem(
+            ("app",), request.app, "ACTION_NOT_OFFERED", tuple(names),
+            "A personal assistant app listed in callable_index.assistant_apps is required.", why, cands,
+        )
+        return Refusal("ACTION_NOT_OFFERED", why, fix="Choose an app from assistant_apps.", items=(item,))
+    why = f"No installed personal assistant app is named {request.app}."
+    item = ErrorItem(
+        ("app",), request.app, "NAME_NOT_FOUND", tuple(names),
+        "A known personal assistant app name is required.", why, cands,
+    )
+    return Refusal("NAME_NOT_FOUND", why, fix="Use an exact assistant app name from assistant_apps.", items=(item,))
 
 
 def _detail_failure(target: Target, options: tuple[Option, ...], item: StartItem,

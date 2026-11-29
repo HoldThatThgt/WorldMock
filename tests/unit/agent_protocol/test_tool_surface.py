@@ -5,11 +5,12 @@ from worldmock.state.interaction.requests import QUERY_MODELS, REQUEST_MODELS
 
 
 def test_agent_and_engine_share_one_tool_surface():
-    """请求模型恰为九个工具名，查询模型为两个工具名；人物侧动作工具集与查询工具集与引擎一致。"""
+    """请求模型恰为十个工具名，查询模型为两个工具名；人物侧动作工具集按是否有个人助手动态裁剪或全量对齐。"""
     assert frozenset(REQUEST_MODELS) == frozenset({
         "start_main_activity",
         "start_side_activity",
         "search_world",
+        "ask_assistant",
         "continue_activity",
         "recall_task_summary",
         "report_status",
@@ -17,7 +18,8 @@ def test_agent_and_engine_share_one_tool_surface():
         "conclude_activity",
         "revise_day_plan",
     })
-    assert life_action_tool_names() == frozenset(REQUEST_MODELS)
+    assert life_action_tool_names() == frozenset(REQUEST_MODELS) - {"ask_assistant"}
+    assert life_action_tool_names(True) == frozenset(REQUEST_MODELS)
     assert life_query_tool_names() == frozenset({"recall_task_summary", "search_memory", "lookup_targets"})
     assert frozenset(QUERY_MODELS) == {"search_memory", "lookup_targets"}
     assert "recall_task_summary" in REQUEST_MODELS

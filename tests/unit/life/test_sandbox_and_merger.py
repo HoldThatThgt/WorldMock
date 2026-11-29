@@ -24,10 +24,10 @@ from worldmock.state.interaction.requests import RecallTaskSummaryRequest, Searc
 from worldmock.state.model.exchange import ModelCallEvidence
 
 
-def _suspended_stub(wakeup, action_id: str, activity_id: str) -> SuspendedLoopState:
+def _suspended_stub(wakeup, action_id: str, activity_id: str, kind: str = "search") -> SuspendedLoopState:
     """@brief 构造最小合法无栈挂起恢复载荷。"""
     return SuspendedLoopState(
-        wakeup_id=wakeup.wakeup_id, action_id=action_id, activity_id=activity_id,
+        kind=kind, wakeup_id=wakeup.wakeup_id, action_id=action_id, activity_id=activity_id,
         pending_tool_call_id="call-search", turn_used=1, memory_search_count=0,
         accepted_action_ids=(action_id,), pending_memories=(), verified_experiences=(),
         local_rejection_counts={}, observation_event_id=wakeup.observation["observation_event_id"],
@@ -239,6 +239,7 @@ def test_reopen_world_preserves_suspended_loop_day_session_and_failed_evidence(e
         assert reopened.context.state.agents[1].suspended_loop.pending_tool_call_id == "call-search"
         assert reopened.context.state.agents[1].day_session is not None
         assert reopened.due_searches() == ()
+        assert reopened.due_assistants() == ()
     finally:
         reopened.close()
     fail_engine = engine_factory()

@@ -15,6 +15,7 @@ from typing import Any
 from worldmock.configuration.inputs.environment import EnvironmentInputs
 from worldmock.recording_engine.projections.presentation.display_wording import TITLE_LIST_LIMIT
 from worldmock.recording_engine.projections.commerce.action_orders import placed_orders
+from worldmock.simulation_engine.observation.layers.assistant_projection import assistant_details
 from worldmock.simulation_engine.observation.layers.search_projection import search_details
 from worldmock.foundation.time.readable import duration_phrase, iso_time, money_phrase, portion_phrase
 from worldmock.simulation_engine.observation.wording.settled_text import KitUse, kit_phrase
@@ -57,6 +58,8 @@ def _details(result: dict[str, Any], inputs: EnvironmentInputs, kits: Mapping[st
     snapshot = payload.get("activity")
     if snapshot is not None and snapshot["kind"] == "search":
         details["search"] = search_details(snapshot, inputs)
+    if snapshot is not None and snapshot["kind"] == "assistant":
+        details["assistant"] = assistant_details(snapshot, inputs)
     arrivals = [item["data"]["arrival"] for item in _activity_rows(payload) if item["data"].get("arrival")]
     if arrivals:
         row = arrivals[0]

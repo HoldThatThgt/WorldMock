@@ -396,11 +396,11 @@ def _raw_pieces(entries: tuple[SearchEntry, ...], day: str, category: str,
 
 def _entry_piece(entry: SearchEntry, scope: str | None, label: str, words: tuple[str, ...]) -> _Piece | None:
     """@brief 一条条目在这一类下的结果项（scope 为 None 时是全文）：这一类没有它的行和项、或不匹配关键词时为 None；
-    字数是核验、当时查到与自述各字符串的长度之和。"""
+    字数是核验、当时查到、当时咨询与自述各字符串的长度之和。"""
     item = entry.full if scope is None else entry.sliced.get(scope)
     if item is None:
         return None
-    strings = [*item.get("核验", []), *item.get("当时查到", []), *item.get("自述", [])]
+    strings = [*item.get("核验", []), *item.get("当时查到", []), *item.get("当时咨询", []), *item.get("自述", [])]
     if not _matches("\n".join(strings), words):
         return None
     return _Piece(label, sum(len(text) for text in strings), item)

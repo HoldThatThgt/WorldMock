@@ -81,6 +81,14 @@ YEAR_DIGEST_PROMPT = (
 #: 各级回顾的系统消息，按级取用。
 DIGEST_PROMPTS = MappingProxyType({"day": DAY_DIGEST_PROMPT, "month": MONTH_DIGEST_PROMPT,
                                    "year": YEAR_DIGEST_PROMPT})
+#: 启用个人助手时日回顾模板追加的「当时咨询」字段说明。
+_DAY_DIGEST_ASSISTANT_CLAUSE = "「当时咨询」是他当时向个人助手咨询及获答的记录（未出现在核验里的建议不作已执行事实），"
+#: 启用个人助手时的日回顾系统消息模板。
+DAY_DIGEST_ASSISTANT_PROMPT = DAY_DIGEST_PROMPT.replace(
+    "「当时查到」是他当时查询看到的结果，",
+    f"「当时查到」是他当时查询看到的结果，{_DAY_DIGEST_ASSISTANT_CLAUSE}",
+    1,
+)
 #: 工具的英文用途句。
 _TOOL_DESCRIPTION = ("Submit one digest paragraph with its record references for each category, "
                      "or null for a category without records.")
@@ -146,12 +154,16 @@ class DigestRow:
 
 @dataclass(frozen=True, slots=True)
 class DigestInputs:
-    """@brief 一期回顾的输入：期次、用户消息（月、年回顾的次数统计行只在这里）与各类的行。"""
+    """@brief 一期回顾的输入：期次、用户消息、各类的行与是否启用个人助手日回顾说明开关。"""
 
+    #: 回顾期次。
     period: DigestPeriod
+    #: 交给模型的紧凑 JSON 用户消息字典。
     payload: dict
     #: 类别键 → 行。
     rows: Mapping[str, tuple[DigestRow, ...]]
+    #: 是否启用个人助手（为真时在日回顾系统模板中说明「当时咨询」）。
+    has_assistant: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -262,7 +274,7 @@ def _day_inputs(scope: _Scope, period: DigestPeriod) -> DigestInputs | None:
     rows = _day_rows(entries)
     payload = {"人物卡片": render_card(persona_card(scope.layer.persona)),
                **{name: [row.payload for row in rows[key]] for key, name in _CATEGORY_NAMES.items()}}
-    return DigestInputs(period, payload, MappingProxyType(rows))
+    return DigestInputs(period, payload, MappingProxyType(rows), bool(scope.layer.catalog.assistant_app_ids))
 
 
 def _day_rows(entries: Sequence[TodayEntry]) -> dict[str, tuple[DigestRow, ...]]:
@@ -306,7 +318,7 @@ def _summary_inputs(scope: _Scope, period: DigestPeriod) -> DigestInputs | None:
     lines = days.count_lines(layer, *_period_days(period))
     payload = {name: {block: [row.payload for row in rows[key]], "次数统计": list(lines[name] if rows[key] else ())}
                for key, name in _CATEGORY_NAMES.items()}
-    return DigestInputs(period, payload, MappingProxyType(rows))
+    return DigestInputs(period, payload, MappingProxyType(rows), bool(layer.catalog.assistant_app_ids))
 
 
 def _summary_rows(events: Sequence[tuple[str, Event]], key_name: str,
@@ -348,7 +360,12 @@ def prepare_digest_request(inputs: DigestInputs, model_name: str, metadata: Mode
 
     容量预检：整次请求（含输出预留）超过窗口的 85% 时写错误日志并抛 RuntimeError，这是运行故障，输入不裁剪、不留证据。
     """
-    messages = [{"role": "system", "content": DIGEST_PROMPTS[inputs.period.tier]},
+    system_prompt = (
+        DAY_DIGEST_ASSISTANT_PROMPT
+        if inputs.period.tier == "day" and inputs.has_assistant
+        else DIGEST_PROMPTS[inputs.period.tier]
+    )
+    messages = [{"role": "system", "content": system_prompt},
                 {"role": "user", "content": json.dumps(inputs.payload, ensure_ascii=False, separators=(",", ":"))}]
     request = {"model": model_name, "messages": messages, "tools": [memory_digest_tool()],
                "tool_choice": "required", "max_tokens": min(MEMORY_DIGEST_MAX_TOKENS, metadata.max_output_tokens),

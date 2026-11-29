@@ -106,7 +106,7 @@ def test_valid_environment_result_has_only_public_identity(environment):
 
 def test_independent_invalid_inputs_are_all_reported(environment):
     (environment / "personas" / "persona_1.toml").write_bytes(b"schema_version = 3\n")
-    (environment / "config.toml").write_bytes(b"schema_version = 4\n")
+    (environment / "config.toml").write_bytes(b"schema_version = 5\n")
     (environment / "catalog/app-catalog.jsonl").write_bytes(b"[]\n")
     result = validate_environment(environment, metadata_loader=metadata)
     assert result["valid"] is False
@@ -156,7 +156,7 @@ def test_persona_invalid_or_retired_values_fail(field, value):
 
 
 @pytest.mark.parametrize("field,value", [
-    ("schema_version", 3),
+    ("schema_version", 3), ("schema_version", 4),
     ("seed", True), ("seed", 7.0), ("candidate_pool_limit", 100),
     ("candidate_presentation_limit", 20), ("rotation_quota_ratio", 0.15), ("rotation_stale_seconds", 86400),
     ("max_same_moment_decisions", 6), ("idle_reconsideration_interval_seconds", 900),
@@ -269,13 +269,13 @@ def config_rejected(environment, original: bytes, replacement: bytes):
     return caught.value.path, caught.value.code, caught.value.reason
 
 
-@pytest.mark.parametrize("written", [b"1", b"2", b"3", b"5", b"0", b'"4"', b"4.5", b"true"])
+@pytest.mark.parametrize("written", [b"1", b"2", b"3", b"4", b"6", b"0", b'"5"', b"5.5", b"true"])
 def test_config_schema_version_other_than_four_is_rejected_without_an_old_format_reader(environment, written):
-    """config.toml 的结构版本是 4：写旧版本或非整数字面量的文件都被严格字面量拒绝，
-    原因写出这个字段；纯校验给出同一条 {path, code, reason}。夹具写的 4 可以加载。"""
-    assert parse_run_config_file(environment / "config.toml")[0].schema_version == 4
-    reason = "schema_version: Input should be 4"
-    assert config_rejected(environment, b"schema_version = 4\n", b"schema_version = " + written + b"\n") == (
+    """config.toml 的结构版本是 5：写旧版本或非整数字面量的文件都被严格字面量拒绝，
+    原因写出这个字段；纯校验给出同一条 {path, code, reason}。夹具写的 5 可以加载。"""
+    assert parse_run_config_file(environment / "config.toml")[0].schema_version == 5
+    reason = "schema_version: Input should be 5"
+    assert config_rejected(environment, b"schema_version = 5\n", b"schema_version = " + written + b"\n") == (
         "config.toml", "RUN_CONFIG_INVALID", reason)
     assert validate_environment(environment, metadata_loader=metadata) == {
         "valid": False, "errors": [{"path": "config.toml", "code": "RUN_CONFIG_INVALID", "reason": reason}]}
@@ -283,7 +283,7 @@ def test_config_schema_version_other_than_four_is_rejected_without_an_old_format
 
 def test_config_without_a_schema_version_is_rejected_and_names_the_field(environment):
     """config.toml 的结构版本没有缺省值：整行不写时原因是这个字段必填。"""
-    assert config_rejected(environment, b"schema_version = 4\n", b"") == (
+    assert config_rejected(environment, b"schema_version = 5\n", b"") == (
         "config.toml", "RUN_CONFIG_INVALID", "schema_version is required")
 
 
@@ -679,3 +679,137 @@ def test_model_routing_and_profile_map_validation(environment):
     first_profile = raw["models"][next(iter(raw["models"]))]
     with pytest.raises(ValidationError):
         RunConfig.model_validate({**raw, "models": {" ": first_profile}})
+
+
+@pytest.mark.parametrize("snippet", [
+    'assistant = "reasoner"\n',
+    '\n[model_routing.assistant_apps]\nchatgpt = "reasoner"\n',
+    '\n[model_routing.agent_overrides."1"]\nassistant = "reasoner"\n',
+])
+def test_hidden_mode_rejects_any_assistant_routing_declaration(environment, snippet):
+    """@brief 目录无个人助手应用时，config.toml 声明任何个人助手路由或覆盖均以 RUN_CONFIG_INVALID 拒绝。"""
+    from worldmock.configuration.inputs.models import has_assistant_routing
+
+    clean_cfg, _ = parse_run_config_file(environment / "config.toml")
+    assert has_assistant_routing(clean_cfg.model_routing) is False
+    cfg_path = environment / "config.toml"
+    text = cfg_path.read_text(encoding="utf-8")
+    if snippet.startswith("assistant ="):
+        updated = text.replace('search = "fast_search"\n', 'search = "fast_search"\n' + snippet, 1)
+    else:
+        updated = text + snippet
+    cfg_path.write_bytes(updated.encode("utf-8"))
+    expected_reason = "model_routing must omit assistant settings when catalog has no assistant apps"
+    with pytest.raises(EnvironmentInputError) as caught:
+        load_environment(environment, metadata_loader=metadata)
+    assert (caught.value.path, caught.value.code, caught.value.reason) == (
+        "config.toml", "RUN_CONFIG_INVALID", expected_reason)
+    assert validate_environment(environment, metadata_loader=metadata) == {
+        "valid": False,
+        "errors": [{"path": "config.toml", "code": "RUN_CONFIG_INVALID", "reason": expected_reason}],
+    }
+
+
+def test_enabled_mode_loads_multi_agent_fixture_and_resolves_three_tier_priority(tmp_path, monkeypatch):
+    """@brief 启用模式下加载多智能体夹具并按 人物覆盖 > 应用专属路由 > 全局默认助手 三级优先级解析档位。"""
+    from worldmock.configuration.inputs.models import (
+        has_assistant_routing,
+        referenced_profile_ids,
+        resolve_assistant_profile_id,
+    )
+
+    multi_src = SOURCE.parent / "multi-agent-environment"
+    target = tmp_path / "multi"
+    shutil.copytree(multi_src, target)
+    assert validate_environment(target, metadata_loader=metadata) == {
+        "valid": True, "environment_id": "artificial-test", "environment_version": "4",
+    }
+    loaded = load_environment(target, metadata_loader=metadata)
+    assert loaded.catalog.assistant_app_ids == ("chatgpt", "claude")
+    assert set(loaded.model_metadata) == {"reasoner", "fast_search", "gpt_assistant", "claude_assistant"}
+    routing = loaded.config.model_routing
+    assert has_assistant_routing(routing) is True
+    assert resolve_assistant_profile_id(routing, "chatgpt", 1) == "gpt_assistant"
+    assert resolve_assistant_profile_id(routing, "claude", 1) == "claude_assistant"
+    assert_deeply_immutable(loaded)
+
+    sole_override = ModelStageOverride(assistant="reasoner")
+    layered = ModelRoutingConfig(
+        action="fast_search", search="fast_search", assistant="claude_assistant",
+        assistant_apps={"chatgpt": "gpt_assistant"},
+        plan_day="fast_search", digest="fast_search",
+        agent_overrides={"2": sole_override},
+    )
+    assert resolve_assistant_profile_id(layered, "chatgpt", 2) == "reasoner"
+    assert resolve_assistant_profile_id(layered, "claude", 2) == "reasoner"
+    assert resolve_assistant_profile_id(layered, "chatgpt", 1) == "gpt_assistant"
+    assert resolve_assistant_profile_id(layered, "claude", 1) == "claude_assistant"
+    assert referenced_profile_ids(layered) == (
+        "fast_search", "claude_assistant", "gpt_assistant", "reasoner",
+    )
+
+    monkeypatch.setenv("WORLDMOCK_TEST_API_KEY", "secret-token")
+    assert set(verify_active_credentials(loaded.config)) == {
+        "reasoner", "fast_search", "gpt_assistant", "claude_assistant",
+    }
+
+
+@pytest.mark.parametrize("case,expected_reason", [
+    ("unknown_app", "model_routing.assistant_apps references unknown assistant app_id: kimi"),
+    ("content_app", "model_routing.assistant_apps references unknown assistant app_id: bilibili"),
+    ("missing_agent_binding", "model_routing cannot resolve assistant profile for app 'claude' and agent 1"),
+    ("unknown_default_profile", "Run config validation failed"),
+    ("unknown_app_profile", "Run config validation failed"),
+    ("unknown_override_profile", "Run config validation failed"),
+])
+def test_enabled_mode_rejects_unknown_assistant_app_or_unroutable_agent_binding(tmp_path, case, expected_reason):
+    """@brief 启用模式下未知助手 app_id、非助手 app、缺漏模型档绑定及未登记模型档名均以 RUN_CONFIG_INVALID 拒绝。"""
+    multi_src = SOURCE.parent / "multi-agent-environment"
+    target = tmp_path / case
+    shutil.copytree(multi_src, target)
+    cfg_path = target / "config.toml"
+    text = cfg_path.read_text(encoding="utf-8")
+    if case == "unknown_app":
+        text = text.replace('claude = "claude_assistant"\n', 'claude = "claude_assistant"\nkimi = "claude_assistant"\n')
+    elif case == "content_app":
+        text = text.replace('claude = "claude_assistant"\n', 'claude = "claude_assistant"\nbilibili = "claude_assistant"\n')
+    elif case == "missing_agent_binding":
+        text = text.replace('assistant = "claude_assistant"\n', "").replace('claude = "claude_assistant"\n', "")
+    elif case == "unknown_default_profile":
+        text = text.replace('assistant = "claude_assistant"\n', 'assistant = "ghost_profile"\n')
+    elif case == "unknown_app_profile":
+        text = text.replace('chatgpt = "gpt_assistant"\n', 'chatgpt = "ghost_profile"\n')
+    elif case == "unknown_override_profile":
+        text = text + 'assistant = "ghost_profile"\n'
+    cfg_path.write_bytes(text.encode("utf-8"))
+
+    with pytest.raises(EnvironmentInputError) as caught:
+        load_environment(target, metadata_loader=metadata)
+    assert (caught.value.path, caught.value.code, caught.value.reason) == (
+        "config.toml", "RUN_CONFIG_INVALID", expected_reason)
+    result = validate_environment(target, metadata_loader=metadata)
+    assert result["valid"] is False
+    assert {"path": "config.toml", "code": "RUN_CONFIG_INVALID", "reason": expected_reason} in result["errors"]
+
+
+def test_validate_environment_reports_unroutable_assistant_app_even_when_personas_fail(tmp_path):
+    """@brief 人设文件校验失败导致人物列表为空时，validate_environment 仍汇总未绑定个人助手应用的路由错误。"""
+    multi_src = SOURCE.parent / "multi-agent-environment"
+    target = tmp_path / "broken-personas"
+    shutil.copytree(multi_src, target)
+    for p in (target / "personas").glob("*.toml"):
+        p.write_bytes(b"schema_version = 1\n")
+    cfg_path = target / "config.toml"
+    text = (
+        cfg_path.read_text(encoding="utf-8")
+        .replace('assistant = "claude_assistant"\n', "")
+        .replace('claude = "claude_assistant"\n', "")
+    )
+    cfg_path.write_bytes(text.encode("utf-8"))
+    result = validate_environment(target, metadata_loader=metadata)
+    assert result["valid"] is False
+    assert {
+        "path": "config.toml",
+        "code": "RUN_CONFIG_INVALID",
+        "reason": "model_routing cannot resolve assistant profile for app 'claude'",
+    } in result["errors"]

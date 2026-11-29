@@ -114,15 +114,16 @@ def _tool_messages(request: dict) -> list[dict]:
 
 
 async def test_life_tool_surface_has_nine_tools_in_order(engine_factory):
-    """每次常规回合请求严格暴露九个工具并保持全量顺序。"""
+    """每次常规回合请求隐藏模式严格暴露十一个工具并保持全量顺序；启用模式插入 ask_assistant 共十二个工具。"""
     engine = engine_factory()
     stage_day_plan(engine)
     env, _ = _recording(engine)
     run = await _decide(engine, env, [_rest()])
-    assert list(life_agent._FULL_MODELS) == _REQUEST_ORDER
+    assert list(life_agent._models_for_mode(False)) == _REQUEST_ORDER
+    assert len(life_agent._FULL_MODELS) == 12 and "ask_assistant" in life_agent._FULL_MODELS
     assert [_tools(req) for req in run.requests] == [_REQUEST_ORDER]
     assert life_agent.life_query_tool_names() == {"recall_task_summary", "search_memory", "lookup_targets"}
-    assert life_agent.life_action_tool_names() == set(_REQUEST_ORDER) - {"search_memory", "lookup_targets"}
+    assert life_agent.life_action_tool_names(False) == set(_REQUEST_ORDER) - {"search_memory", "lookup_targets"}
 
 
 async def test_search_memory_goes_through_sandbox_and_leaves_only_model_events(engine_factory):

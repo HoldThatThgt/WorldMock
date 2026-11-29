@@ -95,11 +95,11 @@ MUTATIONS = (
         "age: int", "age: int = Field(ge=16, le=100)",
         ("tests/unit/test_environment_inputs.py::test_age_takes_any_integer_the_dataset_writes",)),
     SourceMutation("previous_run_config_version_accepted", 'worldmock.configuration.inputs.models::RunConfig',
-        "schema_version: Literal[4]", "schema_version: Literal[3, 4]",
+        "schema_version: Literal[5]", "schema_version: Literal[4, 5]",
         ("tests/unit/test_environment_inputs.py"
          "::test_config_schema_version_other_than_four_is_rejected_without_an_old_format_reader",)),
     SourceMutation("previous_run_manifest_version_accepted", 'worldmock.simulation_engine.world.run_identity::require_environment_identity',
-        'manifest.get("schema_version") == RUN_MANIFEST_SCHEMA_VERSION', 'manifest.get("schema_version") in (8, 9)',
+        'manifest.get("schema_version") == RUN_MANIFEST_SCHEMA_VERSION', 'manifest.get("schema_version") in (9, 10)',
         ("tests/integration/runtime/test_environment_identity.py"
          "::test_run_whose_stored_manifest_carries_the_previous_structure_number_cannot_be_opened",)),
     SourceMutation("clock_text_without_day_wrap", 'worldmock.configuration.persona.persona_text::hour_text',
@@ -259,18 +259,18 @@ MUTATIONS = (
         ("tests/integration/footprints/test_acs_export.py"
          "::test_location_stays_artifact_is_compared_with_the_projection_of_the_events",)),
     SourceMutation("rules_version_still_five", 'worldmock.exchange_engine.definitions.constants::RULES_VERSION',
-        "RULES_VERSION = 7", "RULES_VERSION = 6",
+        "RULES_VERSION = 8", "RULES_VERSION = 7",
         ("tests/unit/exchange/test_constants.py::test_fixed_travel_delivery_map_and_push_constants",)),
     SourceMutation("catalog_format_version_still_five", 'worldmock.resource_engine.catalog.models::CatalogManifest',
-        "format_version: Literal[7]", "format_version: Literal[6]",
+        "format_version: Literal[8]", "format_version: Literal[7]",
         ("tests/unit/catalog/test_manifest_version.py"
          "::test_otherwise_complete_package_with_an_old_version_number_is_refused",)),
     SourceMutation("world_schema_version_still_fifteen", 'worldmock.state.world.world::WORLD_SCHEMA_VERSION',
-        "WORLD_SCHEMA_VERSION = 18", "WORLD_SCHEMA_VERSION = 17",
-        ("tests/integration/life/test_state_serialization.py"
-         "::test_world_state_schema_is_eighteen_and_the_previous_version_is_refused",)),
+        "WORLD_SCHEMA_VERSION = 19", "WORLD_SCHEMA_VERSION = 18",
+        ("tests/unit/test_environment_engine_admission.py"
+         "::test_assistant_call_claims_second_slot_and_allows_in_transit_or_departure",)),
     SourceMutation("export_schema_version_still_seven", 'worldmock.recording_engine.export.export::EXPORT_SCHEMA_VERSION',
-        "EXPORT_SCHEMA_VERSION = 10", "EXPORT_SCHEMA_VERSION = 9",
+        "EXPORT_SCHEMA_VERSION = 11", "EXPORT_SCHEMA_VERSION = 10",
         ("tests/integration/footprints/test_acs_export.py"
          "::test_actual_purchase_content_and_current_artifacts_are_authenticated",)),
     SourceMutation("result_details_schema_refuses_query", 'worldmock.agents.prompt.prompt_schemas::_RESULT_DETAILS',
@@ -1339,7 +1339,8 @@ MUTATIONS = (
         ("tests/integration/runtime/test_run_host.py"
          "::test_plain_resume_settles_digests_then_day_plans_without_a_checkpoint",)),
     SourceMutation("clock_advances_while_an_agent_is_ready", 'worldmock.runtime.lifecycle.run_host::RunHost.step',
-        "if not after.ready_agent_ids and after.next_event_at is not None and not self.engine.due_searches():",
+        "if (\n            not after.ready_agent_ids\n            and after.next_event_at is not None\n"
+        "            and not self.engine.due_searches()\n            and not self.engine.due_assistants()\n        ):",
         "if after.next_event_at is not None:",
         ("tests/integration/runtime/test_run_host.py::test_same_second_redecision_checkpoints_without_advancing",)),
     SourceMutation("prepare_barrier_returns_shared_observation",
@@ -1618,4 +1619,70 @@ MUTATIONS = (
         "if unit_target_episode(contents, agent) is None:", "if False:",
         ("tests/integration/life/test_series_prerequisites_and_repeatable.py"
          "::test_location_repeatable_unit_locked_and_pause_under_three_minutes_matches_next_episode",)),
+    # ---- 个人助手应用（Personal Agent）：准入、路由互锁、动态显隐、到期屏障锁、Fact Guard、脱敏足迹与调用分类 ----
+    SourceMutation("assistant_app_unbound_exemption_removed",
+        'worldmock.resource_engine.registration.admission::_check_apps',
+        'if app.role == "assistant":\n            continue',
+        'if False:\n            continue',
+        ("tests/unit/catalog/test_admission.py"
+         "::test_assistant_apps_admitted_without_bindings_and_sorted_in_catalog",)),
+    SourceMutation("assistant_app_binding_accepted",
+        'worldmock.resource_engine.registration.admission::_check_apps',
+        'if app.actions or app.travel_method_ids or ({"actions", "travel_method_ids"} & app.model_fields_set):',
+        'if app.role == "content" and (app.actions or app.travel_method_ids):',
+        ("tests/unit/catalog/test_admission.py"
+         "::test_assistant_app_rejects_exclusive_bindings_and_external_references",)),
+    SourceMutation("callback_footprint_pool_accepts_assistant_app",
+        'worldmock.resource_engine.registration.admission::_check_callbacks',
+        'if any(apps[key].role == "assistant" for key in step.app_pool):',
+        'if False:',
+        ("tests/unit/catalog/test_admission.py"
+         "::test_assistant_app_rejects_exclusive_bindings_and_external_references",)),
+    SourceMutation("hidden_mode_accepts_dangling_assistant_routing",
+        'worldmock.configuration.inputs.environment::validate_assistant_routing',
+        'if has_assistant_routing(routing):',
+        'if False:',
+        ("tests/unit/test_environment_inputs.py::test_hidden_mode_rejects_any_assistant_routing_declaration",)),
+    SourceMutation("assistant_profile_resolution_ignores_agent_override",
+        'worldmock.configuration.inputs.models::resolve_assistant_profile_id',
+        'if override is not None and override.assistant is not None:\n        return override.assistant',
+        'if False:\n        return None',
+        ("tests/unit/test_environment_inputs.py"
+         "::test_enabled_mode_loads_multi_agent_fixture_and_resolves_three_tier_priority",)),
+    SourceMutation("hidden_mode_exposes_ask_assistant_tool",
+        'worldmock.agents.life_agent::_models_for_mode',
+        'if has_assistant:\n        return dict(_FULL_MODELS)',
+        'if True:\n        return dict(_FULL_MODELS)',
+        ("tests/unit/test_environment_engine_admission.py"
+         "::test_personal_assistant_dynamic_hiding_and_system_rule_toggle",)),
+    SourceMutation("hidden_mode_appends_assistant_system_rule",
+        'worldmock.agents.prompt.life_prompt::life_system_layer',
+        'if not has_assistant:',
+        'if False:',
+        ("tests/unit/test_environment_engine_admission.py"
+         "::test_personal_assistant_dynamic_hiding_and_system_rule_toggle",)),
+    SourceMutation("clock_advances_while_due_assistant_is_pending",
+        'worldmock.simulation_engine.scheduling.clock.time_advance::TimeAdvanceCoordinator._require_ready_to_advance',
+        'if due_assistant_activities(self.context.state):',
+        'if False:',
+        ("tests/unit/test_environment_engine_admission.py"
+         "::test_due_assistant_blocks_engine_clock_advance_and_host_step",)),
+    SourceMutation("assistant_fact_guard_skips_whitelist_validation",
+        'worldmock.simulation_engine.activities.assistant.assistant_activity::_validate_assistant_outcome',
+        'if bad_goods or bad_places:',
+        'if False:',
+        ("tests/unit/test_environment_engine_admission.py"
+         "::test_assistant_fact_guard_footprint_isolation_and_quality_classification",)),
+    SourceMutation("assistant_footprint_query_leaks_other_agents_purchases",
+        'worldmock.simulation_engine.activities.assistant.footprint_queries::_purchase_footprints',
+        'if row["fact_kind"] != "purchase" or row["agent_id"] != agent_id:',
+        'if row["fact_kind"] != "purchase":',
+        ("tests/unit/test_environment_engine_admission.py"
+         "::test_assistant_fact_guard_footprint_isolation_and_quality_classification",)),
+    SourceMutation("quality_report_drops_assistant_session_call_class",
+        'worldmock.recording_engine.reports.quality::_call_class',
+        'if purpose == ASSISTANT_SESSION_PURPOSE:\n        return "assistant_session"',
+        'if False:\n        return "assistant_session"',
+        ("tests/unit/test_environment_engine_admission.py"
+         "::test_assistant_fact_guard_footprint_isolation_and_quality_classification",)),
 )

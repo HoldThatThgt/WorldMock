@@ -424,3 +424,30 @@ test('search and zoom reach off-screen short activities and preserve the selecte
   view.activities();
   assert.match(calendar(view),/<option value="0" selected>全天/);
 });
+
+test('assistant activities render on the calendar with their own label and never merge into continuous app uses', async t=>{
+  const start=at('2026-01-05T09:00:00+08:00');
+  const askSnapshot=(status,elapsed)=>({activity_id:'ask-1',agent_id:1,kind:'assistant',location_id:'home',
+    started_at:start+600,planned_duration_seconds:180,elapsed_seconds:elapsed,status,
+    data:{action:'assistant',app_id:'chatgpt',prompt:'推荐附近午饭与咖啡'}});
+  const view=await viewer(ordered([
+    ...activity('watch-1',start,[[start,start+600]],{app:'bilibili',content:'c-article'}),
+    event('action_accepted',{status:'in_progress',activity:askSnapshot('active',0)},
+      {activity_id:'ask-1',agent_id:1,occurred_at:start+600}),
+    event('activity_progress',{activity:{...askSnapshot('completed',180),ended_at:start+780},
+      interval_start:start+600,interval_end:start+780},{activity_id:'ask-1',agent_id:1,occurred_at:start+780}),
+    ...activity('watch-2',start+780,[[start+780,start+1380]],{app:'bilibili',content:'c-image'}),
+  ]),{catalog:withCatalog({apps:[{app_id:'chatgpt',name:'ChatGPT',role:'assistant'}]})});
+  t.after(()=>view.close());
+  view.activities();
+  assert.equal(bars(view).length,3);
+  const rows=tableRows(view.get('#act-body').innerHTML,'act-table');
+  assert.equal(rows.length,3);
+  assert.equal(rows[1][2].replace(/<[^>]*>/g,''),'个人助手');
+  assert.equal(rows[1][3],'咨询ChatGPT：推荐附近午饭与咖啡');
+  assert.equal(rows[1][6],'—');
+  select(view,1);
+  assert.match(detail(view),/09:10:00–09:13:00 · 当天已结算 3分/);
+  assert.match(detail(view),/咨询ChatGPT：推荐附近午饭与咖啡/);
+  assert.deepEqual(view.errors,[]);
+});

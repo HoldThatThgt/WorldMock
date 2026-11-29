@@ -219,7 +219,7 @@ async def test_search_suspends_and_resumes_same_agent_loop_with_tool_result(engi
     engine.commit_barrier([outcome1])
 
     loop = engine.context.state.agents[1].suspended_loop
-    assert loop is not None and loop.wakeup_id == wakeup.wakeup_id
+    assert loop is not None and loop.kind == "search" and loop.wakeup_id == wakeup.wakeup_id
     assert loop.pending_tool_call_id == "call-search-1" and loop.turn_used == 1
     assert engine.due_searches() == ()
     assert engine.scheduling_state().ready_agent_ids == ()
@@ -247,8 +247,8 @@ async def test_search_suspends_and_resumes_same_agent_loop_with_tool_result(engi
     # 第二段：以同一 wakeup_id + resume_search 恢复原循环，注入工具结果并在次一回合下单购买
     [resumed] = engine.prepare_barrier((1,))
     assert resumed.mode == "resume_search" and resumed.wakeup_id == wakeup.wakeup_id
-    assert resumed.search_result_payload is not None
-    assert resumed.search_result_payload["search"]["goods_rows"][0]["product"] == "柠檬茶"
+    assert resumed.resume_result_payload is not None
+    assert resumed.resume_result_payload["search"]["goods_rows"][0]["product"] == "柠檬茶"
     assert resumed.observation["observation_event_id"] != obs_before["observation_event_id"]
 
     sandbox2 = engine.open_sandbox(resumed)
@@ -274,4 +274,4 @@ async def test_search_suspends_and_resumes_same_agent_loop_with_tool_result(engi
         {"occurred_at": done_act.ended_at, "status": "completed", "message": "ok",
          "data": {"activity": done_act.model_dump(mode="json")}},
         frozen, {},
-    )["details"]["search"] == resumed.search_result_payload["search"]
+    )["details"]["search"] == resumed.resume_result_payload["search"]

@@ -155,10 +155,11 @@ def _carried_activities(context: LayerContext, store: FootprintStore, stay: tupl
 
 
 def _finished_searches(context: LayerContext, store: FootprintStore, stay: tuple[int, int]) -> list[ActivityState]:
-    """@brief 这段停留或路程里做完的本人搜索：completed、结束不早于本段开始、终态结果序号大于本段下界。"""
+    """@brief 这段停留或路程里做完的本人搜索与个人助手咨询：completed、结束不早于本段开始、终态结果序号大于本段下界。"""
     started_at, lower = stay
     finished = [activity for _, activity in sorted(context.state.activities.items())
-                if activity.agent_id == context.agent_id and activity.kind == ActivityKind.SEARCH
+                if activity.agent_id == context.agent_id
+                and activity.kind in (ActivityKind.SEARCH, ActivityKind.ASSISTANT)
                 and activity.status == ActivityStatus.COMPLETED and activity.ended_at >= started_at]
     return [activity for activity in finished
             if _terminal_result(store, activity, store.read_event(activity.data["accepted_event_id"])).event_seq

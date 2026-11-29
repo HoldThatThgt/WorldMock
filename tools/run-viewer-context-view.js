@@ -4,7 +4,9 @@
 const ContextView = {};
 {
   const state = {items:null, seq:null, stage:'all', view:'structure', block:null, rule:null, ticket:0};
-  const stages = {all:'全部调用', action:'选择动作', search_session:'搜索子会话', other:'其他调用'};
+  const stages = {all:'全部调用', action:'选择动作', search_session:'搜索子会话', assistant_session:'个人助手子会话',
+    other:'其他调用'};
+  const isSubSession = stage => stage === 'search_session' || stage === 'assistant_session';
   const views = {structure:'结构与填充', growth:'增长与退出', comparison:'前后输入对照'};
   const statusNames = {added:'新增', changed:'内容变化', unchanged:'未变', removed:'退出当前输入'};
 
@@ -40,19 +42,19 @@ const ContextView = {};
     return {seq:rows[0].seq, event:JSON.parse(await fetchBody(rows[0].seq))};
   }
 
-  /** @brief 读取选中请求及同人物同阶段（搜索子会话按同一 activity_id）的前一次输入，全文按字节区间读出。 */
+  /** @brief 读取选中请求及同人物同阶段（子会话按同一 activity_id 隔离）的前一次输入，全文按字节区间读出。 */
   async function read(seq) {
     const item = index().find(row => row.seq === seq);
     if (!item) throw new Error('Model request is not present in the loaded run');
     const previous = index().filter(row => row.seq < seq && row.agent === item.agent && row.stage === item.stage &&
-      (item.stage !== 'search_session' || row.activity === item.activity)).at(-1);
+      (!isSubSession(item.stage) || row.activity === item.activity)).at(-1);
     const event = JSON.parse(await fetchBody(seq));
     const current = ViewerContext.parseRequest(event);
     const prior = previous ? JSON.parse(await fetchBody(previous.seq)) : null;
     const before = prior ? ViewerContext.parseRequest(prior) : null;
-    const sessionItems = item.stage === 'search_session' && item.activity
+    const sessionItems = isSubSession(item.stage) && item.activity
       ? index().filter(row => row.agent === item.agent && row.activity === item.activity &&
-        row.stage === 'search_session')
+        row.stage === item.stage)
       : [];
     return {item, event, current, previous, before, sessionItems, response:await responseFor(item),
       changes:before ? ViewerContext.compare(current.blocks, before.blocks) : []};
@@ -88,6 +90,11 @@ const ContextView = {};
       return `<div class="cx-flow" aria-label="搜索子会话流程"><span>主循环 search_world</span><span>→</span>
         <span class="active">LLM Search Session 多轮目录检索</span><span>→</span>
         <span>submit_search_results / Fact Guard</span></div>`;
+    }
+    if (stage === 'assistant_session') {
+      return `<div class="cx-flow" aria-label="个人助手子会话流程"><span>主循环 ask_assistant</span><span>→</span>
+        <span class="active">个人助手子会话多源只读检索</span><span>→</span>
+        <span>submit_assistant_reply / Fact Guard</span></div>`;
     }
     const hasCompaction = blocks.some(block => block.key === 'memory' && isObject(block.value?.['折叠摘要']));
     const hasToolDelta = blocks.some(block => block.key === 'message' && block.role === 'tool');
@@ -184,14 +191,41 @@ const ContextView = {};
       ${reasoning ? disclosure('本次思考原文', reasoning) : ''}</div>`;
   }
 
-  /** @brief 搜索子会话同活动多轮内部轨迹折叠面板。 */
-  function searchTrace(sessionItems, activeSeq, activityId) {
+  /** @brief 提取子会话请求历史与当轮响应中的工具调用与返回轨迹卡片。 */
+  function subSessionToolCards(messages, response) {
+    const results = new Map();
+    for (const msg of Array.isArray(messages) ? messages : []) {
+      if (msg?.role === 'tool' && msg.tool_call_id) results.set(msg.tool_call_id, msg.content);
+    }
+    const calls = [];
+    for (const msg of Array.isArray(messages) ? messages : []) {
+      if (msg?.role === 'assistant' && Array.isArray(msg.tool_calls)) {
+        for (const call of msg.tool_calls) calls.push({call, result:results.get(call.id) ?? null, current:false});
+      }
+    }
+    for (const choice of response?.choices || []) {
+      for (const call of choice.message?.tool_calls || []) calls.push({call, result:null, current:true});
+    }
+    if (!calls.length) return '';
+    return '<div class="cx-trace-tools">' + calls.map(({call, result, current}, idx) => {
+      const name = call?.function?.name ?? 'unknown';
+      const detail = {arguments:call?.function?.arguments ?? null,
+        ...(current ? {status:'本轮提交'} : {tool_result:result})};
+      return disclosure(`检索步 ${idx + 1} · ${name}${current ? '（本轮响应）' : ''}`, JSON.stringify(detail, null, 2));
+    }).join('') + '</div>';
+  }
+
+  /** @brief 搜索子会话与个人助手子会话按 activity_id 隔离的多轮内部轨迹与检索卡片面板。 */
+  function sessionTrace(model) {
+    const {sessionItems, item, event, response} = model;
     if (!sessionItems?.length) return '';
+    const title = item.stage === 'assistant_session' ? '个人助手子会话内部轨迹' : 'LLM Search Session 内部轨迹';
     const buttons = sessionItems.map((row, idx) => `<button type="button" data-context-seq="${row.seq}"` +
-      `${row.seq === activeSeq ? ' aria-current="true"' : ''}>第 ${idx + 1} 轮 · ${fmtT(row.t)} · ` +
+      `${row.seq === item.seq ? ' aria-current="true"' : ''}>第 ${idx + 1} 轮 · ${fmtT(row.t)} · ` +
       `${esc(agentName(row.agent))} · 事件 ${row.seq}</button>`).join('');
-    return `<details class="cx-trace"><summary>LLM Search Session 内部轨迹（活动 ${esc(activityId)} · ` +
-      `共 ${sessionItems.length} 轮）</summary><div class="cx-trace-list">${buttons}</div></details>`;
+    const cards = subSessionToolCards(event?.data?.request?.messages, response?.event?.data?.response);
+    return `<details class="cx-trace"><summary>${title}（活动 ${esc(item.activity)} · ` +
+      `共 ${sessionItems.length} 轮）</summary><div class="cx-trace-list">${buttons}</div>${cards}</details>`;
   }
 
   /** @brief 展示当前请求结构、规则或前后对照。 */
@@ -206,7 +240,7 @@ const ContextView = {};
       '<p class="cx-meta">首个 user 按顶层数组无损切片，每片可解析且层序符合七层合同；「自述」与「回顾」未经核验。</p>' : '') +
       (model.item.wakeup ? `<p class="cx-meta">所属唤醒：${esc(model.item.wakeup)}` +
         `${model.item.activity ? ' · 归属活动：' + esc(model.item.activity) : ''}</p>` : '');
-    const trace = searchTrace(model.sessionItems, model.item.seq, model.item.activity);
+    const trace = sessionTrace(model);
     const detail = state.view === 'growth' ? growth(block) : blockDetail(block);
     const body = state.view === 'comparison' ? comparison(model) :
       `<div class="cx-layout">${blockList(blocks)}${detail}</div>`;

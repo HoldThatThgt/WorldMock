@@ -47,6 +47,8 @@ _SYNC_FACADE_METHODS = {
     "commit_barrier": ["self", "outcomes"],
     "due_searches": ["self"],
     "complete_searches": ["self", "outcomes"],
+    "due_assistants": ["self"],
+    "complete_assistants": ["self", "outcomes"],
     "record_failed_evidence": ["self", "agent_id", "wakeup_id", "drafts"],
     "decide_midnight_rhythm": ["self", "decision"],
     "register_day_plan": ["self", "agent_id", "request", "sources", "evidence"],

@@ -57,7 +57,7 @@ class CatalogManifest(DeepFrozenModel):
     """@brief 目录版本、规则版本和完整文件集合的发布身份。"""
 
     #: 目录文件格式版本号。
-    format_version: Literal[7]
+    format_version: Literal[8]
     #: 环境包唯一身份。
     environment_id: NonEmptyString
     #: 环境包发布版本号。
@@ -78,14 +78,14 @@ def require_declared_category(value):
 
 
 class App(DeepFrozenModel):
-    """@brief 内容 app，或功能 app 的购买绑定与出行方式绑定。"""
+    """@brief 内容 app、功能 app（购买绑定与出行方式绑定）或个人助手 app。"""
 
     #: app 唯一身份。
     app_id: NonEmptyString
     #: app 展示名称。
     name: NonEmptyString
-    #: 角色区分内容 app 与功能 app。
-    role: Literal["content", "function"]
+    #: 角色区分内容 app、功能 app 与个人助手 app。
+    role: Literal["content", "function", "assistant"]
     #: 功能 app 绑定的购买动作。
     actions: tuple[FunctionAction, ...] = ()
     #: 功能 app 绑定的出行方式身份元组。
@@ -449,6 +449,8 @@ class Catalog:
     callback_states: Mapping[str, CallbackState]
     #: 回调规则声明。
     callback_rules: Mapping[str, CallbackRule]
+    #: 按身份升序排列的全部个人助手 app 身份元组。
+    assistant_app_ids: tuple[str, ...]
 
     def food_states(self) -> frozenset[str]:
         """@brief 食品状态：至少被一条 completion_effects.food 不为空的内容凭着的回调状态。"""

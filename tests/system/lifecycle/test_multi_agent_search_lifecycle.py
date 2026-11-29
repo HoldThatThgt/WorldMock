@@ -276,7 +276,8 @@ async def _run_inverted_case(tmp_path: Path, name: str, delays: dict[int, float]
         inputs.config, inputs.model_metadata,
         client_factory=lambda _profile: _DelayedAsyncClient(handle, delays, order),
     )
-    agents = {persona.agent_id: person_inputs(persona) for persona in inputs.personas}
+    has_assistant = bool(inputs.catalog.assistant_app_ids)
+    agents = {persona.agent_id: person_inputs(persona, has_assistant=has_assistant) for persona in inputs.personas}
     host = RunHost(run_dir, inputs, registry, agents, {1: (), 2: ()})
     await host.start_new(current_run_identity(inputs, "det-multi-run"),
                          {"input_warnings": [], "persona_habit_responses": {1: [], 2: []}})
@@ -358,7 +359,8 @@ async def test_cross_agent_conflict_rolls_back_second_agent_without_corrupting_m
         inputs.config, inputs.model_metadata,
         client_factory=lambda _profile: _DelayedAsyncClient(handle, {}, []),
     )
-    agents = {persona.agent_id: person_inputs(persona) for persona in inputs.personas}
+    has_assistant = bool(inputs.catalog.assistant_app_ids)
+    agents = {persona.agent_id: person_inputs(persona, has_assistant=has_assistant) for persona in inputs.personas}
     host = RunHost(run_dir, inputs, registry, agents, {1: (), 2: ()})
     await host.start_new(current_run_identity(inputs, "conflict-run"),
                          {"input_warnings": [], "persona_habit_responses": {1: [], 2: []}})
@@ -457,6 +459,9 @@ def _start_http(handler_model: _SearchLifecycleHttpModel) -> ThreadingHTTPServer
             self._send(200, {"object": "list", "data": [
                 {"id": "test-model", "object": "model", "context_window": 524288, "max_output_tokens": 32768},
                 {"id": "test-search-model", "object": "model", "context_window": 524288, "max_output_tokens": 32768},
+                {"id": "test-gpt-assistant", "object": "model", "context_window": 524288, "max_output_tokens": 32768},
+                {"id": "test-claude-assistant", "object": "model", "context_window": 524288,
+                 "max_output_tokens": 32768},
             ]})
 
         def do_POST(self) -> None:
@@ -491,7 +496,11 @@ def test_suspended_loop_resume_replay_and_cancel_search_lifecycle(tmp_path, monk
 
             reg = ModelRegistry(inputs.config, inputs.model_metadata,
                                 client_factory=lambda _p: _DelayedAsyncClient(_handle, {}, []))
-            agents = {persona.agent_id: person_inputs(persona) for persona in inputs.personas}
+            has_assistant = bool(inputs.catalog.assistant_app_ids)
+            agents = {
+                persona.agent_id: person_inputs(persona, has_assistant=has_assistant)
+                for persona in inputs.personas
+            }
             host = RunHost(parent_dir, inputs, reg, agents, {1: (), 2: ()})
             await host.start_new(current_run_identity(inputs, "parent-suspended"),
                                  {"input_warnings": [], "persona_habit_responses": {1: [], 2: []}})
@@ -508,7 +517,7 @@ def test_suspended_loop_resume_replay_and_cancel_search_lifecycle(tmp_path, monk
 
         parent_cp, obs_event_id = asyncio.run(_build_parent())
         susp = parent_cp.state["agents"]["1"]["suspended_loop"]
-        assert susp is not None and susp["pending_tool_call_id"] == "pending-search-call"
+        assert susp is not None and susp["kind"] == "search" and susp["pending_tool_call_id"] == "pending-search-call"
         assert susp["turn_used"] == 1 and susp["action_id"] and susp["activity_id"]
 
         resumed_dir = tmp_path / "case" / "resumed"
@@ -526,6 +535,8 @@ def test_suspended_loop_resume_replay_and_cancel_search_lifecycle(tmp_path, monk
             assert any(order["goods_id"] == "lemon-tea" for order in r_store.state["deliveries"].values())
         finally:
             r_store.close()
+        offered_tools = [t["function"]["name"] for t in model_srv.resumed_action_requests[0]["tools"]]
+        assert len(offered_tools) == 12 and "ask_assistant" in offered_tools
         assert any(
             any(m.get("role") == "tool" and m.get("tool_call_id") == "pending-search-call" for m in req["messages"])
             for req in model_srv.resumed_action_requests

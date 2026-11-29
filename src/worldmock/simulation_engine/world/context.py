@@ -17,6 +17,7 @@ from worldmock.simulation_engine.body.body_config import BodyConfig, assemble_bo
 from worldmock.simulation_engine.scheduling.callbacks.app_push import validate_app_pushes
 from worldmock.simulation_engine.scheduling.callbacks.callbacks import validate_callback_states
 from worldmock.simulation_engine.world.run_identity import require_environment_identity
+from worldmock.state.decisions.barrier import MAX_ASSISTANT_THREAD_TURNS
 from worldmock.state.world.world import WorldState, validated_payload
 
 _LOGGER = logging.getLogger(__name__)
@@ -78,18 +79,25 @@ class EngineContext:
         validate_app_pushes(self.state, self.catalog)
 
     def _validate_world_keys(self) -> None:
-        """@brief 恢复和校验拒绝未登记城市的天气键或未登记地点的住宿租约键。"""
+        """@brief 恢复和校验拒绝未登记城市的天气键、未登记地点的住宿租约键或越界的个人助手会话键。"""
         catalog_cities = {place.city_id for place in self.catalog.locations.values()}
         for local_date, cities in self.state.weather_by_date.items():
             if not set(cities).issubset(catalog_cities):
                 _LOGGER.error("Weather city keys for %s are not registered in catalog", local_date)
                 raise IntegrityError(f"Weather city keys for {local_date} are not registered in catalog")
+        assistant_ids = set(self.catalog.assistant_app_ids)
         for agent in self.state.agents.values():
             if not set(agent.lodging_stays).issubset(self.catalog.locations):
                 _LOGGER.error("Lodging stay location keys for agent %s are not registered in catalog", agent.agent_id)
                 raise IntegrityError(
                     f"Lodging stay location keys for agent {agent.agent_id} are not registered in catalog"
                 )
+            for key, thread in agent.assistant_threads.items():
+                if key not in assistant_ids or thread.app_id != key or len(thread.turns) > MAX_ASSISTANT_THREAD_TURNS:
+                    _LOGGER.error(
+                        "Assistant thread key %r for agent %s is invalid or unregistered", key, agent.agent_id,
+                    )
+                    raise IntegrityError(f"Assistant thread key {key!r} for agent {agent.agent_id} is invalid")
 
     def commit_step(self, staged: WorldState, drafts: list[EventDraft]) -> list[Event]:
         """@brief 提交一步世界推进并换上新世界。

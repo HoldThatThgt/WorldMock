@@ -836,8 +836,8 @@ def test_m7_reads_the_fresh_decision_turn_cache_hit_rate(tmp_path, skip_authenti
     assert m7_cache(load_export(builder.build())) == {
         "fresh_decision_turn": {"hit_tokens": 300, "miss_tokens": 700, "value": 0.3},
         "by_call_class": {"fresh_decision_turn": 0.3, "turn_with_history": 1.0, "truncation_retry": None,
-                          "search_session": None, "consolidation": None, "reflection": None,
-                          "plan_day": None, "memory_digest": None}}
+                          "search_session": None, "assistant_session": None, "consolidation": None,
+                          "reflection": None, "plan_day": None, "memory_digest": None}}
 
 
 def test_m8_prices_every_call_class_at_the_frozen_peak_price_per_day(tmp_path, skip_authentication):
@@ -850,8 +850,8 @@ def test_m8_prices_every_call_class_at_the_frozen_peak_price_per_day(tmp_path, s
     assert m8_cost(load_export(builder.build())) == {
         "days": 2, "per_day_usd": 0.238118,
         "by_call_class": {"fresh_decision_turn": 0.213, "turn_with_history": 0.0, "truncation_retry": 0.0,
-                          "search_session": 0.0, "consolidation": 0.0, "reflection": 0.0,
-                          "plan_day": 0.024518, "memory_digest": 0.0006},
+                          "search_session": 0.0, "assistant_session": 0.0, "consolidation": 0.0,
+                          "reflection": 0.0, "plan_day": 0.024518, "memory_digest": 0.0006},
         "complete": False}
 
 
@@ -948,13 +948,19 @@ def test_m9_lists_a_restart_of_a_just_ended_activity(tmp_path, skip_authenticati
     after = builder.decision(1, "12:02", wakeup_id="d-cook-after-wrap")
     builder.world(after, builder.at(1, "12:02"), "start_main_activity",
                   activities=[activity("cook-e", "interact", content_id="cook-1")])
+    builder.progress(activity("asst-1", "assistant", action="assistant", app_id="chatgpt", prompt="晚饭吃什么"),
+                     builder.at(1, "12:10"))
+    asst_again = builder.decision(1, "12:11", wakeup_id="d-assistant-restart")
+    builder.world(asst_again, builder.at(1, "12:11"), "ask_assistant",
+                  activities=[activity("asst-2", "assistant", action="assistant", app_id="chatgpt", prompt="晚饭吃什么")])
     restarted = m9_guardrails(*_load(builder))["restarted"]
     assert [(item["wakeup_id"], item["target"]) for item in restarted] == [
         ("d-0", ["app", "bilibili"]), ("d-1", ["content", "做晚饭"]), ("d-2", ["purchase", ["noodle"]]),
         ("d-3", ["search", "meituan", "番茄面"]), ("d-4", ["travel", "office"]), ("d-5", ["sleep"]),
         ("d-7", ["content", "walk"]), ("d-8", ["search", "meituan", "咖啡茶饮"]),
         ("d-9", ["purchase", ["coffee", "noodle"]]), ("d-walk-again", ["content", "walk"]),
-        ("d-wrap-and-cook", ["content", "做晚饭"])]
+        ("d-wrap-and-cook", ["content", "做晚饭"]),
+        ("d-assistant-restart", ["assistant", "chatgpt", "晚饭吃什么"])]
     assert restarted[0]["time"] == "2026-10-08 09:01"
 
 

@@ -221,6 +221,7 @@ def test_manifest_reader_rejects_noncanonical_or_nonobject_document(directory, p
     ({"rules_version": 0}, "RULES_VERSION_MISMATCH"),
     ({"rules_version": 5}, "RULES_VERSION_MISMATCH"),
     ({"rules_version": 6}, "RULES_VERSION_MISMATCH"),
+    ({"rules_version": 7}, "RULES_VERSION_MISMATCH"),
     ({"files": ()}, "ENVIRONMENT_FILE_UNLISTED"),
 ])
 def test_manifest_validator_checks_version_and_complete_file_table(directory, change, code):
@@ -414,9 +415,9 @@ def test_manifest_checks_report_the_earliest_failing_step(directory, changes, co
         if "unsorted" in changes:
             payload["files"].reverse()
         if "bad_shape" in changes:
-            payload["format_version"] = 5
+            payload["format_version"] = 7
         if "old_rules" in changes:
-            payload["rules_version"] = 6
+            payload["rules_version"] = 7
 
     if "stale_entry" in changes:
         (directory / "notes.txt").write_bytes(b"")
@@ -541,6 +542,8 @@ def test_absent_and_empty_travel_method_file_both_leave_only_walking(bare):
     ({"class": "action", "key": "take_taxi"}, "ENVIRONMENT_KIND_INVALID", None),
     ({"class": "action", "key": "take_bus"}, "ENVIRONMENT_KIND_INVALID", None),
     ({"class": "action", "key": "query"}, "ENVIRONMENT_KIND_INVALID", None),
+    ({"class": "action", "key": "assistant"}, "ENVIRONMENT_KIND_INVALID", None),
+    ({"class": "action", "key": "assistant", "travel_method_id": "walking"}, "ENVIRONMENT_KIND_INVALID", None),
     ({"class": "action", "key": "drive", "travel_method_id": "driving"}, "ENVIRONMENT_KIND_INVALID", None),
     ({"class": "action", "key": "travel", "travel_method_id": "boat"}, "ENVIRONMENT_REF_UNKNOWN",
      "callbacks.jsonl:2 Unknown travel_method_id: boat."),

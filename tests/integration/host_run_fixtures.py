@@ -213,11 +213,22 @@ class HostRun:
         return await self.conclude(memory(text))
 
     async def until_ready(self) -> None:
-        """@brief 逐边界推进到人物的下一次决策机会，若遇到期搜索则先完成之。"""
+        """@brief 逐边界推进到人物的下一次决策机会，若遇到期搜索或个人助手活动则先完成之。"""
         from tests.life.environment_runtime import _settle_due_searches
+        from worldmock.state.decisions.barrier import AssistantSessionOutcome
 
         while not self.engine.scheduling_state().ready_agent_ids:
             if _settle_due_searches(self.engine):
+                continue
+            due_assistants = self.engine.due_assistants()
+            if due_assistants:
+                self.engine.complete_assistants([
+                    AssistantSessionOutcome(
+                        action_id=task.action_id, agent_id=task.agent_id, activity_id=task.activity_id,
+                        reply="测试回复", referenced_goods_ids=(), referenced_place_ids=(),
+                    )
+                    for task, _ in due_assistants
+                ])
                 continue
             assert self.engine.scheduling_state().next_event_at is not None
             await advance_next_async(self.engine)
@@ -227,7 +238,7 @@ async def host_run(engine, workspace: Path, label: str = "host", create: bool = 
     """@brief 在真实引擎上备好冻结输入、模型绑定与记忆存储；create 为假时从已有的人物工作区读回条目。"""
     del label
     frozen = engine.context.inputs
-    inputs = person_inputs(frozen.persona_by_id[agent_id])
+    inputs = person_inputs(frozen.persona_by_id[agent_id], has_assistant=bool(frozen.catalog.assistant_app_ids))
     records = () if create else read_episodes(workspace, inputs.agent_id)
     store = WorldMockMemoryStore(workspace, inputs.agent_id, records)
     model = DayModel()

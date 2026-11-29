@@ -86,6 +86,7 @@ def _noted(engine, label, request, note, tool=None):
     suspended = None
     if res.suspended:
         suspended = SuspendedLoopState(
+            kind="assistant" if (tool or tool_of(request)) == "ask_assistant" else "search",
             wakeup_id=wakeup.wakeup_id, action_id=identity,
             activity_id=res.activity_id,
             pending_tool_call_id="call-1", turn_used=1,
@@ -724,6 +725,7 @@ def test_same_wakeup_consolidates_into_one_entry_and_splits_across_midnight(engi
     search_id = f"{w1.wakeup_id}:action:0002"
     res_search = sb1.dispatch_world_tool("search_world", req_search, search_id)
     same_day.commit_barrier([sb1.finish_wakeup(SuspendedLoopState(
+        kind="search",
         wakeup_id=w1.wakeup_id, action_id=search_id,
         activity_id=res_search.activity_id,
         pending_tool_call_id="c-s", turn_used=1,
@@ -765,6 +767,7 @@ def test_same_wakeup_consolidates_into_one_entry_and_splits_across_midnight(engi
     aid_c = f"{wc.wakeup_id}:action:0001"
     res_c = sbc.dispatch_world_tool("search_world", search_world("柠檬茶", prefer="饿了么"), aid_c)
     cross.commit_barrier([sbc.finish_wakeup(SuspendedLoopState(
+        kind="search",
         wakeup_id=wc.wakeup_id, action_id=aid_c,
         activity_id=res_c.activity_id,
         pending_tool_call_id="c-cross", turn_used=1,

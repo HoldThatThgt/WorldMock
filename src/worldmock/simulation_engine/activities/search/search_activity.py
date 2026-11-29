@@ -51,8 +51,8 @@ _LOGGER = logging.getLogger(__name__)
 #: search_world 搜索时长闭区间秒数。
 SEARCH_SECONDS_MIN = 180
 SEARCH_SECONDS_MAX = 420
-#: 搜索子会话允许提交的纯证据事件类型。
-_SEARCH_EVIDENCE_TYPES = frozenset({"model_request", "model_response"})
+#: 搜索与个人助手子会话允许提交的纯证据事件类型。
+SUBSESSION_EVIDENCE_TYPES = frozenset({"model_request", "model_response"})
 
 
 def search_seconds(random_state: str, action_id: str) -> int:
@@ -154,7 +154,7 @@ def build_search_task(inputs: EnvironmentInputs, state: WorldState,
 def complete_searches(context: EngineContext, due: Sequence[ActivityState],
                       outcomes: Sequence[SearchSessionOutcome]) -> SearchCommitReceipt:
     """@brief 按 Fact Guard 复核全部到期搜索会话产出并原子提交完成态、证据与唤醒计划。"""
-    by_activity = _matched_outcomes(due, outcomes)
+    by_activity = match_due_outcomes(due, outcomes, "search")
     staged = context.state.model_copy(deep=True)
     drafts: list[EventDraft] = []
     index = title_index(context.catalog)
@@ -169,19 +169,19 @@ def complete_searches(context: EngineContext, due: Sequence[ActivityState],
                                event_seq_last=context.store.last_event_seq)
 
 
-def _matched_outcomes(due: Sequence[ActivityState],
-                      outcomes: Sequence[SearchSessionOutcome]) -> dict[str, SearchSessionOutcome]:
-    """@brief 要求本次交回的结果恰好与全部到期搜索活动一一对应。"""
+def match_due_outcomes(due: Sequence[ActivityState], outcomes: Sequence, label: str = "search") -> dict:
+    """@brief 要求本次交回的子会话结果恰好与全部到期活动一一对应。"""
     due_ids = {item.activity_id for item in due}
-    by_id: dict[str, SearchSessionOutcome] = {}
+    by_id: dict = {}
+    title = label.capitalize()
     for outcome in outcomes:
         if outcome.activity_id in by_id or outcome.activity_id not in due_ids:
-            _LOGGER.error("Search completion outcome %s does not match due searches", outcome.activity_id)
-            raise ProtocolError("Search outcome does not match due searches")
+            _LOGGER.error("%s completion outcome %s does not match due activities", title, outcome.activity_id)
+            raise ProtocolError(f"{title} outcome does not match due {label}s")
         by_id[outcome.activity_id] = outcome
     if set(by_id) != due_ids:
-        _LOGGER.error("Missing search completion outcomes for due activities")
-        raise ProtocolError("Missing search completion outcomes for due searches")
+        _LOGGER.error("Missing %s completion outcomes for due activities", label)
+        raise ProtocolError(f"Missing {label} completion outcomes for due {label}s")
     return by_id
 
 
@@ -196,7 +196,7 @@ def _validate_outcome(context: EngineContext, activity: ActivityState, outcome: 
         _LOGGER.error("Fact guard rejected fabricated search ids: goods=%s places=%s", bad_goods, bad_places)
         raise ProtocolError("Fact guard rejected search outcome ids")
     for draft in outcome.evidence_drafts:
-        if draft.agent_id != activity.agent_id or draft.event_type not in _SEARCH_EVIDENCE_TYPES:
+        if draft.agent_id != activity.agent_id or draft.event_type not in SUBSESSION_EVIDENCE_TYPES:
             _LOGGER.error("Search evidence draft has invalid owner or type: %s", draft.event_type)
             raise ProtocolError("Invalid search evidence draft")
 

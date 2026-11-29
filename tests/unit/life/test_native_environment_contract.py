@@ -44,8 +44,8 @@ def test_each_concrete_action_resolves_only_to_its_declared_target(tool, kind, w
 
 
 def test_sleep_resolves_to_its_minutes_without_any_named_object():
-    """五个动作里只有睡眠不查名称：没有任何对象时分钟数合格就解析成功，只带分钟数。"""
-    assert ACTIVITY_ACTIONS == ("travel", "purchase", "sleep", "interact", "search")
+    """六个动作里只有睡眠不查名称：没有任何对象时分钟数合格就解析成功，只带分钟数。"""
+    assert ACTIVITY_ACTIONS == ("travel", "purchase", "sleep", "interact", "search", "assistant")
     outcome = resolve_start(NameBook(()), MAIN_TOOL, main_request("sleep", "450"))
     assert outcome.failures == () and outcome.rows == (sleep_row(450),)
 

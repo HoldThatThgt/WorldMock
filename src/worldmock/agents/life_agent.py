@@ -8,7 +8,7 @@ import json
 import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -51,7 +51,7 @@ from worldmock.recording_engine.projections.activities.experiences import valida
 from worldmock.state.decisions.barrier import AgentWakeupInput, SandboxOutcome, ToolDispatchResult
 from worldmock.state.decisions.day_session import DaySessionState
 from worldmock.state.decisions.suspended import SuspendedLoopState
-from worldmock.state.interaction.actions import SEARCH_TOOL, START_TOOLS
+from worldmock.state.interaction.actions import ASSISTANT_TOOL, SEARCH_TOOL, START_TOOLS
 from worldmock.state.interaction.errors import ErrorItem, host_report
 from worldmock.state.interaction.requests import QUERY_MODELS, REQUEST_MODELS
 
@@ -73,9 +73,21 @@ _MEMORY_LIMIT_PAYLOAD = {
 }
 
 
-def life_action_tool_names() -> frozenset[str]:
-    """@brief 返回生活唤醒暴露的全部非只读查询请求工具名。"""
-    return frozenset(_FULL_MODELS) - frozenset(QUERY_MODELS)
+def _models_for_mode(has_assistant: bool) -> dict[str, type[BaseModel]]:
+    """@brief 按个人助手显隐开关返回主循环开放的全部工具参数模型字典。"""
+    if has_assistant:
+        return dict(_FULL_MODELS)
+    return {name: model for name, model in _FULL_MODELS.items() if name != ASSISTANT_TOOL}
+
+
+def _is_resume_mode(mode: str) -> bool:
+    """@brief 判断当前唤醒模式是否为搜索或个人助手无栈挂起恢复。"""
+    return mode in ("resume_search", "resume_assistant")
+
+
+def life_action_tool_names(has_assistant: bool = False) -> frozenset[str]:
+    """@brief 按个人助手启用状态返回生活唤醒暴露的全部非只读查询请求工具名。"""
+    return frozenset(_models_for_mode(has_assistant)) - frozenset(QUERY_MODELS)
 
 
 def life_query_tool_names() -> frozenset[str]:
@@ -83,9 +95,10 @@ def life_query_tool_names() -> frozenset[str]:
     return _QUERY_TOOLS
 
 
-def life_tool_schema_sha256() -> str:
-    """@brief 返回生活唤醒全量十一个原生工具 Schema 的确定性 SHA-256 指纹。"""
-    schemas = [build_tool_schema(name, TOOL_DESCRIPTIONS[name], model) for name, model in _FULL_MODELS.items()]
+def life_tool_schema_sha256(has_assistant: bool = False) -> str:
+    """@brief 返回生活唤醒当前启用状态下全部原生工具 Schema 的确定性 SHA-256 指纹。"""
+    models = _models_for_mode(has_assistant)
+    schemas = [build_tool_schema(name, TOOL_DESCRIPTIONS[name], model) for name, model in models.items()]
     encoded = json.dumps({"tool_schemas": schemas}, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode()).hexdigest()
 
@@ -94,24 +107,41 @@ def life_tool_schema_sha256() -> str:
 class PersonInputs:
     """@brief 一位数字人的冻结人设提示输入：运行开始时由人设表一次构建，整次运行不变。"""
 
+    #: 人物唯一编号。
     agent_id: int
+    #: 人物姓名。
     name: str
+    #: 渲染后的人设卡片文本。
     persona_card: str
+    #: 结构化人设层字典。
     persona_card_struct: dict[str, Any]
+    #: 当前环境是否安装了个人助手应用。
+    has_assistant: bool = False
 
 
-def person_inputs(persona: PersonaConfig) -> PersonInputs:
-    """@brief 从人物档案构造冻结的提示卡片与结构化人设信息（不含模型参数或凭据）。"""
+def person_inputs(persona: PersonaConfig, *, has_assistant: bool = False) -> PersonInputs:
+    """@brief 从人物档案构造冻结的提示卡片、结构化人设信息与个人助手显隐开关。"""
     card = persona_card(persona)
-    return PersonInputs(persona.agent_id, persona.name, render_card(card), persona_card_struct(card))
+    return PersonInputs(
+        persona.agent_id,
+        persona.name,
+        render_card(card),
+        persona_card_struct(card),
+        has_assistant=has_assistant,
+    )
 
 
 @dataclass(frozen=True, slots=True)
 class _SuspendedMeta:
-    """@brief 挂起退出的搜索动作与对应挂起工具调用定位元数据。"""
+    """@brief 挂起退出的搜索或个人助手动作与对应挂起工具调用定位元数据。"""
 
+    #: 挂起子会话种类：搜索或个人助手。
+    kind: Literal["search", "assistant"]
+    #: 等待配对回复的工具调用标识。
     pending_tool_call_id: str
+    #: 触发挂起的动作请求标识。
     action_id: str
+    #: 关联的副槽位活动标识。
     activity_id: str
 
 
@@ -134,7 +164,7 @@ class _WakeupRunner:
         self._compacted_layers: dict[str, Any] | None = None
         self._resolved: ResolvedModelBinding | None = None
         self._budget, self._messages, self._action_seq = self._init_context()
-        resumed = wakeup.mode == "resume_search" and wakeup.suspended_loop is not None
+        resumed = _is_resume_mode(wakeup.mode) and wakeup.suspended_loop is not None
         loop = wakeup.suspended_loop
         self._memory_searches = loop.memory_search_count if resumed and loop else 0
         self._accepted_ids = list(loop.accepted_action_ids) if resumed and loop else []
@@ -142,12 +172,13 @@ class _WakeupRunner:
         self._rejections = dict(loop.local_rejection_counts) if resumed and loop else {}
 
     async def execute(self, resolved: ResolvedModelBinding) -> SandboxOutcome:
-        """@brief 运行通用 AgentLoop 直至边界工具完成或 search_world 挂起，并封口沙盒。"""
+        """@brief 运行通用 AgentLoop 直至边界工具完成或子会话挂起，并封口沙盒。"""
         self._resolved = resolved
         suspended = self.wakeup.suspended_loop
-        start_turn = suspended.turn_used + 1 if self.wakeup.mode == "resume_search" and suspended else 1
+        resuming = _is_resume_mode(self.wakeup.mode)
+        start_turn = suspended.turn_used + 1 if resuming and suspended else 1
         base_limit = resolved.profile.max_react_turns
-        max_turns = max(base_limit, start_turn) if self.wakeup.mode == "resume_search" else base_limit
+        max_turns = max(base_limit, start_turn) if resuming else base_limit
         cache_key = (
             f"{self.wakeup.run_id}:a{self.inputs.agent_id}:{self.wakeup.local_date}"
             if resolved.profile.prompt_cache_key else None
@@ -158,9 +189,10 @@ class _WakeupRunner:
             allow_thinking=True, prompt_cache_key=cache_key, render_tool_content=render_layer_json,
         )
         callbacks = LoopCallbacks(
-            turn_tools=_life_turn_tools, validate_call=self._validate_call,
-            validate_batch=self._validate_batch, execute_calls=self._execute_calls,
-            record_exchange=self.sandbox.record_model_exchange, compact_history=self._compact_history,
+            turn_tools=lambda remaining, retry: _life_turn_tools(self.inputs.has_assistant),
+            validate_call=self._validate_call, validate_batch=self._validate_batch,
+            execute_calls=self._execute_calls, record_exchange=self.sandbox.record_model_exchange,
+            compact_history=self._compact_history,
         )
         outcome = await AgentLoop(config, callbacks, self._budget).run(self._messages)
         day_session = self._updated_day_session(outcome)
@@ -171,34 +203,35 @@ class _WakeupRunner:
         return self.sandbox.finish_wakeup(self._build_suspended(meta, outcome), day_session, records)
 
     def _init_context(self) -> tuple[ProgressBudget | None, list[dict[str, Any]], int]:
-        """@brief 初始化日初全新上下文或同日续行/搜索恢复的连续消息前缀。"""
+        """@brief 初始化日初全新上下文或同日续行、搜索恢复与个人助手恢复的连续消息前缀。"""
         session = self.wakeup.day_session
         if session is None:
             persona = persona_layer(self.inputs.persona_card_struct, self.inputs.name)
             layers = tuple(life_user_layers(self.wakeup.observation, persona))
             meta = tuple(_progress_meta(self.wakeup.observation, last_progress_layer(layers)))
-            return ProgressBudget(layers, meta), [system_message(), user_message(layers)], self._initial_action_seq()
+            messages = [system_message(self.inputs.has_assistant), user_message(layers)]
+            return ProgressBudget(layers, meta), messages, self._initial_action_seq()
         if session.local_date != self.wakeup.local_date:
             logging.error("DaySession local_date %s disagrees with wakeup %s", session.local_date,
                           self.wakeup.local_date)
             raise ProtocolError("Day session local_date mismatch")
-        if session.tools_digest != life_tool_schema_sha256():
+        if session.tools_digest != life_tool_schema_sha256(self.inputs.has_assistant):
             logging.error("DaySession tools_digest disagrees with current life tool schemas")
             raise ProtocolError("Day session tools_digest mismatch")
         history = copy.deepcopy(list(session.messages))
-        if self.wakeup.mode == "resume_search":
+        if _is_resume_mode(self.wakeup.mode):
             suspended = self.wakeup.suspended_loop
             assert suspended is not None
             history.append(tool_message(suspended.pending_tool_call_id,
-                                        self.wakeup.search_result_payload or {}, render_layer_json))
+                                        self.wakeup.resume_result_payload or {}, render_layer_json))
             return None, history, self._initial_action_seq()
         history.extend(self._boundary_tool_messages(session.pending_boundary_calls))
         return None, history, self.wakeup.action_seq_start
 
     def _initial_action_seq(self) -> int:
-        """@brief 计算常规唤醒或搜索恢复的起始动作序号，避免恢复后动作编号冲突。"""
+        """@brief 计算常规唤醒或子会话挂起恢复的起始动作序号，避免恢复后动作编号冲突。"""
         suspended = self.wakeup.suspended_loop
-        if self.wakeup.mode == "resume_search" and suspended is not None:
+        if _is_resume_mode(self.wakeup.mode) and suspended is not None:
             return max(self.wakeup.action_seq_start, len(suspended.accepted_action_ids) + 1,
                        _trailing_seq(suspended.action_id) + 1)
         return self.wakeup.action_seq_start
@@ -232,12 +265,12 @@ class _WakeupRunner:
         base_session = DaySessionState(
             local_date=self.wakeup.local_date,
             system_prompt=history[0]["content"],
-            tools_digest=life_tool_schema_sha256(),
+            tools_digest=life_tool_schema_sha256(self.inputs.has_assistant),
             messages=tuple(history),
             compaction_count=self._compaction_count,
             compacted_through_seq=self._compacted_through_seq,
         )
-        tools, _ = _life_turn_tools(1, False)
+        tools, _ = _life_turn_tools(self.inputs.has_assistant)
         outcome = compact_day_session(CompactionInput(
             model=model, tools=tools, messages=history, day_session=base_session,
             snapshot=snapshot, settled_day_events=self.wakeup.settled_day_events,
@@ -261,7 +294,7 @@ class _WakeupRunner:
         return DaySessionState(
             local_date=self.wakeup.local_date,
             system_prompt=outcome.messages[0]["content"],
-            tools_digest=life_tool_schema_sha256(),
+            tools_digest=life_tool_schema_sha256(self.inputs.has_assistant),
             messages=outcome.messages,
             pending_boundary_calls=outcome.pending_boundary_calls,
             last_observed_layers=last_layers,
@@ -347,8 +380,9 @@ class _WakeupRunner:
             self._absorb_result(action_id, res)
         if len(results) == 1 and results[0][2].suspended:
             call, action_id, res = results[0]
-            activity_id = _require_suspended_activity_id(res)
-            return LoopStepOutcome("suspended", payload=_SuspendedMeta(call.tool_call_id, action_id, activity_id))
+            activity_id = _require_suspended_activity_id(call.tool, res)
+            kind: Literal["search", "assistant"] = "assistant" if call.tool == ASSISTANT_TOOL else "search"
+            return LoopStepOutcome("suspended", payload=_SuspendedMeta(kind, call.tool_call_id, action_id, activity_id))
         if results and all(res.terminal_exit for _, _, res in results):
             return LoopStepOutcome("completed")
         return LoopStepOutcome("continue", tuple(
@@ -391,9 +425,9 @@ class _WakeupRunner:
         self._rejections[code] = self._rejections.get(code, 0) + 1
 
     def _build_suspended(self, meta: _SuspendedMeta, outcome: LoopOutcome) -> SuspendedLoopState:
-        """@brief 构造供异步搜索期间持久化至 AgentState 的无栈挂起凭证。"""
+        """@brief 构造供异步搜索或个人助手子会话期间持久化至 AgentState 的无栈挂起凭证。"""
         return SuspendedLoopState(
-            wakeup_id=self.wakeup.wakeup_id, action_id=meta.action_id, activity_id=meta.activity_id,
+            kind=meta.kind, wakeup_id=self.wakeup.wakeup_id, action_id=meta.action_id, activity_id=meta.activity_id,
             pending_tool_call_id=meta.pending_tool_call_id, turn_used=outcome.turns_used,
             memory_search_count=self._memory_searches, accepted_action_ids=tuple(self._accepted_ids),
             pending_memories=tuple(self._pending_memories), verified_experiences=tuple(self._verified),
@@ -410,8 +444,9 @@ class LifeAgent:
         self.inputs = inputs
 
     def turn_tools(self, remaining: int, retry: bool) -> list[dict[str, Any]]:
-        """@brief 返回全回合恒定开放的全量十一个原生工具 Schema。"""
-        return _life_turn_tools(remaining, retry)[0]
+        """@brief 返回全回合恒定开放的 11 个或 12 个原生工具 Schema。"""
+        del remaining, retry
+        return _life_turn_tools(self.inputs.has_assistant)[0]
 
     async def decide_wakeup(
         self,
@@ -419,7 +454,7 @@ class LifeAgent:
         sandbox: SandboxHandle,
         resolved: ResolvedModelBinding,
     ) -> SandboxOutcome:
-        """@brief 执行单次人物唤醒（日初、同日续行或 search_world 挂起恢复），失败记日志后原样上抛。"""
+        """@brief 执行单次人物唤醒（日初、同日续行或子会话挂起恢复），失败记日志后原样上抛。"""
         try:
             return await _WakeupRunner(self.inputs, wakeup, sandbox).execute(resolved)
         except Exception:
@@ -431,9 +466,9 @@ def validate_life_batch(
     decisions: Sequence[LoopToolCall],
     models: Mapping[str, type[BaseModel]],
 ) -> ProtocolFeedback | None:
-    """@brief 校验生活回复批次：全为只读查询、单个世界动作，或 start_main_activity 与 start_side_activity 成组。"""
+    """@brief 校验生活回复批次：全为只读查询、单个世界动作（含 search_world/ask_assistant），或两个开始工具成组。"""
     queries = bool(decisions) and all(item.tool in _QUERY_TOOLS for item in decisions)
-    business = [item.tool for item in decisions if item.tool in _WORLD_TOOLS]
+    business = [item.tool for item in decisions if item.tool in _WORLD_TOOLS and item.tool in models]
     single = len(decisions) == 1 and (len(business) == 1 or decisions[0].tool not in models)
     group = len(decisions) == 2 and sorted(business) == sorted(START_TOOLS)
     if queries or single or group:
@@ -443,10 +478,9 @@ def validate_life_batch(
     return host_feedback(host_report("TOOL_CALL_REQUIRED", _BATCH_REASON, items=(item,)), _BATCH_REASON)
 
 
-def _life_turn_tools(remaining: int, retry: bool) -> tuple[list[dict[str, Any]], dict[str, type[BaseModel]]]:
-    """@brief 全程返回恒定十一个原生工具定义与模型字典，不在末轮或重试时删减工具。"""
-    del remaining, retry
-    models = dict(_FULL_MODELS)
+def _life_turn_tools(has_assistant: bool = False) -> tuple[list[dict[str, Any]], dict[str, type[BaseModel]]]:
+    """@brief 按个人助手启用状态全程返回恒定 11 或 12 个原生工具定义与模型字典。"""
+    models = _models_for_mode(has_assistant)
     schemas = [build_tool_schema(name, TOOL_DESCRIPTIONS[name], model) for name, model in models.items()]
     return schemas, models
 
@@ -510,12 +544,12 @@ def _bind_query_error_paths(payload: dict[str, Any], index: int) -> dict[str, An
     }
 
 
-def _require_suspended_activity_id(res: ToolDispatchResult) -> str:
-    """@brief 从挂起的 search_world 分派结果提取内部活动标识，不从面向模型的载荷读取。"""
+def _require_suspended_activity_id(tool_name: str, res: ToolDispatchResult) -> str:
+    """@brief 从挂起的 search_world 或 ask_assistant 分派结果提取内部活动标识，不从面向模型的载荷读取。"""
     if isinstance(res.activity_id, str) and res.activity_id:
         return res.activity_id
-    logging.error("Suspended search_world result lacks activity_id")
-    raise RuntimeError("Suspended search_world result lacks activity_id")
+    logging.error("Suspended %s result lacks activity_id", tool_name)
+    raise RuntimeError(f"Suspended {tool_name} result lacks activity_id")
 
 
 def _trailing_seq(action_id: str) -> int:

@@ -4,8 +4,8 @@
 
 运行的权威记录是按提交顺序保存的事件和共同世界状态。导出、查看器、记忆层与评估只消费这些事实，
 不能根据模型自述、资金变化或活动名称补造内容、收货和世界事件。
-进度层与记忆层「今天」不按 session 的事件序号区间投影，两层按来源事件序号不相交，只有两处写明的重叠；session 的事件序号下界
-（[session_bounds.py](../../src/worldmock/recording_engine/projections/activities/session_bounds.py)）只用来判定这段停留或路程里做完的搜索（`ActivityKind.SEARCH`）；已发布界、重叠与带入规则只在[人物](06-agent.md)「进度层的下界与带入的记录」定义。
+进度层与记忆层「今天」不按 session 的事件序号区间投影，两层按来源事件序号不相交，只有写明的带入记录重叠；session 的事件序号下界
+（[session_bounds.py](../../src/worldmock/recording_engine/projections/activities/session_bounds.py)）只用来判定本段停留里做完的搜索（`ActivityKind.SEARCH`）以及本段停留或路程里做完的个人助手咨询（`ActivityKind.ASSISTANT`）；已发布界、重叠与带入规则只在[人物](06-agent.md)「进度层的下界与带入的记录」定义。
 
 ```mermaid
 flowchart LR
@@ -25,7 +25,7 @@ flowchart LR
 - **一步世界推进**：版本恰好加一的新世界与至少一条因果事件。调用方同时交上这一步出发时的世界，存储先核对它与已提交
   世界的规范 JSON 逐字节相同，不同即以 `Engine world differs from the committed world` 拒绝；新世界在写入前已按加载口径
   复校。事件的 `state_version_before` 与 `state_version_after` 是推进前后的两个版本。
-- **证据追加**：只写事件，不接收、不改写世界。观察、模型请求与响应（含 `purpose = "search_session"` 且 `activity_id` 指向所属搜索活动的搜索子会话调用证据）、记忆更新、`decision_started` 与
+- **证据追加**：只写事件，不接收、不改写世界。观察、模型请求与响应（含 `purpose = "search_session"` 或 `purpose = "assistant_session"` 且 `activity_id` 指向所属搜索或个人助手活动的子会话调用证据）、记忆更新、`decision_started` 与
   `action_requested`、`run_failed` 和零点计划与回顾失败时的模型证据都是证据追加，事件的前后版本都等于当前已提交版本。
   证据追加不能带资金变化；初始注资只属于创建世界的那一步推进。
 
@@ -39,9 +39,9 @@ SHA-256，存储的正文是它的 zlib 流（见「冻结输入、检查点与�
 
 ## 事件与来源
 
-事件信封携带运行、顺序、时间、人物、唤醒（`wakeup_id`，替换旧 `decision_id`）、动作和活动身份（`activity_id`，搜索子会话调用证据填所属搜索活动身份），以及 `resource_changes`。
+事件信封携带运行、顺序、时间、人物、唤醒（`wakeup_id`，替换旧 `decision_id`）、动作和活动身份（`activity_id`，搜索与个人助手子会话调用证据填所属搜索或个人助手活动身份），以及 `resource_changes`。
 资金变化只允许信封字段，删除 data 内的重复账本。付款与收入支出必须引用真实两个账户并守恒。
-当前活动种类只有 `sleep`、`travel`、`interact`、`purchase`、`search`（`ActivityKind.SEARCH`）。拒绝旧等待、工作、社交、消息、旧 `query` 与旧 app 活动快照。
+当前活动种类只有 `sleep`、`travel`、`interact`、`purchase`、`search`（`ActivityKind.SEARCH`）、`assistant`（`ActivityKind.ASSISTANT`）。拒绝旧等待、工作、社交、消息、旧 `query` 与旧 app 活动快照。
 活动快照只出现在环境写下、人物可见的事件里：受理、拒绝、动作结果、活动进度和环境事件。
 人物有活动在进行时被业务拒绝，拒绝事件带着那一刻仍在进行的那项活动的快照；世界没有变，
 导出把它当作这项活动的一个真实来源，不因此增加执行区间、内容消费或推送转换。
@@ -125,7 +125,7 @@ SHA-256，存储的正文是它的 zlib 流（见「冻结输入、检查点与�
 它们都是 `environment_event`，来源是环境，可见性是 `system`，不带资金变化，事件类型的闭集不变。
 人物看不到它们：不进任何提示层、记忆、零点计划和回顾的输入，不能被回调规则订阅，不产生公开评估证据；
 它们也不是唤醒机会，不新增唤醒原因，不改人物的下一次决策时刻。
-人物从购买结果的 `channel` 读到实际的下单 app，从搜索（`search_world`）的答案与归属应用读到相关途径；来源是商品履约记录和搜索活动，不是这四种事件。
+人物从购买结果的 `channel` 读到实际的下单 app，从搜索（`search_world`）的答案与归属应用读到相关途径，从个人助手（`ask_assistant`）的解答与核验卡片读到参谋结论；来源是商品履约记录、搜索活动与个人助手活动，不是这四种事件。
 恢复和重放读已提交的事件，不重写、不重抽。
 
 | `data.kind` | `data` 恰为 | 何时写 | 起因 |
@@ -152,8 +152,8 @@ SHA-256，存储的正文是它的 zlib 流（见「冻结输入、检查点与�
 模型请求与观察里的大表各只存一次，读出的证据与写入前相同：
 
 - **模型证据**：模型调用逐次留证。
-  - 请求事件 `model_request` 的 `data.request` 是交给模型客户端的完整请求：人物唤醒回合、搜索子会话、零点计划与回顾都恰为 `model`、`messages`、`tools`、`tool_choice`、`max_tokens`、`extra_body` 六个键，消息与工具原样（主唤醒请求发出前已过日内 Compaction 校验与必要重建）；HTTP 正文由 litellm 从这六个键生成，`extra_body` 的键并入正文顶层。当绑定档案的 `prompt_cache_key` 为 `True` 时，仅主循环 `action` 请求在 `extra_body` 内注入 `"prompt_cache_key": f"{run_id}:a{agent_id}:{local_date}"`（与 `"thinking"` 并存）；`plan_day`、`memory_digest` 与 `search_session` 不注入 `prompt_cache_key`。两类重试次数不在请求里，记在运行清单的 `model_identity`（按档案表逐档冻结）。存储层的 `last_agent_action_request_seq` 查询不依赖 `thinking` 开关，精确匹配 `data.purpose IS NULL`、`tool_choice = 'auto'` 且 `tools` 含 `start_main_activity` 的主循环请求；`read_wakeup_observations(agent_id, wakeup_id, observed_at)` 替代旧的 `read_decision_observations`。
-  - 搜索子会话 `LLM Search Session` 内部产生的所有 `model_request` 与 `model_response`，在事件信封上填写 `activity_id = search_activity_id`，`data.purpose` 写 `"search_session"`，`call_id` 写 `{action_id}:search:{turn:04d}:attempt:1`，自动纳入 `token_stats` 与 `by_call_class` 计量。
+  - 请求事件 `model_request` 的 `data.request` 是交给模型客户端的完整请求：人物唤醒回合、搜索子会话、个人助手子会话、零点计划与回顾都恰为 `model`、`messages`、`tools`、`tool_choice`、`max_tokens`、`extra_body` 六个键，消息与工具原样（主唤醒请求发出前已过日内 Compaction 校验与必要重建）；HTTP 正文由 litellm 从这六个键生成，`extra_body` 的键并入正文顶层。当绑定档案的 `prompt_cache_key` 为 `True` 时，仅主循环 `action` 请求在 `extra_body` 内注入 `"prompt_cache_key": f"{run_id}:a{agent_id}:{local_date}"`（与 `"thinking"` 并存）；`plan_day`、`memory_digest`、`search_session` 与 `assistant_session` 不注入 `prompt_cache_key`。两类重试次数不在请求里，记在运行清单的 `model_identity`（按档案表逐档冻结）。存储层的 `last_agent_action_request_seq` 查询不依赖 `thinking` 开关，精确匹配 `data.purpose IS NULL`、`tool_choice = 'auto'` 且 `tools` 含 `start_main_activity` 的主循环请求；`read_wakeup_observations(agent_id, wakeup_id, observed_at)` 替代旧的 `read_decision_observations`。
+  - 搜索子会话 `LLM Search Session` 内部产生的所有 `model_request` 与 `model_response`，在事件信封上填写 `activity_id = search_activity_id`，`data.purpose` 写 `"search_session"`，`call_id` 写 `{action_id}:search:{turn:04d}:attempt:1`；个人助手子会话 `AssistantSessionRunner` 内部产生的所有 `model_request` 与 `model_response`，在事件信封上填写 `activity_id = assistant_activity_id`、`wakeup_id = origin_wakeup_id`、`action_id`，`data.purpose` 写 `"assistant_session"`，`call_id` 写 `{action_id}:assistant:{turn:04d}:attempt:1`；两者均自动纳入 `token_stats` 与 `by_call_class` 计量。
   - 同一调用的响应或失败事件 `model_response` 的 `data.request` 恒为 null（键照常出现），`caused_by` 恰一项，指向它的请求事件。请求只存一次；零点计划与回顾的证据本就如此。其余键照旧：`phase`、`call_id`、`attempt`、`response`、`error`，响应带 `protocol_feedback` 时也照旧。
   - 环境登记请求时记下请求规范 JSON 的 sha256；登记响应或失败时，核对它带来的请求与之相同。比较按规范内容，内容相同、只是重新构造（例如键的插入次序不同）的请求照常接受。
   - 不同说明请求在调用途中被改动：先写英文错误日志 `Model <phase> for call <call_id> carries a request that differs from its recorded request`，再抛 `ProtocolError("Model exchange request differs from its recorded request")`。这条响应不写入，运行按故障停下。
@@ -205,19 +205,19 @@ flowchart LR
 
 | `fact_kind` | 另带字段 | 来源 |
 | --- | --- | --- |
-| `app_use` | `segments`、`status` | 自带 app 的活动（人物点名使用的内容 app，和搜索最终锁定或归属的下单 app）；引擎代为打开的 app 的 `app_foreground` 事件 |
+| `app_use` | `segments`、`status` | 自带 app 的活动（人物点名使用的内容 app、搜索最终锁定或归属的下单 app，以及人物打开咨询的个人助手 app）；引擎代为打开的 app 的 `app_foreground` 事件 |
 | `content_consumed` | 内容身份、结算区间、位置、是否完成、推送身份 | 实际内容结算 |
 | `push_delivered`、`push_opened`、`push_released` | 推送身份、内容身份、会话身份、时刻 | 推送的送达与实际转换 |
 | `app_touch` | `occurred_at` | 回调规则 `footprint_chain` 的足迹；出行和付款不再写自动时间点 |
 | `payment_notification` | `occurred_at`、`amount_fen`、`order_ids`、`title`、`summary` | `payment_notification` 事件 |
 | `order_notification` | `occurred_at`、`order_ids`、`title`、`summary` | `order_notification` 事件；`activity_id` 为 null |
 
-`app_use` 是 app 真实在前台的区间，分两种来源。自带 app 的活动，活动数据里有 `app_id`：人物点名使用的内容 app，区间是这项 interact 活动的正秒结算；
-搜索所在的 app（由开始时 `prefer` 锁定或完成结算按商品众数/随机流 `search-app:{action_id}` 归属），区间是这项 `search` 活动的执行区间，`data.app_id` 仍为空的搜索没有 `app_use` 行，搜索不写 `app_foreground`。
+`app_use` 是 app 真实在前台的区间，分两种来源。自带 app 的活动（`APP_BOUND_ACTIONS = ("interact", "search", "assistant")`），活动数据里有 `app_id`：人物点名使用的内容 app，区间是这项 interact 活动的正秒结算；
+搜索所在的 app（由开始时 `prefer` 锁定或完成结算按商品众数/随机流 `search-app:{action_id}` 归属），区间是这项 `search` 活动的执行区间，`data.app_id` 仍为空的搜索没有 `app_use` 行；人物咨询的个人助手 app（`assistant` 恒带真实个人助手 `app_id`，如 `"chatgpt"`、`"claude"`），区间是这项 `assistant` 活动的正秒结算执行区间；搜索与个人助手均不写 `app_foreground`。
 引擎代为打开的 app（导航、购买时下单的内容 app、支付 app；下单的内容 app 可以是人物在 `prefer` 里写的那个）由 `app_foreground` 投影：同一活动、同一 app 一行，字段与人物点名使用的行完全相同；
 `segments` 是这一对活动与 app 的全部前台区间，按时间升序，首尾相接的并成一段；`status` 是所属活动在导出截止时的状态；
 `source_event_id` 是最后一条贡献区间的 `app_foreground` 事件。
-下游区分两种来源看 `activity_id` 在 `activities.jsonl` 里的 `activity_type`：`interact` 是人物点名使用，`search` 是搜索所在的 app，`travel` 是导航，`purchase` 是下单或付款。
+下游区分来源看 `activity_id` 在 `activities.jsonl` 里的 `activity_type`：`interact` 是人物点名使用内容 app，`search` 是搜索所在的下单 app，`assistant` 是咨询个人助手 app，`travel` 是导航，`purchase` 是下单或付款。
 `app_use` 行排在文件最前，按各行第一条来源事件的先后排列；其后是其余事实，按事件先后。
 app_touch、payment_notification 和 order_notification 是系统点事实，不拥有播放、停留或复看时长。
 「支付成功」由抽到的支付 app 发；抽到直付时由下单的内容 app 发，到店且直付不发。三种订单通知都由下单的内容 app 发。
@@ -268,6 +268,7 @@ app_touch、payment_notification 和 order_notification 是系统点事实，不
 | 购买，一次分成几张订单 | 购买<首张订单商品列表>（……）；<其余订单商品列表>（……） | 购买冰美式咖啡（经瑞幸咖啡下单）；薯片（到店）（示意） | 购买牛肉面（经美团下单）；纸巾（到店） |
 | 搜索，有 app 归属 | 搜索〈搜索意图〉（<app 名>） | 搜索热汤面（美团外卖） | 搜索食品（美团） |
 | 搜索，没有 app | 搜索〈搜索意图〉 | — | 搜索纸巾 |
+| 个人助手 | 咨询<app 名>：<提问摘要> | 咨询 Claude：帮我看看最近三天外卖花了多少 | 样例环境未配个人助手；多人夹具例：咨询 ChatGPT：今天晚饭吃什么清淡点 |
 | app 前台区间 | app 前台 · <app 名> · <步骤> | app 前台 · 淘宝闪购 · 下单 | app 前台 · 高德地图 · 导航 |
 | 订单通知 | 订单通知 · <app 名> · <标题> | 订单通知 · 淘宝闪购 · 订单已送达 | 订单通知 · 美团 · 订单已下单 |
 | 消费通知 | 消费通知 · <app 名> · 支付成功 | 消费通知 · 支付宝 · 支付成功 | 消费通知 · 微信 · 支付成功 |
@@ -286,6 +287,7 @@ flowchart TD
     E -->|"有"| G["在地点做一个系列"]
     B -->|"purchase"| H["按 data.order_ids 找订单记录，按订单分段"]
     B -->|"search"| I["搜索的写法"]
+    B -->|"assistant"| N["个人助手的写法"]
     B -->|"travel"| J["出行"]
     B -->|"其余种类"| K{"在中文种类表里吗"}
     K -->|"在"| L["写表里的种类名：睡眠是「睡觉」"]
@@ -330,6 +332,12 @@ flowchart TD
 - 搜索活动的 `data.app_id`（开始时由 `prefer` 锁定，或完成时按 `goods_rows` 众数/`search-app:{action_id}` 归属）不为空时在后面加「（<app 名>）」，为空时不写括号。
 - 搜索期间的 app 前台由这项搜索活动自己带着，不是一条手机事件，没有「app 前台 · …… · 搜索」这样的行，app 只出现在搜索这一行里。
 
+**个人助手。**
+
+- 应用名按个人助手活动私有数据的 `data.app_id` 从冻结的 `app-catalog.jsonl` 读取（缺失时报与其他对象一致的未登记错误）。
+- `<提问摘要>` 统一调用 `state/observation/labels.py` 单源定义的 `prompt_summary(data.prompt, limit=24)`（`tools/run-viewer-wording.js` 同步逐字实现同一算法：将连续空白折叠为单个半角空格，半角竖线 `|` 替换为全角 `｜` 以防破坏时间线 Markdown 表格，超过 `24` 个 Unicode 码点时截断并加 `…`），拼为「咨询<app 名>：<提问摘要>」。
+- 个人助手咨询期间的手机前台同样由这项 `assistant` 活动自己承载，不写 `app_foreground` 手机事件。
+
 **手机事件。**
 
 | 记录 | 写法 | 取值 |
@@ -365,7 +373,7 @@ app 名按事件的 `app_id` 取；功能 app 也在冻结的 app 目录里，�
 
 | 素材名（`environment_assets` 的键） | 读哪些字段 | 得到什么 |
 | --- | --- | --- |
-| `catalog/app-catalog.jsonl` | `app_id`、`name` | 全部 app 的名称，内容 app 和功能 app 都在 |
+| `catalog/app-catalog.jsonl` | `app_id`、`name` | 全部 app 的名称，内容 app、功能 app 和个人助手 app 都在 |
 | `catalog/content-catalog.jsonl` | `content_id`、`title`、`series.title` | 标题；单元名（有 `series` 取 `series.title`，否则等于标题） |
 | `catalog/merchant-catalog.jsonl` | `goods_id`、`name` | 商品名 |
 | `catalog/location.jsonl` | `location_id`、`name`、`branch_label` | 地点显示名 |
@@ -424,7 +432,7 @@ Python 一侧取不到名称时：`render_day.py` 的命令行不写出时间线
   （不含换行）；`world_state(singleton, version, body)` 在导出清单带最终存档时写入 `checkpoint.state` 一行，不完整导出没有这一行。
   行数必须等于 `artifacts.events.rows`。写完建 `events_type` 索引（`json_extract(body,'$.event_type'), event_seq`），与各视图按类型
   读取的写法相同。建索引时每过约 0.1 秒经一次消息投递让出页面（隐藏的标签页里计时器每秒至多唤醒一次，消息投递不受限），拖放区每读过
-  一成写一行进度；同一时间只加载一份导出。SQL 查询列提取 `wakeup_id` 并保留 `activity_id` 归属关联（删除已退役的 `continuation`、`continuationFor`、`round_order` 与 `same_moment` 展示与查询列）；上下文页 `classify(request, purpose)` 与阶段过滤 `stages` 为 `{all, action, search_session, other}`，依据 `data.purpose === 'search_session'` 识别并折叠展示 `LLM Search Session` 内部多轮检索轨迹，支持多数字人分轨查看。
+  一成写一行进度；同一时间只加载一份导出。SQL 查询列提取 `wakeup_id` 并保留 `activity_id` 归属关联（删除已退役的 `continuation`、`continuationFor`、`round_order` 与 `same_moment` 展示与查询列）；上下文页 `classify(request, purpose)` 与阶段过滤 `stages` 为 `{all, action, search_session, assistant_session, other}`，依据 `data.purpose === 'search_session'` 与 `data.purpose === 'assistant_session'` 分别识别并按 `activity_id` 隔离折叠展示 `LLM Search Session` 与个人助手子会话（`assistant_session: '个人助手子会话'`）内部多轮工具检索轨迹，支持多数字人分轨查看。
 - **裁剪。** 三类大事件的 body 只留各视图批量读取的部分，其余事件写原行：
 
   | 事件 | 索引里的 body |
@@ -433,7 +441,7 @@ Python 一侧取不到名称时：`render_day.py` 的命令行不写出时间线
   | model_request | 信封与 data 全留；`data.request.messages` 保留完整日会话多轮消息序列（不截断为首条） |
   | model_response | 信封与 data 全留，去掉 `data.request` |
 
-  这张表只在 `tools/run-viewer-index.js` 维护一处，SQL 控制台的说明由它生成。运行查看器在 `TOOL_LABELS` 纳入 `continue_activity`（「继续当前活动」）与 `lookup_targets`（「检索目标」），`renderOverview()` 令牌总表新增缓存命中令牌、未命中令牌与缓存命中率展示；上下文面板按日会话模式解释 `工具层.gate`、追加 `role: "tool"` 差量与日内 Compaction 节点。
+  这张表只在 `tools/run-viewer-index.js` 维护一处，SQL 控制台的说明由它生成。运行查看器在 `TOOL_LABELS` 纳入 `continue_activity`（「继续当前活动」）、`lookup_targets`（「检索目标」）与 `ask_assistant`（「咨询个人助手」），`renderOverview()` 令牌总表新增缓存命中令牌、未命中令牌与缓存命中率展示；上下文面板按日会话模式解释 `工具层.gate`、追加 `role: "tool"` 差量与日内 Compaction 节点。
 - **全文。** 时间线展开一行、「上下文」读请求与响应时，按 `event_lines` 的字节区间从 `events.jsonl` 读原行，与导出文件逐字节相同；
   读不到（文件被移走或改动）时在该处写读取失败和英文错误日志。
 - **不完整导出。** 没有最终存档时，对象名称、运行输入警告和当地时刻照常；期末账户与世界状态版本显示「无 world_state」，
@@ -506,7 +514,7 @@ flowchart LR
 | 文件被截断 | `events.jsonl does not end with a newline: the file is truncated` |
 | 行数不符 | `events.jsonl holds <n> events but the export manifest lists <m>` |
 
-种类标签「互动」「购买」「搜索」「出行」「睡眠」留在活动表的「活动类型」列、图例和排序里；写法放在「目标」列、时间线和活动日历。
+种类标签「互动」「购买」「搜索」「个人助手」「出行」「睡眠」留在活动表的「活动类型」列、图例和排序里；写法放在「目标」列、时间线和活动日历。
 
 | 位置 | 写什么 |
 | --- | --- |
@@ -518,11 +526,11 @@ flowchart LR
 | 出行、睡眠的各行 | 照原格式，名称从目录取 |
 | 地点会话表的成员 | 活动名 |
 
-互动、购买、搜索三种在时间线的受理行和活动段行里直接写写法，不再写「种类 · 目标」。
+互动、购买、搜索、个人助手四种（`WORDED_KINDS`）在时间线的受理行和活动段行里直接写写法，不再写「种类 · 目标」。
 
-开始副活动与搜索的动作请求行写「<动作> · <名称或查询意图>」，`prefer` 不为 null 时在后面加「 · 想用 <人物所写的原文>」；它显示的是人物写的原文，实际渠道看受理行和结果行。
+开始副活动、搜索与个人助手的动作请求行写「<动作> · <名称或查询意图>」，`prefer` 不为 null 时在后面加「 · 想用 <人物所写的原文>」；它显示的是人物写的原文，实际渠道看受理行和结果行。
 `interact` 在请求行里按工具取词：主槽位的开始工具写「做」，副槽位的开始工具写「使用」。「上下文」画面里工具层下钻的标签用同一张中文动作表（`ACTION_WORDS`）：
-`interact` 在 `app` 分组下是「使用」、在 `location` 分组下是「做」，`travel` 是「出行」，`sleep` 是「睡觉」，`purchase` 是「购买」，`search` 是「搜索」（工具层没有搜索的行，只用于动作请求行与活动渲染）；
+`interact` 在 `app` 分组下是「使用」、在 `location` 分组下是「做」，`travel` 是「出行」，`sleep` 是「睡觉」，`purchase` 是「购买」，`search` 是「搜索」，`assistant` 是「咨询」（工具层没有搜索与个人助手的行，只用于动作请求行与活动渲染）；
 目标类别、下钻正文和「整层原文」保持原始 JSON。
 
 拖放区说明写「把 worldmock export 写出的导出目录拖到此处……对象名称取自导出目录 assets 里冻结的环境目录，没有 assets 时显示为
@@ -536,7 +544,7 @@ flowchart LR
 一次 app 使用里一条接一条地放，本来就是一项活动；但一次使用停下（放完一条后没有能接的内容而停下，或被人物收尾结束）、
 人物同一秒又打开同一个 app 时，手机前台没有断过，库里却是几项活动。运行查看器把这样的几次使用连起来显示。
 
-- app 使用是种类为 `interact`、`data.app_id` 不为空的活动；在地点做的事、购买、搜索、出行、睡眠和引擎代为打开的 app 前台都不参加。
+- app 使用是种类为 `interact`、`data.app_id` 不为空的活动；在地点做的事、购买、搜索、个人助手、出行、睡眠和引擎代为打开的 app 前台都不参加。
 - 执行段是一项活动真正在执行的一段时间：区间为正的进度事件的结算区间，同一项活动里首尾相接的并成一段，暂停留下空档。
 - 连续使用是同一个人物、同一个 app 的 app 使用的若干执行段，一个接一个，后一段开始的那一秒正是前一段结束的那一秒，取尽可能长的一串；每个执行段恰好属于一条连续使用，不与别的段相接的执行段自成一条。
   两个整数秒原样比较，没有容差：隔一秒、两段重叠、换了 app 都不连；不同人物各算各的。
@@ -611,8 +619,8 @@ flowchart LR
 冻结清单的文件表必须包含全部必需文件、且不含必需与可选文件名以外的路径，目录摘要按文件表里的全部文件重算。
 清单保存原始字节摘要（含多人物 `persona_sha256s`）、五项环境身份、多模型档 `ModelIdentity` 元数据与非密模型参数。凭据正文不进入清单、事件或报告。
 
-检查点绑定准确事件前缀、共同世界（含 `AgentState.suspended_loop` 无栈挂起载荷与 `AgentState.day_session` 日会话状态，`WORLD_SCHEMA_VERSION = 18`）和全体人物工作区素材。
-运行宿主的每一步之后写一个共同检查点，只推进不唤醒的步也写（见[运行装配与决策循环](10-runtime.md)「时钟屏障与并发唤醒循环」）；检查点不更新、不删除，每一步都能恢复，恢复从失败的那一秒继续；反事实分支干预清空全部人物 `suspended_loop` 与 `day_session`。
+检查点绑定准确事件前缀、共同世界（含 `AgentState.assistant_threads` 个人助手会话历史、`AgentState.suspended_loop` 无栈挂起载荷与 `AgentState.day_session` 日会话状态，`WORLD_SCHEMA_VERSION = 19`）和全体人物工作区素材。
+运行宿主的每一步之后写一个共同检查点，只推进不唤醒的步也写（见[运行装配与决策循环](10-runtime.md)「时钟屏障与并发唤醒循环」）；检查点不更新、不删除，每一步都能恢复，恢复从失败的那一秒继续；反事实分支干预清空全部人物 `suspended_loop` 与 `day_session`（保留检查点前已提交的 `assistant_threads`）。
 检查点表的一行是 `(checkpoint_id, body, record_sha256)`：`body` 是 zlib 流（RFC 1950，压缩级别 1，头两字节 `78 01`），
 解压后恰为检查点载荷的规范 JSON 字节；`record_sha256` 是这些未压缩字节的 SHA-256。检查点记录、恢复分支写出的
 `restored-checkpoint.json`、导出清单里的最终检查点和它的认证因此都与压缩无关。读取检查点先解压、再核对摘要：行不存在、
@@ -624,7 +632,7 @@ gzip 头部固定为 `1f 8b 08 00 00 00 00 00 00 ff`：修改时刻为 0、不�
 素材，不打开它。
 分支复制全部冻结环境素材和所需快照，
 恢复前认证归档成员，拒绝绝对路径、符号链接、别名与覆盖已有目标文件。
-人物工作区恢复只校验一次：每个人物的快照展开后，工作区里的普通文件恰为空集，或恰为 `MEMORY.md` 与 `memory/episodes.jsonl`，否则报 `Restored agent workspace members are invalid`；不为空时 `MEMORY.md` 去掉空白后不能为空，条目文件按[状态与序列化](09-io-formats.md)「人物工作区」逐行严格读回，任一不成立报 `Restored agent memory is invalid`；检查点缺某个人物的快照报 `Checkpoint is missing an agent workspace snapshot`。全部人物通过之后才发布子目录。人物卡片、名字与模型身份不在工作区里，恢复不另核它们：冻结的 `personas/*.toml` 与父运行的一致由运行清单的 `persona_sha256s` 核对，模型身份与代码身份由运行清单（v9）核对。
+人物工作区恢复只校验一次：每个人物的快照展开后，工作区里的普通文件恰为空集，或恰为 `MEMORY.md` 与 `memory/episodes.jsonl`，否则报 `Restored agent workspace members are invalid`；不为空时 `MEMORY.md` 去掉空白后不能为空，条目文件按[状态与序列化](09-io-formats.md)「人物工作区」逐行严格读回，任一不成立报 `Restored agent memory is invalid`；检查点缺某个人物的快照报 `Checkpoint is missing an agent workspace snapshot`。全部人物通过之后才发布子目录。人物卡片、名字与模型身份不在工作区里，恢复不另核它们：冻结的 `personas/*.toml` 与父运行的一致由运行清单的 `persona_sha256s` 核对，模型身份与代码身份由运行清单（v10）核对。
 
 分支按存储字节复制父库截止前缀。先按事件序号分页经唯一的行解码器逐条校验父事件，核对每行的序号、身份与正文一致，逐个
 读取并核对每条事件引用的素材，同时记下前缀里出现的运行身份；`source_run_ids` 仍是这些运行身份加新运行身份的升序集合。
@@ -646,15 +654,15 @@ gzip 头部固定为 `1f 8b 08 00 00 00 00 00 00 ff`：修改时刻为 0、不�
 ## 完整导出认证
 
 导出固定事件截止、摘要素材、活动、app 使用、购买、已核验经历、地点停留、日时间线及质量报告。
-导出清单的结构号 `EXPORT_SCHEMA_VERSION` 是 10（对接日会话连续上下文、日内 Compaction 证据与缓存令牌明细）。`artifacts` 的键恰为 `events`、`activities`、`verified_experiences`、`purchases`、`app_usage`、`location_stays`，
+导出清单的结构号 `EXPORT_SCHEMA_VERSION` 是 11（`activities.jsonl` 新增 `assistant` 活动终态快照，`app-usage.jsonl` 纳入个人助手前台执行区间）。`artifacts` 的键恰为 `events`、`activities`、`verified_experiences`、`purchases`、`app_usage`、`location_stays`，
 每个值是 `{path, rows, sha256}`，`location_stays` 的 `path` 是 `location-stays.jsonl`；
 结构号不符报 `Export manifest is not a committed supported version`，键集不符报 `Export artifact set is invalid`。
 app 的开关、订单通知和地点停留只进事件与这些工件，不进质量报告。
-质量报告 `quality.json` 的结构号是 12。它的 `input_warnings.code_counts` 的键恰为运行输入警告码闭集的两个值
+质量报告 `quality.json` 的结构号是 13。它的 `input_warnings.code_counts` 的键恰为运行输入警告码闭集的两个值
 `CONTENT_EMPTY_WITH_MEDIA_TASTES` 与 `LOCATION_NAME_SUSPICIOUS`（见[配置](08-configuration.md)「校验与输入冻结」），
 闭集之外的码只计入 `unrecognized_code_counts`。
 质量报告的 `lineage` 节只读冻结清单：父运行各段 `parents`（身份、检查点、结束原因、错误、丢弃事件数、停机秒数 =
-分出时刻减父运行最后一条事件的落盘时刻）、按结束原因的计数、停机总秒数与段数 `segment_count`；`decision_rhythm` 统计 `decision_started` 的 `wakeup_id` 计数；`errand_metrics.conclusion_memories` 按 `(agent_id, wakeup_id)` 关联；`CALL_CLASSES` 单列 `"search_session"`，汇总 `kind == "day_session_compacted"` 环境事件次数为 `compaction_count`（移除对已退场记忆回填 `_backstop` 的检查），同步统计 `cached_input_tokens`、`uncached_input_tokens` 与 `cache_hit_ratio` 并按日会话与截断序列判定调用分类，这是质量报告结构号升到 12 的原因。冻结清单的 `lineage` 不是数组时报 `Quality report manifest has no lineage`。它不计入
+分出时刻减父运行最后一条事件的落盘时刻）、按结束原因的计数、停机总秒数与段数 `segment_count`；`decision_rhythm` 统计 `decision_started` 的 `wakeup_id` 计数；`errand_metrics.conclusion_memories` 按 `(agent_id, wakeup_id)` 关联；`CALL_CLASSES` 依次单列 `"search_session"` 与 `"assistant_session"`，汇总 `kind == "day_session_compacted"` 环境事件次数为 `compaction_count`（移除对已退场记忆回填 `_backstop` 的检查），同步统计 `cached_input_tokens`、`uncached_input_tokens` 与 `cache_hit_ratio` 并按日会话与截断序列判定调用分类，新增 `"assistant_session"` 是质量报告结构号升到 13 的原因。冻结清单的 `lineage` 不是数组时报 `Quality report manifest has no lineage`。它不计入
 `transport_or_terminal_failures`，该统计仍只数导出事件里失败阶段的模型证据。导出认证按已认证的事件重算整份质量报告并逐值比较，
 结构号或任何一个键与当前代码算出的不同，都报 `Export quality report disagrees with authoritative events`。
 
@@ -665,15 +673,16 @@ app 的开关、订单通知和地点停留只进事件与这些工件，不进�
 | 类 | 请求形状与判定条件 |
 | --- | --- |
 | `fresh_decision_turn` | 没有 `purpose` 的行动请求（`tools` 含 `start_main_activity`、不属于 `truncation_retry`），消息角色序列恰为 `["system", "user"]`（日初首轮） |
-| `turn_with_history` | 同样的行动请求，消息长度大于 2（同日后续唤醒、唤醒内多轮、搜索恢复或 Compaction 后带尾部历史轮） |
+| `turn_with_history` | 同样的行动请求，消息长度大于 2（同日后续唤醒、唤醒内多轮、搜索或个人助手恢复、或 Compaction 后带尾部历史轮） |
 | `truncation_retry` | 没有 `purpose`，`tools` 含 `start_main_activity`，且同一 `wakeup_id` 内前序紧邻 `model_response` 的 `protocol_feedback.error_code == "OUTPUT_TRUNCATED"`（无论 `thinking` 开启与否及 `tool_choice` 取值） |
 | `search_session` | `purpose` 为 `"search_session"`：隔离上下文的 `LLM Search Session` 内部检索调用（不污染主唤醒统计） |
+| `assistant_session` | `purpose` 为 `"assistant_session"`：个人助手子会话 `AssistantSessionRunner` 内部多轮检索与回答调用（不污染主唤醒统计） |
 | `consolidation` | 没有 purpose，不带工具：记忆巩固；只出现在历史运行里，新运行恒为 0 |
 | `reflection` | 没有 purpose，工具恰为 `submit_reflection`：就寝反思及其校验重试；只出现在历史运行里，新运行恒为 0 |
 | `plan_day` | `purpose` 为 `plan_day`：零点计划及其校验重试 |
 | `memory_digest` | `purpose` 为 `memory_digest`：日、月、年回顾及其校验重试 |
 
-上述八类按上表次序总是列出；请求形状不属于任何一类、或终态响应没有对应请求事件的调用归入 `unrecognized`，这一行只在出现时
+上述九类按上表次序总是列出；请求形状不属于任何一类、或终态响应没有对应请求事件的调用归入 `unrecognized`，这一行只在出现时
 列在最后。每行给出请求事件数、提供商响应数、已知 token（与 `model_usage.token_usage` 同一口径，兼容从 `usage.prompt_cache_hit_tokens` 或 `usage.prompt_tokens_details.cached_tokens` 提取 `cached_input_tokens`、`uncached_input_tokens` 与 `cache_hit_ratio`）、可计价响应数、
 可计价响应的缓存命中输入（网关仅提供 `prompt_tokens_details.cached_tokens` 时同样按两者之和等于 `prompt_tokens` 派生 `prompt_cache_hit_tokens` 与 `prompt_cache_miss_tokens`）、未命中输入与输出 token 合计、峰时响应数、峰时占比（峰时响应数除以可计价响应数，保留六位小数）
 与估算成本；没有可计价响应时，按计价拆开的 token、峰时占比和估算成本为 null，峰时响应数为零。
@@ -728,14 +737,14 @@ app 的开关、订单通知和地点停留只进事件与这些工件，不进�
 | 前台事件与订单通知的来源 | 字段闭集、系统可见、恰一个起因；前台区间为正且结束于事件时刻；通知的标题、正文和记录集合合法 | `System app event fields are outside the current contract`、`App foreground step or interval is invalid`、`Order notification text or order set is invalid` |
 | 停留事件的来源 | 字段闭集、系统可见、起因个数与 `entry_kind` 相符 | `Location stay event fields or source are invalid` |
 | 自动 `app_use` | 所属活动是出行或购买；`segments` 等于该活动该 app 全部前台区间合并的结果，每段落在所属活动真实执行的区间之内；`status` 等于所属活动的状态 | `Automatic app use disagrees with its foreground events` |
-| 导航区间 | 所属活动是出行，步骤全为 `navigation`，一趟出行只有一个导航 app；不越出这趟出行，不与同一人物任何购买、搜索或用 app 的活动的执行区间重叠 | `Navigation app use overlaps a side activity or leaves its trip` |
+| 导航区间 | 所属活动是出行，步骤全为 `navigation`，一趟出行只有一个导航 app；不越出这趟出行，不与同一人物任何购买、搜索、个人助手或用 app 的活动的执行区间重叠 | `Navigation app use overlaps a side activity or leaves its trip` |
 | 下单与支付区间 | 所属活动是购买；下单区间的 app 是该购买某张订单的下单 app，且全部早于第一个付款段；每张付款时长大于 0 的订单，付款段 10 至 20 秒，按订单键的顺序排在购买末尾、互不重叠，订单上的付款起止与对应的支付前台区间一致，购买被截断时区间止于购买结束 | `Purchase app use disagrees with its order phases` |
-| 同一时刻只有一个 app 在前台 | 同一人物全部 `app_use` 区间互不重叠、长度为正，导航、下单、支付、搜索所在的 app 与人物点名使用的 app 一起查 | `App use intervals overlap or have no positive duration` |
+| 同一时刻只有一个 app 在前台 | 同一人物全部 `app_use` 区间互不重叠、长度为正，导航、下单、支付、搜索所在的 app、个人助手 app 与人物点名使用的 app 一起查 | `App use intervals overlap or have no positive duration` |
 | 「支付成功」 | 每张已付款订单，支付 app 与下单 app 不全为空时恰一条（`instant` 订单恒带下单 app，因此必有）；发送的 app 是支付 app，直付时是下单 app；金额、记录集合、时刻与起因和这张订单的付款事件一致 | `Payment notification count disagrees with actual payment`、`Payment notification disagrees with its actual purchase payment` |
 | 订单已下单 | 每张带下单 app 的已付款订单（含外卖、快递与 `instant`）恰一条，时刻等于付款时刻，app、记录集合与起因和这张订单一致；未付款的订单没有 | `Order notification count disagrees with actual payment, shipment or delivery`、`Order notification disagrees with its actual order event` |
 | 订单已发货 | 每趟已付款的外卖或快递配送至多一条；发货时刻不晚于导出里最后一条事件的时刻时恰一条；时刻等于付款时刻加「付款至公开预计的非负间隔」的十分之一，向上取整到秒；到店与 `instant` 订单没有 | 同上两句 |
 | 订单已送达 | 每趟已送达的外卖配送恰一条，时刻等于送达时刻，起因是这一趟的到达事件；快递、到店与 `instant` 没有 | 同上两句 |
-| 冻结环境里的 app | 导航的 app 是绑定了该出行方式的功能 app，下单的 app 是内容 app，支付的 app 是绑定了购买的功能 app 或内容 app；「支付成功」的 app 同支付；订单通知的 app 是内容 app | `Foreground app disagrees with its frozen app role or binding`、`Payment notification disagrees with its frozen app`、`Order notification disagrees with its frozen content app` |
+| 冻结环境里的 app | 导航的 app 是绑定了该出行方式的功能 app，下单的 app 是内容 app，支付的 app 是绑定了购买的功能 app 或内容 app，个人助手活动的 app 是 `role == "assistant"` 的个人助手 app；「支付成功」的 app 同支付；订单通知的 app 是内容 app | `Foreground app disagrees with its frozen app role or binding`、`Payment notification disagrees with its frozen app`、`Order notification disagrees with its frozen content app` |
 | 停留工件 | `location-stays.jsonl` 与由事件重新投影的结果逐行相同 | `Export location stays disagree with committed events` |
 | 停留的先后 | 恰一行 `run_start` 且是第一行，进入时刻等于运行开始；各行按时间先后互不重叠，只有最后一行的离开时刻可以为 null | `Location stays overlap or are out of order` |
 | 停留与出行 | 每个 `arrival` 对应一趟走完的出行：到达时刻、目的地相同，前一行的离开时刻和地点等于这趟出行的开始时刻和出发地；每个 `travel_ended_early` 的地点等于前一行的地点；每次离开对应一次被受理的出发 | `Location stay disagrees with its actual travel` |
@@ -748,7 +757,7 @@ app 的开关、订单通知和地点停留只进事件与这些工件，不进�
 
 ## 运行比对
 
-两次运行是否给了人物同样的经历按记录比对。字段分类只在这里定义，`scripts/compare_runs.py` 照此实现（支持 `WORLD_SCHEMA_VERSION = 18`、`RUN_MANIFEST_SCHEMA_VERSION = 9`、`EXPORT_SCHEMA_VERSION = 10` 与 `quality.json` v12，移除已退场 `presentation_state` 与商品轮转检查）：
+两次运行是否给了人物同样的经历按记录比对。字段分类只在这里定义，`scripts/compare_runs.py` 照此实现（支持 `WORLD_SCHEMA_VERSION = 19`、`RUN_MANIFEST_SCHEMA_VERSION = 10`、`EXPORT_SCHEMA_VERSION = 11` 与 `quality.json` v13，移除已退场 `presentation_state` 与商品轮转检查）：
 
 质量报告的 `day_plan_metrics.<代码摘要>.external_constraints` 下，`source_event_ids`、
 `other_rejections.source_event_ids` 与 `missing_evidence_event_ids` 由报告生成器按随机事件身份排序。
@@ -774,4 +783,4 @@ app 的开关、订单通知和地点停留只进事件与这些工件，不进�
   不把头一侧的原始事件身份放入基一侧再查询，也不规范化已剪掉的历史条目；动作条目的其他字段和必留键检查保持不变。
   此顺序用于恢复点、日终、全部检查点、终态与导出清单中的检查点；原始输入里的 `<event:序号>` 仍不是合法事件身份。
 
-模型证据是录音应答运行的录音带：`model_request.data.request` 与 `model_response.data.response` 完整保存提供商原文，含推理，不得裁剪；`scripts/recorded_response_run.py` 兼容 `RunConfig` v4、`RUN_MANIFEST_SCHEMA_VERSION = 9`、`WORLD_SCHEMA_VERSION = 18`、`extra_body.prompt_cache_key` 及日会话连续 `messages` 的逐字节比较。
+模型证据是录音应答运行的录音带：`model_request.data.request` 与 `model_response.data.response` 完整保存提供商原文，含推理，不得裁剪；`scripts/recorded_response_run.py` 兼容 `RunConfig` v5、`RUN_MANIFEST_SCHEMA_VERSION = 10`、`WORLD_SCHEMA_VERSION = 19`、`extra_body.prompt_cache_key`、日会话连续 `messages` 以及 `search_session`、`assistant_session` 子会话请求的逐字节比较。

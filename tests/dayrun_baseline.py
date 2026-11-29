@@ -27,7 +27,7 @@ class _RecordedTime(datetime):
 
 def deterministic_day_runtime(monkeypatch) -> None:
     """@brief 仅在完整日测试内固定记录身份与计时，不修改生产代码。"""
-    import worldmock.agents.search.search_session as search_session
+    import worldmock.agents.protocol.agent_loop as agent_loop
     import worldmock.recording_engine.storage.checkpoint as checkpoint
     import worldmock.recording_engine.events.models as models
     import worldmock.recording_engine.storage.store as store
@@ -36,7 +36,7 @@ def deterministic_day_runtime(monkeypatch) -> None:
 
     sequence = itertools.count(1)
     fixed_uuid = lambda: UUID(int=next(sequence))
-    for module in (models, checkpoint, store, merger, sandbox, search_session):
+    for module in (models, checkpoint, store, merger, sandbox, agent_loop):
         monkeypatch.setattr(module, "uuid4", fixed_uuid)
     monkeypatch.setattr(store, "datetime", _RecordedTime)
     monkeypatch.setattr(store, "time", SimpleNamespace(monotonic=lambda: 0.0))

@@ -9,6 +9,7 @@ from pydantic import Field, StrictBool, field_validator, model_validator
 from worldmock.configuration.inputs.models import (
     ModelMetadata,
     ModelRoutingConfig,
+    has_assistant_routing,
     referenced_profile_ids,
 )
 from worldmock.foundation.models import FrozenModel
@@ -16,7 +17,7 @@ from worldmock.foundation.serialization import is_sha256
 from worldmock.state.logging import _LOGGER
 
 #: 运行清单结构版本：顶层字段集合或 ModelIdentity 结构变化时升级，不迁移旧版本。
-RUN_MANIFEST_SCHEMA_VERSION = 9
+RUN_MANIFEST_SCHEMA_VERSION = 10
 
 
 def validate_persona_sha256s_input(value: Any) -> Any:
@@ -50,21 +51,37 @@ def check_persona_sha256s(mapping: dict[int, str], expected_ids: set[int]) -> No
 class StageProfileIdentity(FrozenModel):
     """@brief 单个激活模型档的冻结配置、权威元数据与有效输出上限，不含凭据信息。"""
 
+    #: 模型协议提供方类型。
     provider: Literal["openai_compatible"]
+    #: 模型服务基础 URL。
     base_url: str = Field(min_length=1)
+    #: 请求的模型标识。
     requested_model: str = Field(min_length=1, pattern=r"\S")
+    #: 模型容量元数据核验端点 URL。
     metadata_url: str = Field(min_length=1)
+    #: 配置声明的上下文窗口令牌数。
     context_window: int = Field(strict=True, ge=262144)
+    #: 是否开启模型推理思考模式。
     thinking: StrictBool
+    #: 配置声明的单次最大输出令牌数。
     max_output_tokens: int = Field(strict=True, gt=0)
+    #: 日会话触发上下文压缩的输入令牌阈值。
     compact_trigger_tokens: int = Field(strict=True, ge=16384)
+    #: 是否发送显式前缀缓存键。
     prompt_cache_key: StrictBool = False
+    #: 协议层校验最大重试次数。
     max_retries: int = Field(strict=True, ge=0, le=10)
+    #: 网络传输层最大重试次数。
     transport_max_retries: int = Field(strict=True, ge=0, le=10)
+    #: 单次唤醒或子会话的最大工具交互回合数。
     max_react_turns: int = Field(strict=True, ge=1, le=64)
+    #: 记忆回顾校验最大重试次数。
     reflection_validation_max_retries: int = Field(strict=True, ge=0, le=5)
+    #: 零点当日计划校验最大重试次数。
     day_plan_validation_max_retries: int = Field(strict=True, ge=0, le=5)
+    #: 从模型服务端核验并冻结的容量元数据。
     model_metadata: ModelMetadata
+    #: 配置与服务端上限取小后的实际有效最大输出令牌数。
     effective_max_tokens: int = Field(strict=True, gt=0)
 
     @model_validator(mode="after")
@@ -90,45 +107,65 @@ class StageProfileIdentity(FrozenModel):
 class ModelIdentity(FrozenModel):
     """@brief 不含凭据的多档案路由、提示指纹与工具模式指纹冻结身份。"""
 
+    #: 全部激活模型档名称到冻结身份的映射。
     profiles: dict[str, StageProfileIdentity]
+    #: 序列化后的多维模型路由配置字典。
     routing: dict[str, Any]
+    #: 各启用认知阶段的系统提示 SHA-256 指纹映射。
     prompt_sha256s: dict[str, str]
+    #: 各启用认知阶段的工具 Schema SHA-256 指纹映射。
     tool_schema_sha256s: dict[str, str]
 
     @model_validator(mode="after")
     def validate_model_identity(self) -> ModelIdentity:
-        """@brief 核对路由表仅引用 profiles 中的全部激活档位，且主/搜索提示与工具指纹齐全。"""
+        """@brief 核对路由表仅引用 profiles 中的全部激活档位，且启用阶段的提示与工具指纹齐全。"""
         routing = ModelRoutingConfig.model_validate(self.routing)
         referenced = set(referenced_profile_ids(routing))
         if not self.profiles or set(self.profiles) != referenced:
             _LOGGER.error("ModelIdentity profiles %s must match referenced routing profiles %s",
                           sorted(self.profiles), sorted(referenced))
             raise ValueError("ModelIdentity profiles must equal the profiles referenced by routing")
-        _check_sha256_stages(self.prompt_sha256s, "prompt_sha256s")
-        _check_sha256_stages(self.tool_schema_sha256s, "tool_schema_sha256s")
+        include_assistant = has_assistant_routing(routing)
+        _check_sha256_stages(self.prompt_sha256s, "prompt_sha256s", include_assistant=include_assistant)
+        _check_sha256_stages(
+            self.tool_schema_sha256s, "tool_schema_sha256s", include_assistant=include_assistant,
+        )
         return self
 
 
-def _check_sha256_stages(mapping: dict[str, str], label: str) -> None:
-    """@brief 校验提示与工具指纹均恰含 action 与 search 两个规范 SHA-256 键。"""
-    if set(mapping) != {"action", "search"} or any(not is_sha256(value) for value in mapping.values()):
-        _LOGGER.error("%s must map action and search to valid SHA-256 digests", label)
-        raise ValueError(f"{label} must map action and search to valid SHA-256 digests")
+def _check_sha256_stages(mapping: dict[str, str], label: str, *, include_assistant: bool) -> None:
+    """@brief 按个人助手路由启用状态校验提示与工具指纹键集完整且均为规范 SHA-256。"""
+    expected = {"action", "search", "assistant"} if include_assistant else {"action", "search"}
+    if set(mapping) != expected or any(not is_sha256(value) for value in mapping.values()):
+        names = "action, search, and assistant" if include_assistant else "action and search"
+        _LOGGER.error("%s must map %s to valid SHA-256 digests", label, names)
+        raise ValueError(f"{label} must map {names} to valid SHA-256 digests")
 
 
 class RunIdentity(FrozenModel):
     """@brief 由 runtime 显式分配并与场景交叉验证的多人物运行身份。"""
 
+    #: 运行唯一标识。
     run_id: str = Field(min_length=1)
+    #: 源运行组标识（分支谱系溯源）。
     source_group_id: str = Field(min_length=1)
+    #: 升序无重复的人物编号元组。
     agent_ids: tuple[int, ...]
+    #: 人物编号到人设原文件 SHA-256 摘要的映射。
     persona_sha256s: dict[int, str]
+    #: 运行开始 ISO 时刻串。
     start_at: str = Field(min_length=1)
+    #: 运行结束 ISO 时刻串。
     end_at: str = Field(min_length=1)
+    #: 运行场景本地时区名称。
     timezone: str = Field(min_length=1)
+    #: 生产源码整体 SHA-256 摘要。
     code_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    #: 冻结的多档案模型路由与提示工具指纹身份。
     model_identity: ModelIdentity
+    #: 可选 Git 提交哈希。
     git_commit: str | None = Field(default=None, pattern=r"^[a-f0-9]{40}(?:[a-f0-9]{24})?$")
+    #: 可选工作树脏状态标记。
     git_dirty: StrictBool | None = None
 
     @field_validator("agent_ids", mode="before")

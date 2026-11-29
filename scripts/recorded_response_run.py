@@ -319,7 +319,7 @@ def _purpose(request: dict | None, data_purpose: str | None) -> str | None:
     """@brief 偏差记录里的调用用途（信息性）。"""
     if request is None:
         return None
-    if data_purpose in ("plan_day", "memory_digest", "search_session"):
+    if data_purpose in ("plan_day", "memory_digest", "search_session", "assistant_session"):
         return data_purpose
     names = [((tool or {}).get("function") or {}).get("name") for tool in request.get("tools") or []]
     if "start_main_activity" in names:

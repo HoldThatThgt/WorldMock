@@ -93,7 +93,8 @@ def _start_at(place_name: str, *, hours: int = 8, seed: int = 7, reconsideration
 def test_instant_tool_preview_query_route_and_city_commerce_isolation(engine_factory, tmp_path):
     """@brief instant 在工具层写运费0元、付款即收货，搜索写即时到账并过 Schema，且店铺商品与搜索按当前城市隔离。"""
     root = _instant_and_gain_environment(copy_environment(tmp_path / "env"))
-    assert life_prompt_sha256() == "fe70f591357cf3418192d0098e4200f920ec835addbc8262cc501be8f161e19c"
+    assert life_prompt_sha256() == "3c5cba6fb09d48f27d5e3d3e274c8e15a876b2d94b02bd1abd07155511421a2d"
+    assert life_prompt_sha256(False) != life_prompt_sha256(True)
     assert ROUTE_NAMES["instant"] == "即时到账"
 
     engine = engine_factory(environment_root=root, mutate=_start_at("家", seed=4))

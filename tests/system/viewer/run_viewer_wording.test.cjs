@@ -26,9 +26,10 @@ function plain(names) {
 }
 
 /** @brief 按运行清单读用例文件 catalog 冻结的目录文件：素材按摘要取用，与页面传入的同一种「取得 File」函数。 */
-async function loadCaseCatalog(api) {
-  const assets = new Map(frozenCatalog().files.map(file => [file.name, async () => droppedFile(file.name, file.text)]));
-  return api.loadCatalog(runManifest(), assets);
+async function loadCaseCatalog(api, catalog = CASES.catalog) {
+  const assets = new Map(frozenCatalog(catalog).files.map(
+    file => [file.name, async () => droppedFile(file.name, file.text)]));
+  return api.loadCatalog(runManifest({}, undefined, catalog), assets);
 }
 
 test('shared cases give the same names and wording as the Python implementation', async () => {
@@ -107,5 +108,41 @@ test('search wording includes query and optional app_id and rejects missing app'
   assert.deepEqual(targets(view.activities()), ['搜索咖啡（美团）']);
   assert.equal(view.summary(1), '已受理 · 搜索咖啡 · 计划 4分');
   assert.equal(view.summary(2), '活动段 · 搜索咖啡（美团） · 已完成 · 已进行 4分');
+  assert.deepEqual(view.errors, []);
+});
+
+test('assistant wording formats app name and 24-codepoint prompt summary and reports missing bindings', async t => {
+  const {api, errors} = wording();
+  const catalog = {...CASES.catalog, apps: [...CASES.catalog.apps,
+    {app_id: 'chatgpt', name: 'ChatGPT', role: 'assistant'},
+    {app_id: 'claude', name: 'Claude', role: 'assistant'}]};
+  assert.deepEqual([...await loadCaseCatalog(api, catalog)], []);
+  const shortAsk = {kind: 'assistant', location_id: 'home',
+    data: {action: 'assistant', app_id: 'chatgpt', prompt: '今天中午吃什么比较清淡'}};
+  const longAsk = {kind: 'assistant', location_id: 'home',
+    data: {action: 'assistant', app_id: 'claude', prompt: '  第一句问题 | 第二句\n带换行的追问内容刚好超过二十四个字了  '}};
+  const missingApp = {kind: 'assistant', location_id: 'home',
+    data: {action: 'assistant', app_id: 'no-such-bot', prompt: '推荐咖啡'}};
+  const blankPrompt = {kind: 'assistant', location_id: 'home',
+    data: {action: 'assistant', app_id: 'chatgpt', prompt: '   '}};
+  assert.equal(api.activityPhrase(shortAsk, [null], new Map()), '咨询ChatGPT：今天中午吃什么比较清淡');
+  assert.equal(api.activityPhrase(longAsk, [null], new Map()),
+    '咨询Claude：第一句问题 ｜ 第二句 带换行的追问内容刚好超过…');
+  assert.deepEqual(errors, []);
+  assert.equal(api.activityPhrase(missingApp, [null], new Map()), '咨询名称缺失（no-such-bot）：推荐咖啡');
+  assert.equal(api.activityPhrase(blankPrompt, [null], new Map()), '咨询ChatGPT：名称缺失（prompt）');
+  assert.deepEqual(errors, ['Missing recorded object name: no-such-bot', 'Missing recorded object name: prompt']);
+  const activity = (status, elapsed) => ({activity_id: 'assistant-1', agent_id: 1, kind: 'assistant',
+    location_id: 'home', status, planned_duration_seconds: 180, elapsed_seconds: elapsed,
+    data: {action: 'assistant', app_id: 'chatgpt', prompt: '附近有什么清淡午饭'}});
+  const view = await viewer([
+    event('action_accepted', {status: 'in_progress', activity: activity('active', 0)}, {activity_id: 'assistant-1'}),
+    event('activity_progress', {interval_start: epoch, interval_end: epoch + 180,
+      activity: activity('completed', 180)}, {activity_id: 'assistant-1', occurred_at: epoch + 180}),
+  ], {catalog});
+  t.after(() => view.close());
+  assert.deepEqual(targets(view.activities()), ['咨询ChatGPT：附近有什么清淡午饭']);
+  assert.equal(view.summary(1), '已受理 · 咨询ChatGPT：附近有什么清淡午饭 · 计划 3分');
+  assert.equal(view.summary(2), '活动段 · 咨询ChatGPT：附近有什么清淡午饭 · 已完成 · 已进行 3分');
   assert.deepEqual(view.errors, []);
 });

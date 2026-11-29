@@ -73,6 +73,11 @@ class LayerContext:
         """@brief 当前观察人物的固定身体规则视图。"""
         return self.engine.bodies[self.agent_id]
 
+    @property
+    def agent(self):
+        """@brief 当前观察人物的状态快照。"""
+        return self.state.agents[self.agent_id]
+
 
 @dataclass(frozen=True, slots=True)
 class Candidate:

@@ -21,7 +21,7 @@ from worldmock.agents.protocol.agent_loop import (
     parse_tool_calls,
     validate_single_tool_call,
 )
-from worldmock.state.interaction.actions import SEARCH_TOOL, START_TOOLS
+from worldmock.state.interaction.actions import ASSISTANT_TOOL, SEARCH_TOOL, START_TOOLS
 from worldmock.state.interaction.errors import bind_report
 from worldmock.state.interaction.requests import QUERY_MODELS, REQUEST_MODELS
 
@@ -43,16 +43,18 @@ _CONTINUE = ("continue_activity", {"reason": None})
 _MAIN = (MAIN_TOOL, {"action": "sleep", "target": "420", "detail": None})
 _SIDE = (SIDE_TOOL, {"action": "interact", "target": ["微博"], "prefer": None})
 _WORLD_SEARCH = (SEARCH_TOOL, {"query": "热美式咖啡", "prefer": None})
+_ASK_ASSISTANT = (ASSISTANT_TOOL, {"app": "ChatGPT", "prompt": "晚饭吃什么好？", "new_chat": False})
 
 
-def _agent() -> LifeAgent:
+def _agent(*, has_assistant: bool = False) -> LifeAgent:
     """@brief 不含任何 I/O 的最小冻结人设输入人物适配器。"""
-    return LifeAgent(PersonInputs(1, "林舟", "林舟，设计师。", {}))
+    return LifeAgent(PersonInputs(1, "林舟", "林舟，设计师。", {}, has_assistant=has_assistant))
 
 
-def _evaluate(*calls: tuple[str, dict], remaining: int = 16, retry: bool = False):
+def _evaluate(*calls: tuple[str, dict], remaining: int = 16, retry: bool = False,
+              has_assistant: bool = False):
     """@brief 用通用解析与 LifeAgent 批次规则校验整组原始工具调用。"""
-    offered_schemas = _agent().turn_tools(remaining, retry)
+    offered_schemas = _agent(has_assistant=has_assistant).turn_tools(remaining, retry)
     offered_names = [item["function"]["name"] for item in offered_schemas]
     models = {name: _FULL_MODELS[name] for name in offered_names}
     raw_calls = [
@@ -77,17 +79,20 @@ def _evaluate(*calls: tuple[str, dict], remaining: int = 16, retry: bool = False
 
 
 def test_tool_surface_exposes_nine_tools_normally_and_six_on_forced_final_turn():
-    """@brief 全回合与截断重试均恒定开放全量 11 个原生工具（含 continue_activity 与 lookup_targets）。"""
+    """@brief 未配置个人助手时全回合恒定开放 11 个原生工具，配置后全回合恒定开放 12 个原生工具。"""
     agent = _agent()
     normal = [item["function"]["name"] for item in agent.turn_tools(2, False)]
     forced = [item["function"]["name"] for item in agent.turn_tools(1, False)]
     retried = [item["function"]["name"] for item in agent.turn_tools(4, True)]
     assert len(normal) == 11 and normal[:2] == [MAIN_TOOL, SIDE_TOOL]
-    assert set(normal) == set(_FULL_MODELS)
+    assert set(normal) == set(_FULL_MODELS) - {ASSISTANT_TOOL}
     assert forced == retried == normal
-    assert life_action_tool_names() == frozenset(REQUEST_MODELS)
+    assert life_action_tool_names() == frozenset(REQUEST_MODELS) - {ASSISTANT_TOOL}
+    assert life_action_tool_names(True) == frozenset(REQUEST_MODELS)
+    full_tools = [item["function"]["name"] for item in _agent(has_assistant=True).turn_tools(2, False)]
+    assert len(full_tools) == 12 and set(full_tools) == set(_FULL_MODELS)
     assert life_query_tool_names() == frozenset({"recall_task_summary", "search_memory", "lookup_targets"})
-    assert len(life_tool_schema_sha256()) == 64
+    assert len(life_tool_schema_sha256()) == 64 and life_tool_schema_sha256() != life_tool_schema_sha256(True)
 
 
 @pytest.mark.parametrize("calls", [
@@ -185,3 +190,26 @@ def test_retired_start_tool_is_refused_as_not_offered():
     assert named and named[0]["written"] == "start_activity"
     assert named[0]["allowed_values"] == offered
     assert named[0]["why"] == "The tool is not offered in this round."
+
+
+def test_ask_assistant_batch_shapes_and_dynamic_hiding():
+    """@brief 未配置助手时 ask_assistant 按未开放工具拒绝；配置后仅允许单调 ask_assistant，混批一律整批拒绝。"""
+    hidden_fb, hidden_offered = _evaluate(_ASK_ASSISTANT, has_assistant=False)
+    assert hidden_fb is not None and ASSISTANT_TOOL not in hidden_offered
+    assert hidden_fb.report.error_code == "TOOL_CALL_REQUIRED"
+    assert any(item["written"] == ASSISTANT_TOOL and item["why"] == "The tool is not offered in this round."
+               for item in hidden_fb.report.payload()["items"])
+
+    ok_fb, full_offered = _evaluate(_ASK_ASSISTANT, has_assistant=True)
+    assert ok_fb is None and len(full_offered) == 12 and ASSISTANT_TOOL in full_offered
+
+    for illegal in (
+        (_ASK_ASSISTANT, _ASK_ASSISTANT),
+        (_MAIN, _ASK_ASSISTANT),
+        (_ASK_ASSISTANT, _SIDE),
+        (_ASK_ASSISTANT, _RECENT),
+        (_ASK_ASSISTANT, _REPORT),
+        (_ASK_ASSISTANT, _WORLD_SEARCH),
+    ):
+        bad_fb, _ = _evaluate(*illegal, has_assistant=True)
+        assert bad_fb is not None and bad_fb.report.error_code == "TOOL_CALL_REQUIRED"

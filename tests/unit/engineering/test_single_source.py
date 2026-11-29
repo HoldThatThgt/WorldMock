@@ -70,7 +70,7 @@ OWNERS = {
     'src/worldmock/state/interaction/sleep.py': ('parse_sleep_minutes', 'SLEEP_MINUTES_MIN', 'SLEEP_MINUTES_MAX', 'SLEEP_MINUTES_REASON'),
     'src/worldmock/state/model/exchange.py': ('ModelCallEvidence', 'wire_tool_call', 'assistant_message'),
     'src/worldmock/state/model/memory.py': ('SUBJECTIVE_TYPES', 'SUBJECTIVE_SNAPSHOT_FIELDS', 'valid_subjective_snapshot', 'valid_subjective_snapshots'),
-    'src/worldmock/state/observation/labels.py': ('ACTIVITY_KIND_LABELS', 'ACTIVITY_DOING_LABELS', 'ACTION_LABELS'),
+    'src/worldmock/state/observation/labels.py': ('ACTIVITY_KIND_LABELS', 'ACTIVITY_DOING_LABELS', 'ACTION_LABELS', 'PROMPT_SUMMARY_LIMIT', 'prompt_summary'),
     'src/worldmock/state/world/agent.py': ('NavigationForeground',),
     'src/worldmock/state/world/kinds.py': ('ROUTE_NAMES',),
     'src/worldmock/state/world/order_notices.py': ('ORDER_PLACED', 'ORDER_SHIPPED', 'ORDER_DELIVERED', 'ORDER_TITLES', 'PAYMENT_SUCCEEDED'),
@@ -157,11 +157,11 @@ def test_production_shared_rules_have_one_owner_and_no_business_clones():
 
 
 def test_observation_offers_only_current_actions_without_retired_resource_gate(engine_factory):
-    """@brief 真实观察只提供五个现行动作，活动工具不附加退役资源门。"""
+    """@brief 真实观察只提供六个现行动作，活动工具不附加退役资源门。"""
     engine = engine_factory()
     [wakeup] = engine.prepare_barrier()
     data = wakeup.observation
-    assert data["known_activity_actions"] == ["travel", "purchase", "sleep", "interact", "search"]
+    assert data["known_activity_actions"] == ["travel", "purchase", "sleep", "interact", "search", "assistant"]
     assert not {"affordance_contract", "game_boundary", "energy_projection"} & data.keys()
 
 

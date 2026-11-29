@@ -56,7 +56,7 @@ from worldmock.state.decisions.barrier import AgentWakeupInput, SandboxOutcome, 
 from worldmock.state.decisions.day_session import FIVE_LAYER_KEYS, DaySessionState
 from worldmock.state.decisions.results import ActionResult
 from worldmock.state.decisions.suspended import SuspendedLoopState
-from worldmock.state.interaction.actions import SEARCH_TOOL, START_TOOLS
+from worldmock.state.interaction.actions import ASSISTANT_TOOL, BOUNDARY_TOOLS, SEARCH_TOOL, START_TOOLS
 from worldmock.state.interaction.control_items import control_items
 from worldmock.state.interaction.request_errors import argument_report
 from worldmock.state.interaction.requests import (
@@ -105,7 +105,7 @@ class AgentSandbox:
         self._cutoff_seq = context.store.last_event_seq
         self._baseline_obs = copy.deepcopy(wakeup.observation)
         self._obs_event_id = str(wakeup.observation["observation_event_id"])
-        loop = wakeup.suspended_loop if wakeup.mode == "resume_search" else None
+        loop = wakeup.suspended_loop if wakeup.mode in ("resume_search", "resume_assistant") else None
         self._memory_searches = loop.memory_search_count if loop is not None else 0
         self._accepted_ids = list(loop.accepted_action_ids) if loop is not None else []
         self._pending_memories = list(loop.pending_memories) if loop is not None else []
@@ -259,7 +259,14 @@ class AgentSandbox:
             final_state = self._apply_suspend(suspended)
             return self._build_outcome("suspended", final_state, updated_session, compaction_records)
         agent = self._state.agents[self._agent_id]
-        loop = agent.suspended_loop if _has_active_search(self._state, self._agent_id) else None
+        prev_loop = agent.suspended_loop
+        loop = (
+            prev_loop
+            if prev_loop is not None
+            and _has_active_suspension(self._state, self._agent_id)
+            and prev_loop.pending_tool_call_id in updated_session.pending_boundary_calls
+            else None
+        )
         cleared = agent.model_copy(update={"suspended_loop": loop, "pending_wake_reasons": []}, deep=True)
         snapped = self._observations.snapshot_decision_references(_put_agent(self._state, cleared), [self._agent_id])
         refreshed = snapped.agents[self._agent_id]
@@ -411,7 +418,7 @@ class AgentSandbox:
         changed, _ = settle_navigation(self._state, changed, self._context.catalog)
         self._drafts.extend(drafts)
         prior_obs = copy.deepcopy(self._baseline_obs)
-        boundary = inv.tool_name in (*START_TOOLS, SEARCH_TOOL, "continue_activity")
+        boundary = inv.tool_name in BOUNDARY_TOOLS
         changes = self._advance_layers(changed, update_delivered=not boundary)
         memories = self._record_operation(inv, (acc_id, res_id), prior_obs)
         return self._dispatch_result(inv.tool_name, result, changes, memories)
@@ -435,8 +442,8 @@ class AgentSandbox:
                          memories: tuple[dict[str, Any], ...]) -> ToolDispatchResult:
         """@brief 将单条动作受理结果封装为供循环层消费的 ToolDispatchResult，严禁将 activity_id 混入工具消息载荷。"""
         pub = public_result(result.model_dump(mode="json"), self._context.inputs, {})
-        suspended = tool_name == SEARCH_TOOL
-        terminal = suspended or tool_name in START_TOOLS or tool_name == "continue_activity"
+        suspended = tool_name in (SEARCH_TOOL, ASSISTANT_TOOL)
+        terminal = tool_name in BOUNDARY_TOOLS
         payload: dict[str, Any] = {"ok": True, "result": pub, "changes": changes, "events": []}
         return ToolDispatchResult(
             accepted=True, terminal_exit=terminal, suspended=suspended,
@@ -497,12 +504,12 @@ class AgentSandbox:
         return diff
 
     def _apply_suspend(self, suspended: SuspendedLoopState) -> WorldState:
-        """@brief 核验挂起搜索活动处于进行中并把挂起上下文写入沙盒人物副本。"""
+        """@brief 核验挂起搜索或个人助手活动处于进行中并把挂起上下文写入沙盒人物副本。"""
         act = self._state.activities.get(suspended.activity_id)
-        if (act is None or act.agent_id != self._agent_id or act.kind != ActivityKind.SEARCH
-                or act.status != ActivityStatus.ACTIVE):
-            _LOGGER.error("Suspend requested without active search activity %s", suspended.activity_id)
-            raise ProtocolError("Suspended loop requires an active search activity")
+        expected = ActivityKind.SEARCH if suspended.kind == "search" else ActivityKind.ASSISTANT
+        if act is None or act.agent_id != self._agent_id or act.kind != expected or act.status != ActivityStatus.ACTIVE:
+            _LOGGER.error("Suspend requested without active %s activity %s", suspended.kind, suspended.activity_id)
+            raise ProtocolError(f"Suspended loop requires an active {suspended.kind} activity")
         agent = self._state.agents[self._agent_id].model_copy(update={"suspended_loop": suspended}, deep=True)
         snapped = self._observations.snapshot_decision_references(_put_agent(self._state, agent), [self._agent_id])
         refreshed = snapped.agents[self._agent_id]
@@ -538,6 +545,10 @@ def execute_invocation(
     """@brief 执行单条已解析调用并登记动作账本与受理/结果/回调证据，供沙盒与重放共用。"""
     if inv.tool_name == SEARCH_TOOL:
         changed, result = start_search(context, state, inv)
+        changed, tail = _finalize_invocation(context, actions, changed, (inv, result, event_ids))
+        return changed, result, tail
+    if inv.tool_name == ASSISTANT_TOOL:
+        changed, result = actions._ask_assistant(state, inv)
         changed, tail = _finalize_invocation(context, actions, changed, (inv, result, event_ids))
         return changed, result, tail
     if inv.tool_name in START_TOOLS:
@@ -701,10 +712,12 @@ def _matches_lookup_keyword(catalog: Any, row: dict[str, Any], target: dict[str,
     return any(needle in value.casefold() for value in fields if value)
 
 
-def _has_active_search(state: WorldState, agent_id: int) -> bool:
-    """@brief 判断人物当前是否存在尚未结束或取消的进行中搜索活动。"""
+def _has_active_suspension(state: WorldState, agent_id: int) -> bool:
+    """@brief 判断人物当前是否存在尚未结束或取消的进行中搜索或个人助手活动。"""
     return any(
-        act.agent_id == agent_id and act.kind == ActivityKind.SEARCH and act.status == ActivityStatus.ACTIVE
+        act.agent_id == agent_id
+        and act.kind in (ActivityKind.SEARCH, ActivityKind.ASSISTANT)
+        and act.status == ActivityStatus.ACTIVE
         for act in state.activities.values()
     )
 

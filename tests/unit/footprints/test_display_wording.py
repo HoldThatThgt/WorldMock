@@ -117,6 +117,39 @@ def test_search_activity_phrase_formats_query_and_optional_app_and_rejects_missi
     assert expected in [record.getMessage() for record in caplog.records if record.levelno == logging.ERROR]
 
 
+def test_assistant_activity_phrase_formats_summary_and_rejects_missing_app_or_blank_prompt(caplog):
+    """个人助手活动按 app 名与清洗/截断后的提问摘要生成「咨询…：…」，未登记 app 或空白提问抛 IntegrityError 并记日志。"""
+    base = sample_display_names()
+    names = type(base)(
+        apps={**base.apps, "chatgpt": "ChatGPT"},
+        contents=base.contents,
+        locations=base.locations,
+        goods=base.goods,
+        travel_methods=base.travel_methods,
+    )
+    normal = {"kind": "assistant", "location_id": "home",
+              "data": {"action": "assistant", "app_id": "chatgpt", "prompt": "  今晚吃什么\n好|推荐一下  "}}
+    assert activity_phrase(names, normal, [None], {}) == "咨询ChatGPT：今晚吃什么 好｜推荐一下"
+    long_prompt = {"kind": "assistant", "location_id": "home",
+                   "data": {"action": "assistant", "app_id": "chatgpt", "prompt": "问" * 25}}
+    assert activity_phrase(names, long_prompt, [None], {}) == "咨询ChatGPT：" + "问" * 24 + "…"
+
+    unknown_app = {"kind": "assistant", "location_id": "home",
+                   "data": {"action": "assistant", "app_id": "ghost-ai", "prompt": "你好"}}
+    expected_app = "Displayed object is not registered in the frozen environment: app ghost-ai"
+    with caplog.at_level(logging.ERROR), pytest.raises(IntegrityError, match=f"^{re.escape(expected_app)}$"):
+        activity_phrase(names, unknown_app, [None], {})
+    assert expected_app in [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
+
+    for bad_prompt in ("", "   \n\t ", None):
+        caplog.clear()
+        bad_snap = {"kind": "assistant", "location_id": "home",
+                    "data": {"action": "assistant", "app_id": "chatgpt", "prompt": bad_prompt}}
+        with caplog.at_level(logging.ERROR), pytest.raises(IntegrityError, match="^Assistant activity lacks prompt$"):
+            activity_phrase(names, bad_snap, [None], {})
+        assert "Assistant activity lacks prompt" in [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
+
+
 def test_frozen_rows_outside_the_current_row_models_are_refused(tmp_path):
     """摘要与字节数都对得上的冻结目录里，app 目录一行多一个字段：照登记时的行模型失败，原因带文件名与行号；
     同一份目录不改时读出的名称等于样例环境建出的名称。"""

@@ -162,7 +162,7 @@ def test_search_validation_and_complete_searches_attribute_app_and_release_slot(
     # 恢复后同日继续唤醒并归并到同一个 TodayEntry
     [wakeup] = engine.prepare_barrier((1,))
     assert wakeup.mode == "resume_search" and wakeup.wakeup_id == spec.origin_wakeup_id
-    assert wakeup.search_result_payload is not None and wakeup.search_result_payload["search"] == projected
+    assert wakeup.resume_result_payload is not None and wakeup.resume_result_payload["search"] == projected
     sandbox = engine.open_sandbox(wakeup)
     sandbox.dispatch_world_tool("start_main_activity", {"action": "sleep", "target": "60", "detail": None},
                                 f"{wakeup.wakeup_id}:action:0002")

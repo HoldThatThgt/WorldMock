@@ -46,7 +46,7 @@ flowchart LR
 ## 提示与工具
 
 人物在同一本地日内维持连续**日会话**（`DaySessionState`）：当日首次唤醒（`day_session is None`）由宿主基于 `AgentWakeupInput` 构造初始消息序列 `[system, init_user]`，其中 `system` 是整日恒定不变的 `系统层`（固化于 `DaySessionState.system_prompt`），`init_user`（`messages[1]`）是由六层组成的 JSON 数组，次序固定为人设层、记忆层、待办层、工具层、环境层、进度层，即 [prompt_schemas.py](../../src/worldmock/agents/prompt/prompt_schemas.py) 的 `USER_LAYER_NAMES`。
-同日后续唤醒与搜索恢复复用已有 `DaySessionState.messages` 前缀，仅在末尾按 `pending_boundary_calls` 顺序追加配对 `role: "tool"` 差量消息，全天除 `messages[1]` 之外**严禁插入第二条 `role: "user"` 消息**，直到底层触发**日内 Compaction** 重建 `messages[1]` 或跨本地午夜执行**跨日重置**（`day_session = None`）。
+同日后续唤醒以及搜索或个人助手恢复复用已有 `DaySessionState.messages` 前缀，仅在末尾按 `pending_boundary_calls` 顺序追加配对 `role: "tool"` 差量消息，全天除 `messages[1]` 之外**严禁插入第二条 `role: "user"` 消息**，直到底层触发**日内 Compaction** 重建 `messages[1]` 或跨本地午夜执行**跨日重置**（`day_session = None`）。
 `USER_LAYER_NAMES` 让整次运行与整日不变的部分在前、随时间推进变化的部分在后：
 
 | 层 | 什么时候变 |
@@ -61,13 +61,20 @@ flowchart LR
 容量浓缩仅在日内首次唤醒或日内 Compaction 重建 `messages[1]` 后仍超 `0.85 * context_window` 时缩减进度层，人设层、记忆层、待办层、工具层与环境层不浓缩，记忆层的形状见「进度、待办与记忆」的「记忆层的形状与上限」。
 
 地点行只显示 `location_id` 与 `name` 的私有绑定，不显示地点类型；核心常驻工具层展示完整显示名和目标固有可行动作（全局槽位、睡眠、在途与待收尾约束由顶层 `工具层.gate` 统一声明）。
-功能 app 不成为人物可选择对象；没有登记内容的内容 app 不是可打开的目标，只出现在 `callable_index.prefer_apps` 里。导航、下单与支付 app 的前台区间和通知不进入本人记忆；下单用的 app 写在购买结果的 `channel` 里，搜索结果的详情写在 `details.search` 里。
+功能 app 不成为人物可选择对象；没有登记内容的内容 app 不是可打开的目标，只出现在 `callable_index.prefer_apps` 里；个人助手 app 不进入 `targets` 或 `prefer_apps`，只在启用个人助手时列于 `callable_index.assistant_apps`。导航、下单与支付 app 的前台区间和通知不进入本人记忆；下单用的 app 写在购买结果的 `channel` 里，搜索结果的详情写在 `details.search` 里，个人助手咨询结果的详情写在 `details.assistant` 里。
 
-主活动循环的原生工具共十一个，全部请求参数、槽位与受理规则分别归[模拟引擎](04-simulation-engine.md)与 [requests.py](../../src/worldmock/state/interaction/requests.py)：
+主活动循环的原生工具面由冻结目录开关 `has_assistant = bool(catalog.assistant_app_ids)` 在单次运行全生命周期恒定控制（无个人助手应用时保持零侵入隐藏模式 `11` 个工具，已登记个人助手应用时启用 `12` 个工具），全部请求参数、槽位与受理规则分别归[模拟引擎](04-simulation-engine.md)与 [requests.py](../../src/worldmock/state/interaction/requests.py)：
+
+| 受控位置 | `has_assistant = False`（隐藏模式） | `has_assistant = True`（启用模式） |
+| --- | --- | --- |
+| 主循环原生工具集 | 恒定下发原有 `11` 个工具（排除 `ask_assistant`） | 恒定下发 `12` 个工具（在 `search_world` 后加入 `ask_assistant`） |
+| 主循环系统层（`life_system_layer`） | 返回原有 `22` 条规则 | 追加个人助手规则 `ASSISTANT_SYSTEM_RULE`（共 `23` 条） |
+| `工具层.callable_index` | 仅输出 `{"goods": [...], "prefer_apps": [...]}`，完全省略 `"assistant_apps"` 键 | 输出 `{"goods": [...], "prefer_apps": [...], "assistant_apps": [{"app": app.name, "session": "未开启对话" \| "已聊 N 轮"}, ...]}` |
+| `ModelIdentity` 指纹键集 | `{"action", "search"}` | `{"action", "search", "assistant"}` |
 
 | 工具分组 | 数量 | 成员 |
 | --- | --- | --- |
-| 边界退出工具（`BOUNDARY_TOOLS`） | 四个 | `start_main_activity`、`start_side_activity`（仅 `purchase` 与 `interact`）、`search_world`、`continue_activity` |
+| 边界退出工具（`BOUNDARY_TOOLS`） | 四个（隐藏模式）或五个（启用模式） | `start_main_activity`、`start_side_activity`（仅 `purchase` 与 `interact`）、`search_world`、条件启用的 `ask_assistant`、`continue_activity` |
 | 控制与计划工具（`CONTROL_TOOLS`） | 四个 | `report_status`、`pause_activity`、`conclude_activity`、`revise_day_plan` |
 | 只读查询工具（`QUERY_TOOLS`） | 三个 | `recall_task_summary`、`search_memory`、`lookup_targets` |
 
@@ -79,24 +86,25 @@ flowchart LR
 | --- | --- | --- |
 | 只读查询或控制工具 | 一个或多个只读工具（可混用 `recall_task_summary`、`search_memory`、`lookup_targets`），或单个零耗时控制工具 | 沙盒求值后写回配对 `tool` 消息，留在当前 `AgentLoop` 继续推理 |
 | `continue_activity` | 恰好一个 `continue_activity` 调用 | 校验无待收尾且存在进行中活动；受理后退出本次唤醒并记录 `pending_boundary_calls`，被拒时写回 `tool` 消息纠偏 |
-| `search_world` | 恰好一个 `search_world` 调用 | 沙盒在副槽位分配 `ActivityKind.SEARCH`、保存 `SuspendedLoopState` 与 `pending_boundary_calls` 并挂起退出 |
+| `search_world` | 恰好一个 `search_world` 调用 | 沙盒在副槽位分配 `ActivityKind.SEARCH`、保存 `SuspendedLoopState(kind="search")` 与 `pending_boundary_calls` 并挂起退出；被拒时写回 `tool` 消息纠偏 |
+| `ask_assistant` | 恰好一个 `ask_assistant` 调用（仅启用模式存在） | 沙盒在副槽位分配 `ActivityKind.ASSISTANT`、维护或新建会话头、保存 `SuspendedLoopState(kind="assistant")` 与 `pending_boundary_calls` 并挂起退出；被拒时写回 `tool` 消息纠偏 |
 | 一个持续开始请求 | 恰好一个 `start_main_activity` 或 `start_side_activity` | 沙盒受理后退出本次唤醒并记录 `pending_boundary_calls`；被拒时写回拒绝结果与差量留在循环内纠偏 |
 | 开始组 | 恰好两个调用：`start_main_activity` 与 `start_side_activity` 各一个，先后不限 | 沙盒整组核验；全部受理则退出本次唤醒并按序记录两个 `pending_boundary_calls`，任一被拒则留循环纠偏 |
 
-同一个开始工具两次、多个 `search_world` 或 `continue_activity`、`continue_activity` 与其他任何工具混发、开始工具与控制/只读/`search_world` 混发都不合法。
+同一个开始工具两次、多个 `search_world`、`ask_assistant` 或 `continue_activity`、`continue_activity` 或 `ask_assistant` 与其他任何工具混发、开始工具与控制/只读/`search_world` 混发都不合法。
 两条开始调用各自校验参数和名称，全部问题合并成一次纠偏；全部通过后按回复中的先后依次登记，
 `action_id` 为 `{wakeup_id}:action:{序号:04d}`（环境只受理这个形式，见[模拟引擎](04-simulation-engine.md)「原子性与恢复」）。
-**全回合恒定工具与恒定思考**：所有决策回合（含最后一回合与截断重试回合）一律下发完全相同的十一个原生工具定义并保持 `allow_thinking and profile.thinking` 恒定不变，绝不在末轮或重试时删减工具或关闭思考，以维持网关前缀缓存逐字节命中。
+**全回合恒定工具与恒定思考**：单次运行内所有决策回合（含最后一回合与截断重试回合）一律下发完全相同的 `11` 个或 `12` 个原生工具定义并保持 `allow_thinking and profile.thinking` 恒定不变，绝不在末轮或重试时删减工具或关闭思考，以维持网关前缀缓存逐字节命中。
 原生 `tool_calls` 是唯一可执行模型输出（已彻底废除 `can_finish_idle` 纯文本空闲退出）。人物请求不提供运行种子、截止时间、凭据、付款 app 或系统参数。
 
-系统层用规则条目写明：各层写什么，进度层只写此刻还没了结的事；工具层顶层 `gate` 宣告当前主副槽位占用、是否睡眠、是否在途及待收尾活动清单，目标行仅反映自身固有条件，未直接列出的同城地点、内容 app 或门店商品可通过 `lookup_targets` 按需检索后按全名调用；记忆层按饮食、工作、生活三类记已经过去的事，「今天」按单次唤醒会话（`wakeup_id`）归并，提交后经工具消息差量增量交付或从下一次唤醒起可见，「核验」是环境确认的经过，「自述」是人物当时写下的话，五种前缀分别是收尾或暂停的总结、report_status 的进展、看法、想记住的事和回复正文，每条至多 120 字、写不下的地方以「…」结尾；过了零点每类当天的条目整理成一段回顾，「近三天」的饮食和生活取最近三天、工作取最近三个有工作的日子，回顾像日记，只记要紧的事和当时的感受，可能记错或漏记，是回忆而不是核验事实，「未整理」只说明那天这一类没整理出回顾；日子以零点为界，一件事在哪天结束就记在哪天；更早的事和今天条目的全文经 `search_memory` 按类别、时间和可选关键词去查，按名称回看任务或活动的进展用 `recall_task_summary`，每次唤醒至多查三次记忆；拿不准时可以先看记忆再定，记忆只说明过去发生了什么、人物当时怎么想，不替人物决定，照旧、重复还是换一换都可以；每次唤醒内控制动作和查询结果直接回传当前对话继续思考，不再需要其他操作且已有进行中活动时调用 `continue_activity` 显式续行退出（或调用开始/`search_world` 边界工具结束唤醒），什么时候时钟停着、醒着时什么事会再唤醒人物；`start_main_activity`、`start_side_activity`、`search_world`、`continue_activity` 与 `lookup_targets` 各自填什么，`prefer` 照工具层 `prefer_apps` 列出的名称写；名称要写完整，`prefer` 只是意向、写得不准不返回候选；在地点做哪件事由人物点名；内容 app 打开后自动连续放，人物结束它才停，找不到能接的内容时这次使用停下、等人物收尾；用内容 app 只是看，买东西只有购买，想按口味、预算或位置找商品与同城地点用 `search_world`（占副槽位几分钟后以真实报价和同城信息恢复当前对话继续下单或出发）；主槽位与副槽位各自放什么；睡眠怎样写；出发前要先结束什么；活动怎样收尾，搜索到期自动结算并腾出副槽位；在地点做的事结束就算做完，只有暂停保留进度；暂停的活动怎样恢复；进度层的结果和「今天」里的核验是核验事实，自己写的总结、正文，记忆层的自述和回顾都只是想法和回忆，不改变世界事实，也不缩小人物此刻能做的事，想法变了就照现在的想法选；解饿只有两种办法，系列哪一集供一餐写在单元行的 `note` 或进行中活动的 `state` 里；今日计划是人物给自己定的打算，环境不判定完成与否，计划里有在工具层和拒绝原因中都看不到做法的事时，人物用 `revise_day_plan` 去掉它或改成做得到的；`available` 为 `true` 的动作在 `gate` 放行时单独提交一定受理，重复与先后环境不另加限制；个人事务只用于要买到或领取的商品，通话、家务之类没有商品的打算不记；正文写了就作为这次唤醒的自述，从下一次唤醒起记在记忆层「今天」里；日会话在同一本地日内跨唤醒保留连续消息前缀并以配对工具消息增量推进，达到触发阈值时执行日内 Compaction、跨越零点时重置为新日会话。规则文字只在系统层写一次，逐字原文只在代码里；工具说明只写用途与参数格式。
+系统层用规则条目写明：各层写什么，进度层只写此刻还没了结的事；工具层顶层 `gate` 宣告当前主副槽位占用、是否睡眠、是否在途及待收尾活动清单，目标行仅反映自身固有条件，未直接列出的同城地点、内容 app 或门店商品可通过 `lookup_targets` 按需检索后按全名调用；记忆层按饮食、工作、生活三类记已经过去的事，「今天」按单次唤醒会话（`wakeup_id`）归并，提交后经工具消息差量增量交付或从下一次唤醒起可见，「核验」是环境确认的经过，「自述」是人物当时写下的话，五种前缀分别是收尾或暂停的总结、report_status 的进展、看法、想记住的事和回复正文，每条至多 120 字、写不下的地方以「…」结尾；过了零点每类当天的条目整理成一段回顾，「近三天」的饮食和生活取最近三天、工作取最近三个有工作的日子，回顾像日记，只记要紧的事和当时的感受，可能记错或漏记，是回忆而不是核验事实，「未整理」只说明那天这一类没整理出回顾；日子以零点为界，一件事在哪天结束就记在哪天；更早的事和今天条目的全文经 `search_memory` 按类别、时间和可选关键词去查，按名称回看任务或活动的进展用 `recall_task_summary`，每次唤醒至多查三次记忆；拿不准时可以先看记忆再定，记忆只说明过去发生了什么、人物当时怎么想，不替人物决定，照旧、重复还是换一换都可以；每次唤醒内控制动作和查询结果直接回传当前对话继续思考，不再需要其他操作且已有进行中活动时调用 `continue_activity` 显式续行退出（或调用开始、`search_world`、`ask_assistant` 边界工具结束唤醒），什么时候时钟停着、醒着时什么事会再唤醒人物；`start_main_activity`、`start_side_activity`、`search_world`、`continue_activity` 与 `lookup_targets` 各自填什么，`prefer` 照工具层 `prefer_apps` 列出的名称写；启用个人助手时末尾追加 `ASSISTANT_SYSTEM_RULE`，说明想结合个人情况商量安排、复盘开销作息或请参谋挑商品和去处时单独调用 `ask_assistant(app, prompt, new_chat)`（`app` 照 `callable_index.assistant_apps` 写完整名称，追问写 `new_chat = false`、换新话题写 `true`；占副槽位 `1` 到 `4` 分钟，停留与在途都可调用且不阻断出发，答完自动收尾并带回解答与核验过的 `goods_rows`、`place_rows` 恢复同一对话，各应用对话历史跨唤醒与跨零点保留，不会代为下单、出行或改计划）；名称要写完整，`prefer` 只是意向、写得不准不返回候选；在地点做哪件事由人物点名；内容 app 打开后自动连续放，人物结束它才停，找不到能接的内容时这次使用停下、等人物收尾；用内容 app 只是看，买东西只有购买，想按口味、预算或位置找商品与同城地点用 `search_world`（占副槽位几分钟后以真实报价和同城信息恢复当前对话继续下单或出发）；主槽位与副槽位各自放什么；睡眠怎样写；出发前要先结束什么；活动怎样收尾，搜索与个人助手到期自动结算并腾出副槽位；在地点做的事结束就算做完，只有暂停保留进度；暂停的活动怎样恢复；进度层的结果和「今天」里的核验是核验事实，自己写的总结、正文，记忆层的自述和回顾都只是想法和回忆，不改变世界事实，也不缩小人物此刻能做的事，想法变了就照现在的想法选；解饿只有两种办法，系列哪一集供一餐写在单元行的 `note` 或进行中活动的 `state` 里；今日计划是人物给自己定的打算，环境不判定完成与否，计划里有在工具层和拒绝原因中都看不到做法的事时，人物用 `revise_day_plan` 去掉它或改成做得到的；`available` 为 `true` 的动作在 `gate` 放行时单独提交一定受理，重复与先后环境不另加限制；个人事务只用于要买到或领取的商品，通话、家务之类没有商品的打算不记；正文写了就作为这次唤醒的自述，从下一次唤醒起记在记忆层「今天」里；日会话在同一本地日内跨唤醒保留连续消息前缀并以配对工具消息增量推进，达到触发阈值时执行日内 Compaction、跨越零点时重置为新日会话。规则文字只在系统层写一次，逐字原文只在代码里；工具说明只写用途与参数格式。
 讲睡眠的条目写明分钟数的范围、就在当前地点睡且地点须能睡、睡着后到写的时长才再唤醒人物、
 提醒推送和送达都不叫醒、过去一天睡得太少时可能再多睡二十分钟到一小时，以及 sleep 行的 `note` 只供参考。
 人物看不到睡过头的门槛、概率和抽取结果。
 讲唤醒怎样结束的条目接着写明时间与再次唤醒：同一次唤醒内的控制动作与查记忆直接回到当前对话继续思考；没有进行中的活动而同刻唤醒时世界时钟停着，
 等待外卖或某个钟点的空当里，人物照常选此刻可做的事，例如工具层里能用的内容 app，没有「等待」这种活动。
 醒着时会再唤醒人物的事，按[模拟引擎](04-simulation-engine.md)「唤醒、日计划与个人事务」唤醒表里醒着时能命中的行逐一写成人话：
-`planned_end` 是手上的事或搜索做完了，`delivery_arrival` 是买的东西送到或快递到站能领，`reminder_due` 是提醒到点，`app_push` 是有 app 推送，
+`planned_end` 是手上的事、搜索或个人助手咨询做完了，`delivery_arrival` 是买的东西送到或快递到站能领，`reminder_due` 是提醒到点，`app_push` 是有 app 推送，
 `felt_band_change` 是身体感觉变了，`duty_boundary` 是到了上下班时刻或写明的休息时段开始、结束，
 `progress_report_due` 与 `reconsideration_interval` 合成一件事做得久时中途隔一阵也唤醒一次；
 `no_active_activity` 与 `rejection_feedback` 由同刻再唤醒那一句表达，`session_open` 由讲睡眠的条目表达；这些唤醒不打断正在进行的活动。
@@ -104,7 +112,7 @@ flowchart LR
 
 人设层只由人物卡片构建，键依次是 `layer`、`identity`、`rhythm`、`habits`、`tastes`、`coping`、`relationships`；`relationships` 按卡片顺序每人一行，键依次是 `person`（姓名或称谓）、`role`、`closeness`（很亲近、较亲近、一般、疏远之一）、`channels`，卡片以外的人不进人设层。人设层不含人物在运行中写下的任何东西，同一次运行里该人物每次唤醒请求的人设层逐字节相同。收尾写下的关系看法与偏好（conclude_activity 逐项的 `views`）不进人设层：当天以「看法·对象：」写在那次唤醒的记忆层「今天」条目里，过了零点只出现在回顾里；经 search_memory 查到的往日是回顾，只有按日期查到某一类「未整理」的那一天时，退回的原始条目里还有当时的「看法·对象：」；不另存带日期的看法列表。环境照旧从成功的收尾算出观察私有证据 `persona_views`，形状 `{relationships: [{person, view}], preferences: [{subject, preference, noted_on}]}`，同一对象取最后一条；它作为观察分件存储并随导出保留，不进任何提示层。宿主只读其中 `relationships` 的人物：这些人物与卡片关系名合起来是已知人物，收尾的 relationship 看法只能写已知人物，写别的名字按 `SUBJECT_NOT_KNOWN` 纠错。
 
-提示指纹 `prompt_sha256s`（运行清单 `model_identity` 的一项，包含 `"action"` 与 `"search"`）分别摘要主唤醒系统层加七层 Schema（`LAYER_SCHEMAS`）与搜索子会话提示词。
+提示指纹 `prompt_sha256s`（运行清单 `model_identity` 的一项，隐藏模式含 `"action"` 与 `"search"`，启用个人助手时另含 `"assistant"`）分别摘要主唤醒系统层加七层 Schema（`life_prompt_sha256(has_assistant)`）、搜索子会话提示词与个人助手子会话提示词。
 
 工具层顶层新增必填字段 `gate`（**顶层门禁**），在 `TOOL_LAYER_SCHEMA` 与 `COMPACT_TOOL_LAYER_SCHEMA` 中作为封闭对象存在（`compact_tool_layer` 按 `("layer", "gate", "groups", "callable_index")` 键序返回，`expand_tool_layer` 按 `("layer", "gate", "targets", "callable_index")` 键序返回，无损深拷贝 `gate`）：
 
@@ -132,7 +140,7 @@ flowchart LR
 人物停留在某个地点时，该地点的目标行下为每个内容单元列一条 interact 行（凭状态而未开放、或 `repeatable: false` 且已完整做完一轮的单元除外，见下文「在地点做的一件事」表），完整列出，不截断，按单元键升序；
 地点标了 `sleepable` 时 sleep 行排在其后（商业住宿地点若声明了 `sleep_consumes_state`，当前不在 `lodging_stays` 有效入住期内且状态不足时，该行标为 `available: false` 并给出购买对应房晚商品的拒绝原因）。人在路上时不列任何地点的 interact 行，其他地点只列出行；没有单元的地点没有 interact 行。
 
-**废除商品轮转窗口与常驻筛选**：已彻底移除每轮 20 项 `product:purchase` 商品滚动窗口；默认核心常驻工具层不主动列出静态 `product` 项，仅保留在 `DaySessionState.loaded_target_keys` 中通过 `lookup_targets` 显式检索过的商品（`("product", object_id)`）与 `callable_index` 汇总计数（检索及预览仍限定当前城市门店在售店铺商品，其中即时电子商品 `instant: true` 的 `note` 显示「运费0元，付款即收货」）。内容 app 仅保留当前具备有效内容或含置顶推送（`pinned_push_content(...) is not None`）的应用，或位于 `loaded_target_keys` 中的应用（`("app", object_id)`）；其余停用或无内容可播的应用不占常驻篇幅。工具层另有 `callable_index`，两个键：`goods` 是当前城市有门店售卖的店铺商品品类计数行（线上商品与同城搜索交由 `lookup_targets` 或 `search_world` 检索），`prefer_apps` 是全部下单 app 的完整名称，按 `app_id` 升序；`prefer_apps` 只取决于冻结目录，整次运行不变，不按此刻营业与否筛选，不截断，不参加目标行分组，容量浓缩不删它；没有下单 app 的环境里是空数组。工具层没有搜索的动作行，搜索能力通过原生工具 `search_world` 提供，按需目录检索通过零耗时只读工具 `lookup_targets` 提供。
+**废除商品轮转窗口与常驻筛选**：已彻底移除每轮 20 项 `product:purchase` 商品滚动窗口；默认核心常驻工具层不主动列出静态 `product` 项，仅保留在 `DaySessionState.loaded_target_keys` 中通过 `lookup_targets` 显式检索过的商品（`("product", object_id)`）与 `callable_index` 汇总计数（检索及预览仍限定当前城市门店在售店铺商品，其中即时电子商品 `instant: true` 的 `note` 显示「运费0元，付款即收货」）。内容 app 仅保留当前具备有效内容或含置顶推送（`pinned_push_content(...) is not None`）的应用，或位于 `loaded_target_keys` 中的应用（`("app", object_id)`）；其余停用或无内容可播的应用不占常驻篇幅。工具层另有 `callable_index`：`goods` 是当前城市有门店售卖的店铺商品品类计数行（线上商品与同城搜索交由 `lookup_targets`、`search_world` 或 `ask_assistant` 检索），`prefer_apps` 是全部下单 app 的完整名称（按 `app_id` 升序，只取决于冻结目录、整次运行不变，没有下单 app 时为空数组）；当 `has_assistant` 为真时，`callable_index` 另含 `assistant_apps`，按 `catalog.assistant_app_ids` 顺序为每个个人助手 app 输出 `{"app": app.name, "session": "未开启对话" | "已聊 N 轮"}`（无会话记录或 `turn_count == 0` 时写 `"未开启对话"`，否则按累计 `turn_count` 写 `"已聊 N 轮"`；`has_assistant` 为假时完全省略 `assistant_apps` 键）。`callable_index` 不截断、不参加目标行分组，容量浓缩不删它。工具层没有搜索与个人助手的动作行，搜索、个人助手咨询与按需目录检索分别通过原生工具 `search_world`、`ask_assistant` 与 `lookup_targets` 提供。
 
 | 动作行 | `detail` | `duration` | `note` |
 | --- | --- | --- | --- |
@@ -190,15 +198,15 @@ conclude_activity 一行不受影响；做完这一集还会接下一集时 `rea
 系统层不为前提新增句子，`available` 为 `false` 的动作仍可提交，会按 `reason` 拒绝。
 
 在日会话连续上下文中，唤醒**内部**只读查询（`recall_task_summary`、`search_memory`、`lookup_targets`）直接写回紧凑 JSON 工具消息；唤醒内部控制动作或业务拒绝经沙盒求值后，把 `{"ok": true, "result": ..., "changes": ...}`（可选附 `"events": []`）写入该调用的 `tool` 消息继续下一回合。
-在**跨唤醒边界**（`mode == "regular"` 且 `day_session` 非 `None`）与**搜索恢复边界**（`mode == "resume_search"`）时，`BarrierMerger` 基于 `day_session.last_observed_layers` 与当前观察计算 `boundary_delta_payload` 或 `search_result_payload`，由 `_WakeupRunner` 按 `day_session.pending_boundary_calls` 顺序追加配对 `role: "tool"` 消息（若上次以 `start_main_activity` + `start_side_activity` 成组退出、`len(pending_boundary_calls) == 2`，前一条仅携带 `{"ok": true, "result": {"status": "settled", "observed_at": observed_at}}`，最后一条携带完整差量载荷，避免重复发送环境差量）：
-- **跨唤醒与搜索恢复载荷形状**：`{"ok": true, "result": ..., "boundary": {"observed_at": ..., "wake_reasons": [...], "events": [...]}, "changes": {...}}`（`resume_search` 另附 `"search": search_details(...)`）；其中所有面向模型的 `tool` 载荷一律经 `render_tool_content`（主循环传入带观察黑名单校验的 `render_layer_json`）渲染，严禁出现 `activity_id` 或 [narration.py](../../src/worldmock/agents/prompt/narration.py) `FORBIDDEN_OBSERVATION_KEYS` 中的任何键（`SearchSessionRunner` 保留无观察黑名单的紧凑 JSON 序列化以使用 `goods_id` 与 `location_id`）。
+在**跨唤醒边界**（`mode == "regular"` 且 `day_session` 非 `None`）以及**搜索或个人助手恢复边界**（`mode in ("resume_search", "resume_assistant")`）时，`BarrierMerger` 基于 `day_session.last_observed_layers` 与当前观察计算 `boundary_delta_payload` 或 `resume_result_payload`，由 `_WakeupRunner` 按 `day_session.pending_boundary_calls` 顺序追加配对 `role: "tool"` 消息（若上次以 `start_main_activity` + `start_side_activity` 成组退出、`len(pending_boundary_calls) == 2`，前一条仅携带 `{"ok": true, "result": {"status": "settled", "observed_at": observed_at}}`，最后一条携带完整差量载荷，避免重复发送环境差量）：
+- **跨唤醒与挂起恢复载荷形状**：`{"ok": true, "result": ..., "boundary": {"observed_at": ..., "wake_reasons": [...], "events": [...]}, "changes": {...}}`（`resume_search` 另附 `"search": search_details(...)`，`resume_assistant` 另附 `"assistant": assistant_details(...)`）；其中所有面向主循环模型的 `tool` 载荷一律经 `render_tool_content`（传入带观察黑名单校验的 `render_layer_json`）渲染，严禁出现 `activity_id` 或 [narration.py](../../src/worldmock/agents/prompt/narration.py) `FORBIDDEN_OBSERVATION_KEYS` 中的任何键（`SearchSessionRunner` 与 `AssistantSessionRunner` 的工具返回使用无观察黑名单的紧凑 JSON 序列化以传递 `goods_id` 与 `location_id`，而 `AssistantSessionRunner` 首条用户消息仍经 `render_layer_json` 脱敏校验）。
 - **`ObservationBuilder.layer_changes(before, after)` 精细子键级差量**：内部观察键 `("environment_layer", "memory_layer", "todo_layer", "progress_layer", "tool_layer")` 映射为公开层键 `("环境层", "记忆层", "待办层", "进度层", "工具层")`，全等层完全省略：
   - `环境层`：逐键比对 `("observed_at", "body", "location", "weather", "duty", "tomorrow")`，`body` 仅含发生分级变化的体感子键（`appetite`、`sleepiness`、`relaxation`、`social`）；
-  - `记忆层`：逐键比对 `可查`、`近三天` 与 `今天`（严格前缀追加输出 `今天_append`，同日搜索恢复尾部覆写且公共前缀 `k > 0` 输出 `今天_tail: {"from_index": k, "entries": ...}`，其余输出 `今天`）；
+  - `记忆层`：逐键比对 `可查`、`近三天` 与 `今天`（严格前缀追加输出 `今天_append`，同日搜索或个人助手恢复尾部覆写且公共前缀 `k > 0` 输出 `今天_tail: {"from_index": k, "entries": ...}`，其余输出 `今天`）；
   - `待办层`：逐键比对 `("paused_activities", "errands", "orders", "day_plan")`；
   - `进度层`：逐键比对 `("session_started_at", "events", "rejected_today")`，`events` 与 `rejected_today` 满足严格前缀追加时分别输出 `events_append` 与 `rejected_today_append`；
   - `工具层`：单独比对 `gate` 与 `callable_index`，对 `targets` 按 `(kind, name)` 唯一标识计算 `group_deltas = {"added": [...], "updated": [...], "removed": [{"kind": ..., "name": ...}]}` 并显式调用 `tool_groups.compact` 压缩 `added` 与 `updated`、省去空列表键。
-若 `search_world` 跨越本地零点在 `D+1` 完成恢复（此时 `day_session` 已被重置为 `None`），则以当日纯净 `[system, init_user]` 启动新日会话（`进度层` 已直接包含本次完成的搜索结果），不追加孤立的 `role: "tool"` 消息。在唤醒最后回合挂起并同日恢复时，授予至少一次非挂起的恢复机会。
+若 `search_world` 或 `ask_assistant` 跨越本地零点在 `D+1` 完成恢复（此时 `day_session` 已被重置为 `None`），则以当日纯净 `[system, init_user]` 启动新日会话（`进度层` 已直接包含本次完成的搜索或个人助手结果），不追加孤立的 `role: "tool"` 消息。在唤醒最后回合挂起并同日恢复时，授予至少一次非挂起的恢复机会。
 
 <a name="agent-环境层-duty"></a>
 ### 环境层
@@ -262,7 +270,7 @@ conclude_activity 一行不受影响；做完这一集还会接下一集时 `rea
 
 ## 进度、待办与记忆
 
-进度层写此刻还没了结的事：占槽位的本人活动（进行中或待收尾）、上次唤醒之后新到的结果与消息、这段停留或路程里做完的搜索与结构化结果，
+进度层写此刻还没了结的事：占槽位的本人活动（进行中或待收尾）、上次唤醒之后新到的结果与消息、这段停留或路程里做完的搜索与个人助手咨询及其结构化结果，
 以及今天被拒绝的请求。内容短语统一使用实际已消费与总时长，跨容器恢复读取共享进度。
 被拒的请求汇总在 `rejected_today`，每行是 `written`、`why`、`times`、`last`、`accepted_as`；`why` 逐字取那次拒绝的原因，至多 60 字。
 待办层写跨唤醒保留的事：暂停的活动、人物记下的个人事务、在途订单和今日计划；商品事务只按真实收到的数量累计。已经了结的事实、
@@ -277,10 +285,11 @@ conclude_activity 一行不受影响；做完这一集还会接下一集时 `rea
 | 用内容 app、在地点做事 | `planned`、`content`（开始的那一条内容） | `contents`，行多于三行时另有 `contents_omitted` |
 | 购买 | `planned`、`purchases`（报价，行里有 `channel`） | `purchases`（已付或取消，行里有 `channel`） |
 | 搜索 | `planned` | `search` |
+| 个人助手 | `planned` | `assistant` |
 | 出行 | `planned` | `arrival` |
 | 睡眠 | `planned` | 空 |
 
-进度层每条记录的结果明细 `result.details` 是闭合对象，键恰为 `purchases`、`planned`、`content`、`contents`、`contents_omitted`、`search`、`arrival`、`recall`、`reason`、`next_step`、`fix`、`items`、`outcome`、`resolved`、`notes`、`errands`，全部可选，没列出的键一律不合格。
+进度层每条记录的结果明细 `result.details` 是闭合对象，键恰为 `purchases`、`planned`、`content`、`contents`、`contents_omitted`、`search`、`assistant`、`arrival`、`recall`、`reason`、`next_step`、`fix`、`items`、`outcome`、`resolved`、`notes`、`errands`，全部可选，没列出的键一律不合格。
 购买的每行含 `product`、`quantity`、`channel`、`destination`、`expected_at`，以及 `price` 或 `paid` 之一。到店与外卖同时显示实际商铺的名称 `store` 和评分 `rating`（快递与即时电子商品不带 `store` 与 `rating`）；在途只显示下单预计时刻。
 `contents` 至多列三行，多出的行数写在 `contents_omitted`「还有 N 条没列」里。
 `content`、`contents` 的形状，`contents` 取哪几行、`contents_omitted` 何时写，见[模拟引擎](04-simulation-engine.md)「出行、内容与搜索」；`channel` 见[模拟引擎](04-simulation-engine.md)「购买、付款与收货」。
@@ -309,12 +318,17 @@ conclude_activity 一行不受影响；做完这一集还会接下一集时 `rea
 | `delivery_fee` | 金额短语，例如「5 元」「0 元」，或 `null` |
 | `expected_at` | 带时区的 ISO 8601 时刻，与购买明细的 `expected_at` 同一写法，快递行是到驿站的时刻；或 `null` |
 | `now` | 「可以下单」或「不可下单」 |
-| `reason` | 「不可下单」时是下面六句之一，「可以下单」时为 `null` |
+| `reason` | 「不可下单」时是下面固定文字之一，「可以下单」时为 `null` |
 
-六句不可下单的原因都是固定文字，花括号处填显示名：「这家店此刻已打烊」「你所在的{地点显示名}就卖这件商品，此刻购买只在所在地点到店完成，不从这家店送」「这家店没有上任何 app，要到店里买」「此刻没有营业的店卖这件商品」「上了这个 app、卖这件商品的店此刻都没有营业」「这个 app 里没有」。`search_world` 与 `LLM Search Session` 筛选店铺商品行时只列人物当前所在城市（`store.city_id == current_city`）的门店；`instant: true` 的线上商品显示「即时到账」行（`prompt_schemas.py` `_SEARCH_ROW` 的 `route` 枚举含 `"即时到账"`），`store` 为 `null`、运费写「0 元」。
+原地停留时不可下单的原因是下面六句之一，花括号处填显示名：「这家店此刻已打烊」「你所在的{地点显示名}就卖这件商品，此刻购买只在所在地点到店完成，不从这家店送」「这家店没有上任何 app，要到店里买」「此刻没有营业的店卖这件商品」「上了这个 app、卖这件商品的店此刻都没有营业」「这个 app 里没有」；出行在途经个人助手检索目的地城市实体门店商品时，另有两句在途原因：「当前在途，抵达目的地后可到店或外卖下单」「当前在途需抵达后下单，且目的地门店此刻未营业」。`search_world` 与 `LLM Search Session` 筛选店铺商品行时只列人物当前所在城市（`store.city_id == current_city`）的门店；`instant: true` 的线上商品显示「即时到账」行（`prompt_schemas.py` `_SEARCH_ROW` 的 `route` 枚举含 `"即时到账"`），`store` 为 `null`、运费写「0 元」。
 未完成的搜索形态（被 `conclude_activity` 提前取消或运行截止被截断）恰两个键：`app`，和 `state`「没有查完」，只在事件与导出里出现。进行中的第一条结果不写 `search`。
 搜索子会话怎样筛选候选与计算实时投影见[模拟引擎](04-simulation-engine.md)「出行、内容与搜索」，机器形式见[状态与序列化](09-io-formats.md)「世界、人物与活动」。
 结果作为带入记录留到这段停留结束；人物出发后这条记录离开进度层，记忆层「今天」仅保留搜索摘要一行，完整确定性结果进条目全文的「当时查到」，当天可用 `search_memory` 查「今天」。
+
+个人助手的第二条结果 `details.assistant`（由 `observation/layers/assistant_projection.py` 的 `assistant_details` 构造）同样区分做完与未完成两种形态：
+- **做完态（`_ASSISTANT_ANSWERED`）**：封闭对象，键依次为 `app`（个人助手应用完整显示名）、`thread_turn`（当前会话轮次号，`>= 1`）、`new_chat`（布尔值，是否开启新会话）、`reply`（个人助手自然语言解答正文）、`goods_rows`（经 `Fact Guard` 核验并按完成当刻实时世界状态投影的商品报价卡片列表，至多 10 项，字段同 `_SEARCH_ROW`）与 `place_rows`（经 `Fact Guard` 核验并按完成当刻投影的地点卡片列表，至多 10 项，字段同 `_PLACE_ROW`）；纯对话咨询不涉及具体商品或地点推荐时两个卡片列表均为空数组 `[]`。
+- **未完成态**：恰含 `app` 与 `state`「没有答完」两个键，只在提前取消或运行截止截断的事件与导出里出现；进行中的第一条结果不写 `assistant`。
+做完的个人助手记录保留在本段停留或本段路程的进度层带入记录中，切换会话（出发开启路上会话或到达开启新停留会话）后移出进度层；记忆层「今天」保留短句摘要，完整提问、回复与核验卡片写入条目全文的「当时咨询」。
 
 ### 进度层的下界与带入的记录
 
@@ -333,17 +347,18 @@ conclude_activity 一行不受影响；做完这一集还会接下一集时 `rea
 | 记忆事实：送达与到站、收货品质、个人事务办成 | `delivery`（来自 `delivery_arrival`）、`receipt`（来自带品质的 `goods_received`）、`errand_completed` | 来源事件人物可见，序号大于 `P_k` |
 | 非记忆世界记录：app 推送、回调提醒、余额减少、个人事务提醒 | `app_push`（只取真推送了的）、`callback_reminder`、`balance_decreased`、`errand_reminder`（来自 `errand_reminded`） | 来源事件人物可见，序号大于上一次唤醒的观察序号与 `B_D` 中较大的一个 |
 | 派生的计划提醒 | `plan_reminder` | 今日计划里已经提醒过、提醒时刻晚于上一次唤醒的时刻（没有上一次唤醒时不设下界）且不晚于此刻的目标，各一条 |
-| 开始请求的记录 | `tool_call` | `tool` 属于 `[*START_TOOLS, "search_world"]`，只取下文的带入记录 |
+| 开始请求的记录 | `tool_call` | `tool` 属于 `[*START_TOOLS, "search_world", "ask_assistant"]`，只取下文的带入记录 |
 
 非记忆世界记录以上一次唤醒的观察为界，所以上一次唤醒提交里产生的提醒与余额减少不会丢，出现在下一次唤醒里；序号不晚于那次观察的，上一次唤醒已经看到过。
-计划提醒以时刻为界：在同一刻重算观察（如搜索完成后恢复唤醒）时不再重复看到上一次观察已经看到的提醒；同一次唤醒内部通过 `AgentSandbox` 本地消息直接推进各零耗时回合，不重新从库里构造完整观察。
+计划提醒以时刻为界：在同一刻重算观察（如搜索或个人助手完成后恢复唤醒）时不再重复看到上一次观察已经看到的提醒；同一次唤醒内部通过 `AgentSandbox` 本地消息直接推进各零耗时回合，不重新从库里构造完整观察。
 
-带入的记录不看任何下界，活动跨过零点、跨过一段停留或一段路都照样在。带入记录分为两类：
+带入的记录不看任何下界，活动跨过零点、跨过一段停留或一段路都照样在。带入记录分为三类：
 
 | 带入类别 | 包含范围与条件 | 说明 |
 | --- | --- | --- |
-| 占槽位的本人活动 | 进行中或待收尾的活动各一条，不分种类 | 睡眠、出行、购买、搜索、在地点做事与用内容 app 都算 |
+| 占槽位的本人活动 | 进行中或待收尾的活动各一条，不分种类 | 睡眠、出行、购买、搜索、个人助手、在地点做事与用内容 app 都算 |
 | 本段停留内做完的本人搜索 | `ActivityKind.SEARCH` 且状态为 `completed`、结束不早于本段停留开始、终态结果的序号大于本段的 `session_lower`（来自 [session_bounds.py](../../src/worldmock/recording_engine/projections/activities/session_bounds.py)） | 人物出发前必先结束进行中搜索，出发后该记录离开进度层；提前取消或被截断的搜索不在其中 |
+| 本段停留或路程内做完的本人个人助手咨询 | `ActivityKind.ASSISTANT` 且状态为 `completed`、终态结果的序号大于当前停留或当前路程的 `session_lower`（来自 [session_bounds.py](../../src/worldmock/recording_engine/projections/activities/session_bounds.py)） | 切换会话（出发进入路上会话或到达进入新停留会话）后离开进度层；提前取消或被截断的个人助手活动不在其中 |
 
 记录是开始请求的原文与它最新的一条结果：请求按活动的 `origin_request_event_id`、第一条结果按活动的 `accepted_event_id` 按事件身份读出；
 活动已结束时结果是终态结果，即开始动作在第一条结果之后的那条 `action_result`，它与活动终结在同一次提交里、发生时刻就是结束时刻，所以从结束那一秒读起。
@@ -352,7 +367,7 @@ conclude_activity 一行不受影响；做完这一集还会接下一集时 `rea
 `result` 与 `AgentSandbox` 回传动作结果使用的是同一个公开投影（凭食材包状态的开始结果与完成结果带食材包句），记录不带 `self_note`。
 暂停着的活动不占槽位，不带入，从暂停那一刻起离开进度层、只列在待办层；恢复后重新占槽位，重新带入。
 
-一段停留或一段路各有一个由 [session_bounds.py](../../src/worldmock/recording_engine/projections/activities/session_bounds.py) 提取的事件序号下界 `session_lower`：出发那次提交整体归出发前的停留，到达那次推进整体归路上那一段，专用来判定这段停留里已做完的搜索。
+一段停留或一段路各有一个由 [session_bounds.py](../../src/worldmock/recording_engine/projections/activities/session_bounds.py) 提取的事件序号下界 `session_lower`：出发那次提交整体归出发前的停留，到达那次推进整体归路上那一段，用来判定本段停留里做完的搜索以及本段停留或路程里做完的个人助手咨询。
 
 到店拿到和外卖送到时，每份商品产生一条 `receipt`，带发生时刻、商铺名称 `store`、商品名称 `product` 和这一份的 `quality`。同款多份分别列出。外卖的 `delivery` 消息只在一趟配送的首条记录说明天气多用多久、比下单预计晚多久。快递仍显示到站或取件。
 
@@ -363,12 +378,12 @@ conclude_activity 一行不受影响；做完这一集还会接下一集时 `rea
 排列：按发生时刻（开始请求的记录取请求时刻，所以带入的记录排在前面），同一时刻推导记录在前，再按目标次序与最小来源序号。
 层的键依次为 `layer`、`session_started_at`、`events`、`rejected_today`；`session_started_at` 是这段停留或路程的开始时刻。
 
-进度层 `events` 的来源事件与「今天」各条目的来源事件按序号原则上不相交，仅在以下两处记录上存在重叠：
+进度层 `events` 的来源事件与「今天」各条目的来源事件按序号原则上不相交，仅在以下记录上存在重叠：
 
 | 重叠来源 | 重叠范围 | 说明 |
 | --- | --- | --- |
 | 占槽位活动的带入记录 | 与条目里关于这项活动的开始行及已结束但未收尾的结束行 | 开始行只共用名称与开始时刻；购买在待收尾期间另有购买行，与带入记录终态结果出自同一事实 |
-| 做完的搜索的带入记录 | 与条目里的搜索摘要行 | 结构化完整答案只在带入记录与条目全文的「当时查到」里 |
+| 做完的搜索或个人助手咨询的带入记录 | 与条目里的搜索摘要行或个人助手咨询摘要行 | 结构化完整答案与核验卡片只在带入记录及条目全文的「当时查到」或「当时咨询」里 |
 
 由此，进度层里序号不超过 `P_k` 的来源事件，只能是带入记录的来源，或上一次唤醒提交里产生的非记忆世界记录（序号落在上一次唤醒的观察序号与
 `C_{k-1}` 之间）；非记忆世界记录不产生任何条目的行或项，所以两层仍按来源不相交。`rejected_today` 是当日拒绝的汇总，不在这一条之内。
@@ -415,13 +430,13 @@ conclude_activity 一行不受影响；做完这一集还会接下一集时 `rea
 
 ### 今天条目
 
-一次唤醒提交对应一组按 `wakeup_id` 标识且落在同一本地日 `local_date` 内的世界请求提交记录（`WakeupCommit(wakeup_id, occurred_at, commit)`，组按最小事件序号排序）；任何经 `BarrierMerger` 原子落盘的唤醒提交一般产生或归并进一条所属日期的今天条目（`TodayEntry | None`），包括只提交了 `report_status`、`revise_day_plan` 或被拒请求的唤醒；只读工具（`recall_task_summary`、`search_memory`、`lookup_targets`）与搜索挂起尚未提交的世界分支（或被跨人物冲突整分支回滚的唤醒）不形成今天条目。此外，**静默 `continue_activity` 过滤**：当一次唤醒提交窗口内全部已受理请求仅为 `continue_activity`（无 `START_TOOLS`、`SEARCH_TOOL`、`CONTROL_TOOLS`、被拒请求及 `revise_day_plan`）、窗口内 `_settled_drafts(scope)` 为空，且 `reason is None` 与 `self_note is None` 时，`build_entry` 返回 `None`（并缓存 `entries[(wakeup_id, day)] = None`），`_wakeup_entries` 跳过 `None` 并照常推进窗口下界 `lower` 与 `PublishedToday.published`；若 `continue_activity` 携带非空 `reason`（无其他核验或 `self_note`），则在 `SELF_RANKS["continue"] = 2` 产出一项「续行：」自述（按 `result.data["data"]["activity_ids"][0]` 推导主活动类别并纳入 `involved` 集合），混有已结算事实时正常归并写入。
+一次唤醒提交对应一组按 `wakeup_id` 标识且落在同一本地日 `local_date` 内的世界请求提交记录（`WakeupCommit(wakeup_id, occurred_at, commit)`，组按最小事件序号排序）；任何经 `BarrierMerger` 原子落盘的唤醒提交一般产生或归并进一条所属日期的今天条目（`TodayEntry | None`），包括只提交了 `report_status`、`revise_day_plan` 或被拒请求的唤醒；只读工具（`recall_task_summary`、`search_memory`、`lookup_targets`）与尚未提交的世界分支（或被跨人物冲突整分支回滚的唤醒）不形成今天条目。此外，**静默 `continue_activity` 过滤**：当一次唤醒提交窗口内全部已受理请求仅为 `continue_activity`（无 `START_TOOLS`、`SEARCH_TOOL`、`ASSISTANT_TOOL`、`CONTROL_TOOLS`、被拒请求及 `revise_day_plan`）、窗口内 `_settled_drafts(scope)` 为空，且 `reason is None` 与 `self_note is None` 时，`build_entry` 返回 `None`（并缓存 `entries[(wakeup_id, day)] = None`），`_wakeup_entries` 跳过 `None` 并照常推进窗口下界 `lower` 与 `PublishedToday.published`；若 `continue_activity` 携带非空 `reason`（无其他核验或 `self_note`），则在 `SELF_RANKS["continue"] = 2` 产出一项「续行：」自述（按 `result.data["data"]["activity_ids"][0]` 推导主活动类别并纳入 `involved` 集合），混有已结算事实时正常归并写入。
 具体归并遵循两项时间边界规则：
 
 | 场景 | 归并规则 | 条目范围与窗口 |
 | --- | --- | --- |
-| 常规单次唤醒或同日搜索恢复 | 同一 `wakeup_id` 在同一本地日 `D` 内的控制请求、搜索挂起前段提交 `C_suspend` 与搜索完成后的恢复提交 `C_resume` 按 `(wakeup_id, local_date)` 归并 | 时刻沿用首次 `action_requested` 时刻，提交上界 `commit` 延伸至 `C_resume`，按序聚合全部已结算事实、受理行、被拒行、`self_note` 与 `当时查到` |
-| 跨午夜搜索恢复 | 前段挂起提交发生在本地日 `D`（如 `23:57`），搜索完成并恢复唤醒发生在次日 `D+1`（如 `00:02`） | 按 `(wakeup_id, local_date)` 自然拆为两日条目：日 `D` 仅留日 `D` 窗内的控制动作与发起 `search_world` 并在 `24:00` 接零点收尾条目；日 `D+1` 条目承载搜索回答与恢复后决策事实 |
+| 常规单次唤醒或同日搜索/个人助手恢复 | 同一 `wakeup_id` 在同一本地日 `D` 内的控制请求、搜索或个人助手挂起前段提交 `C_suspend` 与完成后的恢复提交 `C_resume` 按 `(wakeup_id, local_date)` 归并 | 时刻沿用首次 `action_requested` 时刻，提交上界 `commit` 延伸至 `C_resume`，按序聚合全部已结算事实、受理行、被拒行、`self_note`、`当时查到` 与 `当时咨询` |
+| 跨午夜搜索/个人助手恢复 | 前段挂起提交发生在本地日 `D`（如 `23:57`），搜索或个人助手完成并恢复唤醒发生在次日 `D+1`（如 `00:02`） | 按 `(wakeup_id, local_date)` 自然拆为两日条目：日 `D` 仅留日 `D` 窗内的控制动作与发起 `search_world` 或 `ask_assistant` 并在 `24:00` 接零点收尾条目；日 `D+1` 条目承载回答与恢复后决策事实 |
 
 一次取数只算提交界不超过截止序号的唤醒记录：构建观察时截止序号是存储里最后一个事件的序号，只读检索时是冻结观察的事件序号。
 条目只读已提交事件与冻结输入，不读世界状态，代码在 [entries.py](../../src/worldmock/simulation_engine/observation/memory/entries.py)。
@@ -447,7 +462,7 @@ conclude_activity 一行不受影响；做完这一集还会接下一集时 `rea
 
 | 类 | 来源 | 产生 |
 | --- | --- | --- |
-| 活动结束 | 本人活动的结束事件（带终态快照的最早事件）落在窗口里 | 搜索活动以 `completed` 结束时由 `_search_line` 生成一行搜索行；购买活动在同一窗口里有它那条开始请求的购买行时不产生行；其余一行结束行 |
+| 活动结束 | 本人活动的结束事件（带终态快照的最早事件）落在窗口里 | 搜索活动以 `completed` 结束时由 `_search_line` 生成一行搜索行；个人助手活动以 `completed` 结束时由 `_assistant_line` 生成一行个人助手行；购买活动在同一窗口里有它那条开始请求的购买行时不产生行；其余一行结束行 |
 | 购买 | `action_result` 的 `status` 是 `completed`，它属于本人一条开始请求（工具在 `START_TOOLS`），这条结果里这条动作自己下的订单（`placed_orders`，不含它在驿站领取后的快照）至少有一张已付款 | 每个这样的结果一行购买行，只写已付款的订单 |
 | 收货品质 | 到店和外卖的本人 `goods_received` | 每一份按来源事件各写一行 |
 | 送达 | 人物可见的 `delivery_arrival` 环境事件 | 本人订单里已送达的写一行送达行，到驿站待取的写一行待取行，送达行在前；别的状态是完整性故障 `Delivery arrival order status is not delivered or ready_for_pickup` |
@@ -458,7 +473,7 @@ conclude_activity 一行不受影响；做完这一集还会接下一集时 `rea
 `Activity has no snapshot within the entry window`，活动的开始请求没有结果是 `Activity has no start result`。
 
 本次唤醒自己的行：记这次唤醒（归并后）落入窗口 `D` 的世界请求按登记次序为 `R_1…R_n`，各自的第一条结果为 `F_i`。`F_i` 是 `accepted`、`in_progress` 或 `completed` 时受理，`rejected` 时被拒；中止或冲突回滚的沙盒分支从不提交到事件存储：
-- 受理时：持续开始请求与 `search_world` 写一行开始行，活动身份取 `F_i` 的 `activity_id`，为空是 `Accepted start has no started activity`；`pause_activity` 每项一行暂停行加每项的总结；
+- 受理时：持续开始请求、`search_world` 与 `ask_assistant` 写一行开始行，活动身份取 `F_i` 的 `activity_id`，为空是 `Accepted start has no started activity`；`pause_activity` 每项一行暂停行加每项的总结；
   `report_status` 每项一项进展，不另写行，恢复暂停的活动也不另写行；`conclude_activity` 每项的总结、记住和看法，不另写行，被结束活动的结束行由活动结束一类产生；
   `revise_day_plan` 一行改计划行。三个控制请求另有个人事务变更行：窗口里由这条请求引起的 `errand_registered`、`errand_updated`、`errand_cancelled`，
   按事件序号每个事件一行。控制请求第 i 项连到结果 `data.data.activity_ids` 的第 i 个活动，项数与身份数不等是 `Control result activities disagree with its items`。
@@ -471,7 +486,7 @@ conclude_activity 一行不受影响；做完这一集还会接下一集时 `rea
 
 短名与标注：一项活动的短名是它冻结的 `name`（开始时由引擎命名，结束后不改名）去掉第一个「（M月D日 HH:MM 起）」后缀，再去掉开头的一个「进行」，
 例如「进行处理消息与收尾（10月12日 08:34 起）」→「处理消息与收尾」；不读观察里带「（第二次）」的可见名称；冻结名称为空是 `Activity has no frozen name`。
-条目里点名的活动是结束行、暂停行、开始行、跨过零点行、兜底行和总结、进展各项所指的活动（搜索完成行与购买行不点名活动）。一项点名活动的标注是它的短名；
+条目里点名的活动是结束行、暂停行、开始行、跨过零点行、兜底行和总结、进展各项所指的活动（搜索完成行、个人助手完成行与购买行不点名活动）。一项点名活动的标注是它的短名；
 同一条目里另有一项点名活动的短名与它相同时，两项都用冻结的 `name` 原样作标注。标注在条目内固定，条目的各行和各项都用它。
 
 时刻与数字的紧凑写法只在 [readable.py](../../src/worldmock/foundation/time/readable.py) 定义：条目里的时刻相对条目的日期写，与它同一本地日期写「HH:MM」，
@@ -497,10 +512,11 @@ conclude_activity 一行不受影响；做完这一集还会接下一集时 `rea
 | 送达、待取的〈时刻前缀〉 | 事件的发生时刻写出后与条目「时刻」不同时写它加一个空格 | 「08:50 送达美式咖啡」 |
 | 办成行 | 「办成「〈事务名〉」」 | 「办成「备好饮料」」 |
 | 搜索行（`_search_line`） | 「搜索〈query 或 app〉：查到 N 项商品、M 个地点」 | 「搜索美团外卖：查到 12 项商品、0 个地点」 |
+| 个人助手行（`_assistant_line`） | 〈时刻前缀〉+「咨询〈app 名〉〈问题摘要〉：已获答」（`prompt_summary` 折叠连续空白、替换半角 `\|` 为全角 `｜`，超 24 码点截断加 `…`；完成时刻写出后与条目「时刻」不同时加时刻前缀） | 「咨询Claude今天晚饭吃什么清淡点：已获答」 |
 | 暂停行 | 「暂停〈标注〉」 | 「暂停微信读书」 |
-| 开始行 | 「开始」+ 各条开始请求开始的活动的标注，`start_main_activity` 那条在前，以「、」相连 | 「开始微信」「开始处理消息与收尾、购买美式咖啡」「开始搜索美式咖啡」 |
-| 被拒行 | 「被拒：」+ 各条请求的〈动作对象〉，`start_main_activity` 那条在前，以「、」相连 | 「被拒：搜索盖浇饭」 |
-| 〈动作对象〉 | 主工具出行：「前往」+ 目的地；主工具做事：「开始」+ 单元名；主工具睡觉：「睡觉」；副工具购买：「购买」+ 各项名称以「、」相连；`search_world`：「搜索」+ 检索意图 `query`；副工具用 app：「开始」+ app 名；`report_status`：「播报」+ 各项所写活动名的短名以「、」相连；`pause_activity`：「暂停」+ 同上；`conclude_activity`：「收尾」+ 同上；`revise_day_plan`：「改今日计划」。所写名称照请求原文，短名的去法作用在原文上 | 「被拒：前往公司」「被拒：开始测试休息、购买牛肉面」「被拒：改今日计划」 |
+| 开始行 | 「开始」+ 各条开始请求开始的活动的标注，`start_main_activity` 那条在前，以「、」相连 | 「开始微信」「开始处理消息与收尾、购买美式咖啡」「开始搜索美式咖啡」「开始咨询Claude」 |
+| 被拒行 | 「被拒：」+ 各条请求的〈动作对象〉，`start_main_activity` 那条在前，以「、」相连 | 「被拒：搜索盖浇饭」「被拒：咨询ChatGPT」 |
+| 〈动作对象〉 | 主工具出行：「前往」+ 目的地；主工具做事：「开始」+ 单元名；主工具睡觉：「睡觉」；副工具购买：「购买」+ 各项名称以「、」相连；`search_world`：「搜索」+ 检索意图 `query`；`ask_assistant`：「咨询」+ 所写 `app` 原文；副工具用 app：「开始」+ app 名；`report_status`：「播报」+ 各项所写活动名的短名以「、」相连；`pause_activity`：「暂停」+ 同上；`conclude_activity`：「收尾」+ 同上；`revise_day_plan`：「改今日计划」。所写名称照请求原文，短名的去法作用在原文上 | 「被拒：前往公司」「被拒：开始测试休息、购买牛肉面」「被拒：改今日计划」 |
 | 个人事务变更行 | 新增写「新增个人事务「〈事务名〉」」，更新写「更新个人事务「〈事务名〉」」，取消写「取消个人事务「〈事务名〉」」 | 「新增个人事务「备好饮料」」 |
 | 改计划行 | 「改了今日计划」 | — |
 | 跨过零点行 | 〈起〉+ 空格 +「开始」+〈标注〉+「，跨过零点」，只在零点收尾条目里 | 「23:30 开始睡觉，跨过零点」「20:15 开始微信读书，跨过零点」 |
@@ -562,16 +578,16 @@ conclude_activity 一行不受影响；做完这一集还会接下一集时 `rea
 | 开始并带正文 | 开始行 | 「正文：…」 |
 | 开始时窗口里有结算 | 已结算事实、开始行 | 正文 |
 | 开始购买 | 「开始购买〈商品〉」 | 正文 |
-| 发起搜索并在同日恢复完成 | 开始行（或合并后的搜索完成行与后续开始行） | 正文与后续自述 |
+| 发起搜索或个人助手咨询并在同日恢复完成 | 开始行（或合并后的搜索/个人助手完成行与后续开始行） | 正文与后续自述 |
 | 只有被拒请求 | 已结算事实、「被拒：…」 | 正文 |
 | 暂停 | 已结算事实、各项「暂停〈标注〉」、个人事务变更行 | 各项总结，正文 |
 | 只交 `continue_activity`（无 `reason` 与 `self_note` 且无结算） | 不产出 `TodayEntry`（`None`），照常推进下界 | — |
 | 交 `continue_activity`（带 `reason`） | 已结算事实（有时） | 「续行：…」与正文（有时） |
 | 改计划 | 已结算事实、「改了今日计划」 | 正文 |
 
-全文：条目全文不渲染，供日回顾输入、检索「今天」和「未整理」时的退路使用，恰为 `{"时刻","类别","核验","当时查到","自述"}`，键依次如此，空列表的键省略；
-核验是全部行的完整行（不经核验兜底），自述是全部项（含 `routine` 记忆、看法和正文，不经规则 B），`当时查到` 是窗口内已完结搜索的 `Fact Guard` 确定性报价与地点区间行按序相连（例如「〈时刻〉 在〈app 或全部途径〉搜〈query〉」及各商品报价与地点营业摘要），只进全文与进度层，从不进渲染形状。
-一条条目的某一类部分只留类别等于这一类的行和项、所留搜索行的「当时查到」，「类别」写这一类，这一类没有行和项时这一部分不存在；日回顾输入与按类别检索「今天」用同一切法。
+全文：条目全文不渲染，供日回顾输入、检索「今天」和「未整理」时的退路使用，恰为 `{"时刻","类别","核验","当时查到","当时咨询","自述"}`，键依次如此，空列表的键省略；
+核验是全部行的完整行（不经核验兜底），自述是全部项（含 `routine` 记忆、看法和正文，不经规则 B），`当时查到` 是窗口内已完结搜索的 `Fact Guard` 确定性报价与地点区间行按序相连（例如「〈时刻〉 在〈app 或全部途径〉搜〈query〉」及各商品报价与地点营业摘要），`当时咨询` 是窗口内已完结个人助手咨询的问答与核验卡片行按序相连（每轮依次为 `f"{clock} 问{app_name}：{excerpt_60}"`、`f"答：{reply_excerpt_120}"` 及非空商品与地点核验卡片行），两者只进全文与进度层，从不进渲染形状。
+一条条目的某一类部分只留类别等于这一类的行和项、所留搜索行的「当时查到」以及所留个人助手行的「当时咨询」，「类别」写这一类，这一类没有行和项时这一部分不存在；日回顾输入与按类别检索「今天」用同一切法。
 
 零点收尾条目：D 日的零点收尾条目的行是它窗口里的已结算事实，再加零点时仍在进行的每项本人活动一行跨过零点行。仍在进行指零点前已开始、结束事件不存在或在 `B_{D+1}` 之后、
 零点时没有暂停着（序号不超过 `B_{D+1}` 的暂停与恢复事件不存在，或最后一条是恢复）；零点前已结束、只等收尾的活动不算，暂停着的活动也不算。行里的〈起〉与〈标注〉取序号不超过 `B_{D+1}` 的最后一份快照。
@@ -625,17 +641,18 @@ interact 活动的开始内容是放完的第一条，没放完任何一条时�
 
 | 规则 | 适用 | 命中条件 | 结果 |
 | --- | --- | --- | --- |
-| 0 | 用内容 app、在地点做事 | 开始内容写了 `memory_category`；用内容 app 时，开始内容没写而 app 行写了 | 写的值 |
+| 0 | 用内容 app、个人助手、在地点做事 | 开始内容写了 `memory_category`；用内容 app 时开始内容没写而 app 行写了；个人助手的 app 行写了 `memory_category` | 写的值 |
 | 1 | 睡眠 | 恒命中，包括在班次地点午睡 | 生活 |
 | 2 | 购买 | 恒命中 | 任一件商品是食品商品为饮食，否则生活 |
 | 2 | 搜索 | 恒命中（`search_category`） | 命中的商品或地点关联饮食类内容/食品商品、或检索词命中食品关键词时为饮食，涉及工作日班次/工作地时为工作，否则生活 |
+| 2 | 个人助手 | 未写 `app.memory_category` 覆盖时恒命中（`assistant_category`） | 核验卡片中的商品或地点关联饮食类内容/食品商品、或提问文本命中食品关键词时为饮食，涉及工作日班次/工作地时为工作，否则生活 |
 | 3 | 在地点做事 | 开始内容属于食品单元 | 饮食 |
 | 4 | 出行 | 工作日，在住处与班次地点之间（任一方向） | 工作 |
 | 5 | 在地点做事 | 工作日，并且在班次地点开始（不论几点），或者不在住处、开始时刻当班中（不含未到上班时间、写明的休息时段和已下班） | 工作 |
 | 6 | 用内容 app | 恒命中 | 开始内容的前提 `location_kinds` 含班次地点类型时为工作，否则为生活 |
 | 7 | 其余 | 恒命中 | 生活 |
 
-规则 0 对内容 app 先看内容行、再看 app 行，对地点内容只看内容行；睡眠、出行没有内容行，购买与搜索所在或下单的 app 行也不参与。
+规则 0 对内容 app 先看内容行、再看 app 行，对个人助手直接看该个人助手 app 行，对地点内容只看内容行；睡眠、出行没有内容行，购买与搜索所在或下单的 app 行也不参与。
 规则 3 先于规则 5；规则 5 先看地点再看时钟，上班前在班次地点做的事按地点归工作，在家做的事不经规则 5 归工作。
 
 | 情形 | 结果 |
@@ -655,8 +672,8 @@ interact 活动的开始内容是放完的第一条，没放完任何一条时�
 | 23:30 开始、跨过零点的活动 | 按开始那一刻判定，跨零点不改类别 |
 | 没有工作安排的人物 | 规则 4、5 不可能命中，规则 6 只给出生活；只有规则 0 能给出工作 |
 
-商品、搜索与个人事务：一组商品里任一件是食品商品即饮食，否则生活，一次购买、送达或收货里既有食品又有非食品时归饮食；
-搜索活动由 `search_category` 按命中商品、地点关联类目或检索关键词归纳类别（零命中时回退检索词类目）；个人事务的办成、新增、更新与取消按事务的商品判定。
+商品、搜索、个人助手与个人事务：一组商品里任一件是食品商品即饮食，否则生活，一次购买、送达或收货里既有食品又有非食品时归饮食；
+搜索与个人助手（在未写 `app.memory_category` 覆盖时）分别由 `search_category` 与 `assistant_category` 按核验商品、地点关联类目或检索/提问关键词归纳类别；个人事务的办成、新增、更新与取消按事务的商品判定。
 
 被拒的请求没有开始活动，按能对上的目录行判定。「对上」一律按名称经 `channel_key` 相等比较（去掉全部空白、不分大小写）；
 被拒的出行与在地点做事按请求的时刻取日期与班次。
@@ -668,6 +685,7 @@ interact 活动的开始内容是放完的第一条，没放完任何一条时�
 | 出行 | 目的地的显示名对上时，出发地取这次唤醒唯一一条观察里的位置，按规则 4 判定；对不上或不命中为生活 |
 | 在地点做事 | 地点的显示名与单元名都对上时，以单元第一条内容、这个地点和请求的时刻依次按规则 0、3、5 判定；对不上或都不命中为生活 |
 | 用内容 app | app 名对上时取 app 行的类别：写了覆盖取覆盖，否则这个 app 有一条内容的前提要求班次地点类型即工作，否则生活；对不上为生活 |
+| 个人助手（`ask_assistant`） | `app` 对上个人助手 app 且该 app 行写了 `memory_category` 覆盖时取覆盖，否则对提问 `prompt` 按与购买、搜索相同的食品字词或食品商品名判定饮食，不命中为生活 |
 | 购买、搜索 | 对商品目标或搜索关键词逐个判定，任一个为饮食即饮食：对上商品类别名的，看那个类别是不是 `meal`、`snack`、`drink`；对上商品名的，看它是不是食品商品；都对不上时，文本含下面的十二个字词之一，或含某件食品商品的名称，即为饮食，否则生活 |
 
 十二个字词是三个食品类别的中文名加九个字词：食品、零食、饮料、饭、菜、面、餐、食、饮、咖啡、奶、茶。
@@ -680,6 +698,7 @@ interact 活动的开始内容是放完的第一条，没放完任何一条时�
 | 购买行（一次购买一行） | 这一行所写已付款各订单的商品，不是购买活动全部订单的商品 |
 | 送达行；待取行；收货品质行 | 这一行涉及的商品 |
 | 搜索行及全文里「当时查到」的各行 | 那项搜索活动的类别（`search_category`） |
+| 个人助手行及全文里「当时咨询」的各行 | 那项个人助手活动的类别 |
 | 办成、新增、更新、取消个人事务 | 事务的商品 |
 | 暂停〈短名〉 | 被暂停活动的类别 |
 | 开始〈短名〉，开始组的一行 | 这一行第一项活动的类别；开始组取主槽位（`start_main_activity`）那一项 |
@@ -756,7 +775,7 @@ interact 活动的开始内容是放完的第一条，没放完任何一条时�
 
 | 级 | 输入 |
 | --- | --- |
-| 日回顾 | 「人物卡片」：环境一侧用 `render_card(persona_card(persona))` 从该人物对应的 `personas/*.toml` 构造，与运行开始时交给 `LifeAgent` 的卡片文本逐字相同；三类各一个列表：那天的全部条目（各次唤醒条目按先后，最后是「时刻」为 `24:00` 的零点收尾条目）里类别串含这一类的，各取这一类的部分（按「今天条目」的切法，只留这一类的核验行、当时查到和自述项），一条一行；一行的键依次是编号、时刻、核验、当时查到、自述，空列表的键省略，内容是条目全文，不截断。一条条目类别串含两类时在两类各出一行。不给前几天的回顾，也不给日期 |
+| 日回顾 | 「人物卡片」：环境一侧用 `render_card(persona_card(persona))` 从该人物对应的 `personas/*.toml` 构造，与运行开始时交给 `LifeAgent` 的卡片文本逐字相同；三类各一个列表：那天的全部条目（各次唤醒条目按先后，最后是「时刻」为 `24:00` 的零点收尾条目）里类别串含这一类的，各取这一类的部分（按「今天条目」的切法，只留这一类的核验行、当时查到、当时咨询和自述项），一条一行；一行的键依次是编号、时刻、核验、当时查到、当时咨询、自述，空列表的键省略，内容是条目全文，不截断。一条条目类别串含两类时在两类各出一行。不给前几天的回顾，也不给日期 |
 | 月回顾 | 三类各 `{"日回顾":[…],"次数统计":[…]}`：那个月每一条已登记的日回顾按日期先后，这一类有回顾时写 `{编号, 日期, 回顾}`，未整理时写 `{编号, 日期, "未整理": true}`，这一天这一类没有输入时不出行；不给人物卡片与月份 |
 | 年回顾 | 三类各 `{"月回顾":[…],"次数统计":[…]}`：那一年每一条已登记的月回顾按月份先后，写 `{编号, 月份, 回顾}` 或 `{编号, 月份, "未整理": true}`；不给人物卡片与年份 |
 
@@ -768,7 +787,7 @@ interact 活动的开始内容是放完的第一条，没放完任何一条时�
 「〈名称〉 N 次」，名称与数字、数字与「次」之间各一个半角空格，按次数从多到少、次数相同按首次计入的事件先后；行为空的类写空列表。
 统计行只让模型知道哪些事常有，正文不照抄它，校验也不看它。
 
-**请求。** 系统消息是这一级的中文固定模板，逐字原文只在代码里（与系统层一样）：它要人物用第一人称把这一期写成日记式的回忆，每类一段
+**请求。** 系统消息是这一级的中文固定模板，逐字原文只在代码里（与系统层一样；其中 `DigestInputs` 携带 `has_assistant = bool(catalog.assistant_app_ids)`：隐藏模式保持原日回顾模板逐字不变，启用模式在日回顾模板中说明 `「当时咨询」` 是向个人助手咨询及获答的记录，未出现在核验里的建议不作已执行事实）：它要人物用第一人称把这一期写成日记式的回忆，每类一段
 （日回顾连标点在内不超过 1000 字，月回顾不超过 800 字、年回顾不超过 2000 字，标点也算），像人回想时那样
 只记要紧的事和当时的感受，不记流水账。日回顾的经过以核验为准，吃了什么、做了什么、去了哪里、和谁打了交道写出名字；时间只说早上、中午、
 下午、晚上，不写钟点，「八点十一」「九点一刻」这样的说法也不写；价钱、数量和花了多久只在对人物要紧时顺口带一句，不逐项列出；感受和看法
@@ -838,7 +857,7 @@ interact 活动的开始内容是放完的第一条，没放完任何一条时�
 
 区间、月与年的末日可以晚于今天。它们包含今天时，往日部分只到昨天，今天既不算「未整理」也不进 `未列出`；首日就是今天的区间没有往日部分，结果为空。
 
-**取什么。** 今天条目是截止序号（冻结观察的 `event_seq`）及以前已发布的条目，本次唤醒自己的条目还没发布；取它们的全文（「今天条目」的全文形状，含「当时查到」与 `routine` 记忆），按时刻段筛选。指定类别时只取类别串含这一类的条目，并按「今天条目」的切法只留这一类的行和项，「类别」写这一类；类别为「全部」时取完整全文。回顾取截止序号及以前的回顾事件（「日、月、年回顾」）：某类有正文是这一期这一类的回顾，在 `fallback` 里是「未整理」，均未出现时这一期这一类没有记录；没有事件的期次等同于没有任何回顾。
+**取什么。** 今天条目是截止序号（冻结观察的 `event_seq`）及以前已发布的条目，本次唤醒自己的条目还没发布；取它们的全文（「今天条目」的全文形状，含「当时查到」「当时咨询」与 `routine` 记忆），按时刻段筛选。指定类别时只取类别串含这一类的条目，并按「今天条目」的切法只留这一类的行和项，「类别」写这一类；类别为「全部」时取完整全文。回顾取截止序号及以前的回顾事件（「日、月、年回顾」）：某类有正文是这一期这一类的回顾，在 `fallback` 里是「未整理」，均未出现时这一期这一类没有记录；没有事件的期次等同于没有任何回顾。
 
 | `time` | 不带关键词 | 带关键词 |
 | --- | --- | --- |
@@ -852,7 +871,7 @@ interact 活动的开始内容是放完的第一条，没放完任何一条时�
 日单元：有日回顾给整项，「未整理」只进 `未列出`，没有记录不给。月单元：该月有月回顾事件时，这一类有正文给 `{月份, 类别, 回顾}`，「未整理」换成该月往日部分这一类的日单元，没有记录不给；该月没有月回顾事件（当月或这一期没有压过）时给该月往日部分这一类的日单元。年单元同理：有年回顾事件时给 `{年份, 类别, 回顾}` 或换成各月这一类的月单元，没有年回顾事件时给各月的月单元。月回顾或年回顾「未整理」只换成下一级，自身不进 `未列出`。整类都没有记录（例如没有工作安排的人物的工作类）就自然不出现。
 单日、区间、月或年这一期的末日早于「可查」的最早日期时，不取任何单元，直接返回空结果、空的 `未列出` 并另带 `最早日期`；末日不早于最早日期的照常取，最早日期之前的日子自然没有内容。
 
-**关键词匹配。** 关键词按空白拆词（含全角空格），每个词经 `casefold` 后都是单元文字经 `casefold` 后的子串才算匹配。回顾的文字是正文；条目的文字是（切分后）核验、当时查到、自述各字符串以换行相接，词不跨字符串拼接，键名、时刻、类别与日期不参与匹配；指定类别时先切分、后匹配。
+**关键词匹配。** 关键词按空白拆词（含全角空格），每个词经 `casefold` 后都是单元文字经 `casefold` 后的子串才算匹配。回顾的文字是正文；条目的文字是（切分后）核验、当时查到、当时咨询、自述各字符串以换行相接，词不跨字符串拼接，键名、时刻、类别与日期不参与匹配；指定类别时先切分、后匹配。
 
 **上限与次序。** 一次结果里放进去的回顾正文与条目字符串的字数之和不超过 6,400（`MEMORY_SEARCH_RESULT_CHARS`）；键名、时刻、类别、日期、月份、年份不计，项数不设上限。次序从新到旧：今天条目在全部往日之前，最晚发布的在前；往日按这一期的末日从新到旧（日回顾是那天，月回顾是月末，年回顾是 12 月 31 日），末日相同时日回顾、月回顾、年回顾依次，再按类别次序；「未整理」的日子按它那天的日回顾排位。按日期查时整项（各类的日回顾）排在「未整理」的原始条目之前，原始条目按时刻从晚到早（零点收尾条目 `24:00` 最先），时刻相同的按条目次序倒排。按这个次序逐个装填，遇到第一个放不下的就停：此后的整项都进 `未列出`，按日期查的原始条目从放不下的那一条起逐条进 `未列出`；不跳过它去放更旧更小的项。
 
@@ -884,7 +903,7 @@ interact 活动的开始内容是放完的第一条，没放完任何一条时�
 | `MEMORY_KEYWORD_REQUIRED` | 时间「全部」而关键词为 `null`；明细指向 `keyword` | 沙盒 / 引擎 |
 | `MEMORY_SEARCH_LIMIT` | 本次唤醒已派发三次检索；改法是「本次决策已查过三次记忆，请依据现有信息决定」 | `LifeAgent` / 沙盒，不送引擎 |
 
-每次唤醒至多派发三次检索（`MEMORY_SEARCHES_PER_DECISION`），计数在每次常规唤醒开始时清零（搜索挂起恢复后继续保留在 `SuspendedLoopState.memory_search_count`）：通过宿主参数校验、到达派发的调用各算一次，被拒绝的也算；参数错误没有派发，不算；同一次回复里的多个检索按先后派发，第 4 个及以后各得一条 `MEMORY_SEARCH_LIMIT`。这个计数是协议护栏，不是回合上界，工具 Schema 不随次数变化。回答带 `error_code` 时宿主把明细路径改写到实际调用位置。
+每次唤醒至多派发三次检索（`MEMORY_SEARCHES_PER_DECISION`），计数在每次常规唤醒开始时清零（搜索或个人助手挂起恢复后继续保留在 `SuspendedLoopState.memory_search_count`）：通过宿主参数校验、到达派发的调用各算一次，被拒绝的也算；参数错误没有派发，不算；同一次回复里的多个检索按先后派发，第 4 个及以后各得一条 `MEMORY_SEARCH_LIMIT`。这个计数是协议护栏，不是回合上界，工具 Schema 不随次数变化。回答带 `error_code` 时宿主把明细路径改写到实际调用位置。
 
 **只读。** 检索由 `AgentSandbox` 调度至只读引擎接口 `LifeEngine.search_memory`（以及任务回看 `LifeEngine.read_task_summary`），只读冻结观察（它的 `event_seq` 是截止序号、`occurred_at` 是此刻）、截止序号及以前的事件与冻结输入，不读世界状态；不写事件、不改世界、不推进时间、不写人物记忆。同一份事件、同一截止序号与同一请求的回答逐字节相同，重新打开运行后也相同。结果里不放事件身份、唤醒身份、回顾的来源与依据身份或其他十六进制串，回顾只给正文；回顾正文是模型写的原文，生成时不查其中有没有十六进制串（见「日、月、年回顾」）。
 
@@ -896,51 +915,51 @@ interact 活动的开始内容是放完的第一条，没放完任何一条时�
 `{attempt, error, failed_after_ms, wait_ms}`，依次是发送序号、根因异常链（只有类型名）、距第一次发送的毫秒数、到下一次
 发送的等待毫秒数（结束调用的那次为 `null`）。一次就成功时是空数组；请求证据不带它，带了以
 `Model request evidence must not carry transport attempts` 拒绝，字段或序号不对以 `Model exchange transport attempts are invalid` 拒绝。
-它不进 `response`，所以从已保存响应重建的内容与没有断网时逐字相同。零点计划、日/月/年回顾与搜索子会话的响应与失败证据同样带它。
+它不进 `response`，所以从已保存响应重建的内容与没有断网时逐字相同。零点计划、日/月/年回顾、搜索子会话与个人助手子会话的响应与失败证据同样带它。
 协议纠错与输出截断纠正均与模型客户端的服务重试分别计数。截断的错误日志只在真实出现截断回合时写。
 全部生效模型档、路由表与提示/工具摘要冻结在运行清单的 `model_identity`（[identity.py](../../src/worldmock/state/identity.py)）；每位人物的卡片与名字在每次运行开始时由冻结的 `personas/*.toml` 构造，不在人物工作区里；恢复与重放读同一份清单与对应的 `personas/*.toml`，逐项一致。
 
-人物的一次唤醒按预备、并行回合循环、屏障提交三段进行。并发执行前，主线程通过 `LifeEngine.prepare_barrier` 为每位就绪人物分配不可变 `AgentWakeupInput`：当 `mode == "regular"` 且 `day_session is None`（当日首次唤醒或跨午夜重置后）时生成当日初始六层全量观察并附 `settled_day_events`；当 `mode == "regular"` 且 `day_session` 非 `None` 时复用已有日会话并注入基于 `day_session.last_observed_layers` 计算的 `boundary_delta_payload`；当 `mode == "resume_search"` 时直接注入已保存的 `SuspendedLoopState`、`search_result_payload` 与基于 `day_session.last_observed_layers` 的观察差量（若搜索跨午夜在 `D+1` 完成则 `day_session` 为 `None`，以当日初始观察重启新日会话）。
+人物的一次唤醒按预备、并行回合循环、屏障提交三段进行。并发执行前，主线程通过 `LifeEngine.prepare_barrier` 为每位就绪人物分配不可变 `AgentWakeupInput`：当 `mode == "regular"` 且 `day_session is None`（当日首次唤醒或跨午夜重置后）时生成当日初始六层全量观察并附 `settled_day_events`；当 `mode == "regular"` 且 `day_session` 非 `None` 时复用已有日会话并注入基于 `day_session.last_observed_layers` 计算的 `boundary_delta_payload`；当 `mode in ("resume_search", "resume_assistant")` 时直接注入已保存的 `SuspendedLoopState`、`resume_result_payload` 与基于 `day_session.last_observed_layers` 的观察差量（若搜索或个人助手跨午夜在 `D+1` 完成则 `day_session` 为 `None`，以当日初始观察重启新日会话）。
 
 ```mermaid
 flowchart TD
-    Prepare["prepare_barrier 生成只读 AgentWakeupInput（regular 或 resume_search）"] --> Loop["AgentLoop + AgentSandbox：日会话连续前缀推理与确定性 Compaction"]
+    Prepare["prepare_barrier 生成只读 AgentWakeupInput（regular / resume_search / resume_assistant）"] --> Loop["AgentLoop + AgentSandbox：日会话连续前缀推理与确定性 Compaction"]
     Loop --> Outcome{"退出状态"}
-    Outcome -->|"suspended（search_world）"| CommitSuspend["BarrierMerger 原子提交 SuspendedLoopState 与 DaySessionState，不做 save_step"]
+    Outcome -->|"suspended（search_world / ask_assistant）"| CommitSuspend["BarrierMerger 原子提交 SuspendedLoopState 与 DaySessionState，不做 save_step"]
     Outcome -->|"completed（开始动作 / continue_activity）"| MergeCheck["BarrierMerger 按 agent_id 升序核验冲突"]
     MergeCheck -->|"无冲突"| Commit["单事务落盘 DaySessionState、Compaction 事件与草稿，随后 save_step 更新 MEMORY.md"]
     MergeCheck -->|"有共享资源冲突"| Rollback["整分支回滚保留唤醒前 day_session 并置 next_decision_at = now，不写 MEMORY.md"]
 ```
 
 步尾记忆落盘（`save_step`）仅在 `AgentLoop` 正常退出并经 `BarrierMerger.commit_barrier` 核验无跨人物共享资源冲突、且该人物所属草稿完成 SQLite 原子写入之后才执行：先取写入前 `MEMORY.md` 的摘要（文件还不存在时为 `null`），再渲染新视图（「身份」段是卡片文本去掉首尾空白，「已核验经历」是本次唤醒累积的已核验经历），然后写入本唤醒收尾写下的主观条目，最后写 `MEMORY.md`。
-有新建或合并的条目、或 `MEMORY.md` 的摘要变了时，在同批次登记一条 `memory_updated`（见[记录引擎](05-recording-engine.md)「事件与来源」）；两个文件的格式、视图上限与合并规则见[状态与序列化](09-io-formats.md)「人物工作区」。一旦因 `search_world` 挂起（`status == "suspended"`）、因共享资源冲突整分支回滚或回合循环出错，绝不提前写入 `MEMORY.md` 或写 `memory_updated`。
+有新建或合并的条目、或 `MEMORY.md` 的摘要变了时，在同批次登记一条 `memory_updated`（见[记录引擎](05-recording-engine.md)「事件与来源」）；两个文件的格式、视图上限与合并规则见[状态与序列化](09-io-formats.md)「人物工作区」。一旦因 `search_world` 或 `ask_assistant` 挂起（`status == "suspended"`）、因共享资源冲突整分支回滚或回合循环出错，绝不提前写入 `MEMORY.md` 或写 `memory_updated`。
 人物一侧的记忆不调用模型：没有按条数或重要度触发的记忆巩固，也没有睡醒时的就寝反思，主观摘要从不更新，`MEMORY.md` 的「人物自述（未经核验）」一段恒为「暂无人物自述。」。
 往日的整理由环境在零点生成的回顾承担（见「进度、待办与记忆」的「日、月、年回顾」）。
 
 <a name="agent-回合协议"></a>
 ### 回合协议
 
-`LifeAgent`（[life_agent.py](../../src/worldmock/agents/life_agent.py)）是数字人唤醒适配器，通用模型回合引擎实现在 [src/worldmock/agents/protocol](../../src/worldmock/agents/protocol) 下的 `agent_loop.py`。运行宿主为每次唤醒准备只读 `AgentWakeupInput` 与沙盒句柄 `SandboxHandle`（[engine_handle.py](../../src/worldmock/agents/protocol/engine_handle.py)，由模拟引擎的 `AgentSandbox` 实现；`worldmock.agents` 严格禁止反向导入 `runtime` 或 `simulation_engine`）：同一本地日内的跨唤醒对话流与工具加载状态由 `AgentState.day_session`（`DaySessionState`）连续维护，跨模拟时间的搜索暂停通过序列化在 `AgentState.suspended_loop` 中的 `SuspendedLoopState`（显式携带 `wakeup_id`、`action_id`、`activity_id`、`pending_tool_call_id`、`turn_used`、`memory_search_count` 与沙盒继续执行字段，不再冗余携带 `messages` 与 `base_layers`）无栈恢复。
+`LifeAgent`（[life_agent.py](../../src/worldmock/agents/life_agent.py)）是数字人唤醒适配器，通用模型回合引擎实现在 [src/worldmock/agents/protocol](../../src/worldmock/agents/protocol) 下的 `agent_loop.py`。运行宿主为每次唤醒准备只读 `AgentWakeupInput` 与沙盒句柄 `SandboxHandle`（[engine_handle.py](../../src/worldmock/agents/protocol/engine_handle.py)，由模拟引擎的 `AgentSandbox` 实现；`worldmock.agents` 严格禁止反向导入 `runtime` 或 `simulation_engine`）：同一本地日内的跨唤醒对话流与工具加载状态由 `AgentState.day_session`（`DaySessionState`）连续维护，跨模拟时间的搜索与个人助手暂停通过序列化在 `AgentState.suspended_loop` 中的 `SuspendedLoopState`（显式携带 `kind`、`wakeup_id`、`action_id`、`activity_id`、`pending_tool_call_id`、`turn_used`、`memory_search_count` 与沙盒继续执行字段，不再冗余携带 `messages` 与 `base_layers`）无栈恢复。
 实例的冻结输入见「人物身份与画像」：通过 `ModelRegistry.resolve("action", agent_id)` 取得行动阶段 `ResolvedModelBinding`，基础回合上限为 `profile.max_react_turns`，请求的 `model` 与 `max_tokens` 取 `profile.requested_model` 与 `effective_max_tokens`，思考开关取 `profile.thinking`，日内 Compaction 触发阈值为 `profile.compact_trigger_tokens`（默认 `80000`，严格小于 `int(context_window * 0.85)`），前缀缓存路由键开关为 `profile.prompt_cache_key`，容量预检用它的 `metadata`；人设层的 `identity.name` 等于对应 `personas/*.toml` 里 `name` 的原字符串，不去空白、不改写。
 
-唤醒初始化与搜索恢复规则：
+唤醒初始化与挂起恢复规则：
 - **日初首次唤醒（`day_session is None`）**：`_WakeupRunner._init_context` 构造 `[system, init_user]` 初始日会话并按 `messages[1]` 创建对应的 `ProgressBudget(layers, meta)`。
-- **同日后续唤醒与 `resume_search`（`day_session is not None`）**：直接沿用 `day_session.messages` 前缀，按 `day_session.pending_boundary_calls` 顺序在末尾追加配对的 `role: "tool"` 差量消息（若为两个开始动作的成组退出，第一条仅带 `{"ok": true, "result": {"status": "settled", "observed_at": observed_at}}`，最后一条带完整 `boundary_delta_payload`）；因 `messages[1]` 为早期基底且与新 `progress_meta` 不对齐，初始 `budget` 必须置为 `None`（严禁以新 `progress_meta` 配合历史 `messages[1]` 或用 `fit_request` 覆盖已缓存前缀）。若 `mode == "resume_search"`，按 `effective_turn_limit = max(max_react_turns, suspended_loop.turn_used + 1)` 授予至少一次非挂起恢复机会。
+- **同日后续唤醒与 `resume_search` / `resume_assistant`（`day_session is not None`）**：直接沿用 `day_session.messages` 前缀，按 `day_session.pending_boundary_calls` 顺序在末尾追加配对的 `role: "tool"` 差量消息（若为两个开始动作的成组退出，第一条仅带 `{"ok": true, "result": {"status": "settled", "observed_at": observed_at}}`，最后一条带完整 `boundary_delta_payload`）；因 `messages[1]` 为早期基底且与新 `progress_meta` 不对齐，初始 `budget` 必须置为 `None`（严禁以新 `progress_meta` 配合历史 `messages[1]` 或用 `fit_request` 覆盖已缓存前缀）。若 `mode in ("resume_search", "resume_assistant")`，按 `effective_turn_limit = max(max_react_turns, suspended_loop.turn_used + 1)` 授予至少一次非挂起恢复机会。
 
 每次常规唤醒（或恢复延续）期间，所有模型回合均使用同一个确定性 `wakeup_id = f"{run_id}:wake:{current_time}:v{state.version}:a{agent_id}"`。第 t 回合的模型调用身份 `call_id` 为 `{wakeup_id}:model:{t:04d}:attempt:1`：每次调用加一，截断重试与纠错回合也不例外，三份证据的 `attempt` 恒为 1。
-某一回合的回复受理了一项持续开始活动或有效开始组、受理了 `continue_activity`（返回 `terminal_exit=True, suspended=False`），或受理了 `search_world` 进入挂起退出时，回合循环在该回合结束；已彻底废除 `can_finish_idle` 纯文本空闲退出，空 `tool_calls` 一律视为协议错误触发纠偏。若直到 `effective_turn_limit` 耗尽仍未结束或挂起，则抛出 `ProtocolError`（`LifeAgent` 外层按运行故障上报并在写回失败前模型草稿后中止）。
+某一回合的回复受理了一项持续开始活动或有效开始组、受理了 `continue_activity`（返回 `terminal_exit=True, suspended=False`），或受理了 `search_world`、`ask_assistant` 进入挂起退出时，回合循环在该回合结束；已彻底废除 `can_finish_idle` 纯文本空闲退出，空 `tool_calls` 一律视为协议错误触发纠偏。若直到 `effective_turn_limit` 耗尽仍未结束或挂起，则抛出 `ProtocolError`（`LifeAgent` 外层按运行故障上报并在写回失败前模型草稿后中止）。
 
 每个回合依次执行：
 
 | 序 | 动作 |
 | --- | --- |
-| 1 | 定工具面：所有回合（含最后一回合与截断重试回合）一律下发完全相同的十一个原生工具定义（`start_main_activity`、`start_side_activity`、`search_world`、`continue_activity`、`report_status`、`pause_activity`、`conclude_activity`、`revise_day_plan`、`recall_task_summary`、`search_memory`、`lookup_targets`），绝不删减工具 |
+| 1 | 定工具面：单次运行内所有回合（含最后一回合与截断重试回合）一律下发由 `has_assistant` 恒定决定的 `11` 个或 `12` 个原生工具定义（隐藏模式不含 `ask_assistant`，启用模式含 `ask_assistant`），绝不删减工具 |
 | 2 | 组装请求字典，恰为 `model`、`messages`、`tools`、`tool_choice`、`max_tokens`、`extra_body` 六个键，依此次序：`thinking_on = self.config.allow_thinking and profile.thinking` 跨轮保持恒定（截断重试亦不关闭思考）；当 `thinking_on` 为 `True` 时 `tool_choice` 恒为 `"auto"`，仅当 `thinking_on` 为 `False` 且处于截断重试（`last_truncated` 为 `True`）时 `tool_choice` 为 `"required"`；`extra_body` 含 `"thinking"`（`{"type": "enabled"}` 或 `{"type": "disabled"}`），且当 `profile.prompt_cache_key` 为 `True` 时仅主循环 `action` 请求额外注入 `"prompt_cache_key": f"{run_id}:a{agent_id}:{local_date}"`；请求里没有 `temperature`、`top_p`、`stream` 或重试次数 |
 | 3 | **日内阈值 Compaction 与容量预检**：在调用 `fit_request` 之前，若存在压缩钩子（仅主循环 `LifeAgent` 启用）且 `len(history) > 2`，以 `prompt_token_count(request)` 计量当前草拟请求的令牌数；若 `prompt_tokens >= profile.compact_trigger_tokens`，执行确定性结构化 Compaction（算法见下文）并刷新 `self.budget`；随后经 `prompt_capacity.py` `fit_request` 校验 `request_token_count < 0.85 * context_window`（`budget is None` 时从 `request["messages"][1]` 解析层数组输出分段诊断；极端单组仍超限时仅对当前 `messages[1]` 的 `进度层` 浓缩，仍超限则抛出 `RuntimeError("model request capacity exceeded")`）。发出并留证的是预检后的请求 |
 | 4 | 将 `model_request` 证据写入沙盒证据草稿列表后经模型客户端发送；客户端收到的与请求证据完全一致 |
 | 5 | 发送失败时将失败证据写入沙盒证据草稿列表：`error` 是 `MODEL_SERVICE_FAILED: The model service failed before a response was available.`，`response` 只带 `protocol_feedback` 与 `transport_attempts`，再把原异常上抛，原异常的 `repr` 不进证据；主线程在中止前调用 `LifeEngine.record_failed_evidence` 补写尚未落盘的模型草稿。发送被取消时不写失败证据 |
 | 6 | 发送成功时先解析、校验回复，再写 `model_response` 证据进沙盒证据草稿列表；带协议纠错时证据的 `response` 末尾追加 `protocol_feedback`，`error` 是纠错文字 |
-| 7 | 回复通过校验时，历史接上一条 `assistant` 消息，按回复中的先后执行每个调用：只读工具（`recall_task_summary`、`search_memory`、`lookup_targets`）写回紧凑 JSON `tool` 消息；控制工具与被拒世界请求由 `AgentSandbox` 算出 `{"ok": true, "result": ..., "changes": ...}` 写回 `tool` 消息；受理持续开始动作、开始组或 `continue_activity` 时保留末尾 `assistant`（含 `boundary tool_calls`）并写入 `pending_boundary_calls`，通过 `sandbox.finish_wakeup` 封装 `DaySessionState` 与 `compaction_records` 后返回 `terminal_exit=True` 正常结束；受理 `search_world` 则保存 `SuspendedLoopState` 与 `DaySessionState`（含 `pending_boundary_calls`）挂起退出 |
+| 7 | 回复通过校验时，历史接上一条 `assistant` 消息，按回复中的先后执行每个调用：只读工具（`recall_task_summary`、`search_memory`、`lookup_targets`）写回紧凑 JSON `tool` 消息；控制工具与被拒世界请求由 `AgentSandbox` 算出 `{"ok": true, "result": ..., "changes": ...}` 写回 `tool` 消息；受理持续开始动作、开始组或 `continue_activity` 时保留末尾 `assistant`（含 `boundary tool_calls`）并写入 `pending_boundary_calls`，通过 `sandbox.finish_wakeup` 封装 `DaySessionState` 与 `compaction_records` 后返回 `terminal_exit=True` 正常结束；受理 `search_world` 或 `ask_assistant` 则保存 `SuspendedLoopState` 与 `DaySessionState`（含 `pending_boundary_calls`）挂起退出 |
 | 8 | 回复带协议纠错时，严禁向 `history` 插入第二条 `role: "user"` 消息，按下文无 `user` 纠偏规则处理并继续下一回合 |
 
 **日内确定性 Compaction 算法（`prompt_capacity.py` 与 `life_agent.py`）**：
@@ -985,3 +1004,51 @@ sequenceDiagram
 | 严格工具集 | 全部定义于 [search_requests.py](../../src/worldmock/state/interaction/search_requests.py) 并遵循 `deepseek_strict_schema`（无默认值、无 JSON Schema 关键字 `minLength`/`maxLength`/`minItems`/`maxItems`/`oneOf`）：`search_goods`（限定当前城市门店及全图线上商品，含 `instant: true` 即时到账商品，`category` 同时接受内部品类键与中文品类展示名）、`inspect_goods_offers`、`search_places`（限定当前城市地点及从当前地点直达的异地枢纽，附带受 `city_wide`/`MapEdge` 约束的出行选项）与 `submit_search_results` |
 | 交卷与 `Fact Guard` | 子会话严禁输出商品价格、运费、商铺评分、配送时长或可下单状态；仅通过 `submit_search_results` 提交至多 20 个合法 `goods_id` 与 10 个地点 `location_id`（`place_ids` 元素）及自然语言 `summary`；允许双列表均为空的零命中提交，此时 `summary` 必须明确说明未找到原因；提交时由 `SearchCatalogView.validate_submission` 校验（门店商品限当前城市、地点限当前城市及直达异地枢纽、且受 `scoped_app_id` 约束），交回后由 `LifeEngine.complete_searches` 执行二次 `Fact Guard` 白名单核对与实时报价/营业投影（线上 `instant: true` 商品按 `prompt_schemas.py` `_SEARCH_ROW` 输出 `"即时到账"` 途径、`store=null` 与 `delivery_fee="0 元"`） |
 | 回合预算与证据归属 | 回合上限读取搜索模型档 `max_react_turns`；耗尽仍未交卷则抛出 `ProtocolError("Search session turn budget exhausted")`；每次模型请求与响应草稿均在信封标明 `EventDraft.activity_id = search_activity_id` 且 `data.purpose = "search_session"` |
+
+<a name="agent-assistant-session"></a>
+### 个人助手子会话（`AssistantSessionRunner`）与混合式 `Fact Guard`
+
+个人助手子会话是在 `ActivityKind.ASSISTANT` 到达 `planned_end_at` 时由 `RunHost` 通过 `AssistantSessionRunner`（位于 `src/worldmock/agents/assistant/`）并发执行的独立多轮参谋子会话。它与 `SearchSessionRunner` 共用通用 `AgentLoop` 及 `SubSessionEvidenceCollector`（位于 `src/worldmock/agents/protocol/agent_loop.py`），通过 `ModelRegistry.resolve_assistant(app_id, agent_id)` 路由至专属模型档案运行（`call_kind = "assistant"`、`call_id = "{action_id}:assistant:{turn:04d}:attempt:1"`、`max_turns = task.turn_budget`、`allow_thinking = True` 按所绑定档案 `thinking` 布尔开关控制、`prompt_cache_key = None`、`purpose = "assistant_session"`、`activity_id = task.activity_id`），并经抽象只读协议 `AssistantContextHandle`（位于 `src/worldmock/agents/protocol/engine_handle.py`）与模拟引擎 `AssistantContextView` 交互。
+
+```mermaid
+flowchart LR
+    Init["assistant_user_message 轻量当前处境快照 (~1.5k 至 2.5k 字)"] --> Loop["AssistantSessionRunner (AgentLoop)"]
+    Loop --> Batch{"单轮输出批次检查"}
+    Batch -->|"混批或空工具"| ErrBatch["返回 TOOL_CALL_REQUIRED 协议反馈"]
+    ErrBatch --> Loop
+    Batch -->|"只读工具组 (query_memories / query_footprints / 目录三工具)"| ReadView["AssistantContextHandle 只读执行并返回脱敏 JSON"]
+    ReadView --> Loop
+    Batch -->|"单条 submit_assistant_reply"| GuardIn["循环内 Fact Guard：校验非空白、无十六进制内部串与 ID 白名单"]
+    GuardIn -->|"含未知或越界 goods_id / place_id"| ErrFact["返回 ASSISTANT_FACT_INVALID 工具错误供剩余回合修正"]
+    ErrFact --> Loop
+    GuardIn -->|"合法通过（纯问答允许空引用列表）"| Outcome["产出 AssistantSessionOutcome 交 complete_assistants 投影权威卡片"]
+```
+
+子会话首条 `user` 消息由 `assistant_user_message(task: AssistantTaskSpec)`（位于 `src/worldmock/agents/assistant/assistant_prompt.py`）组装单对象 JSON 并经 `render_layer_json` 序列化（强制执行 `FORBIDDEN_OBSERVATION_KEYS` 黑名单校验，严禁出现 `app_id`、`goods_id`、`location_id`、`activities`、`balance_fen`、`persona_views` 等内部键）：
+
+| 顶层键名 | 类型 | 内容与脱敏规则 |
+| --- | --- | --- |
+| `app_name` | `str` | 当前打开的个人助手应用显示名（如 `"ChatGPT"`、`"Claude"`） |
+| `thread_turn` | `int` | 当前会话轮次号（`>= 1`） |
+| `new_chat` | `bool` | 本次提问是否开启全新会话 |
+| `turn_budget` | `int` | 子会话最大模型回合数（取所路由模型档 `max_react_turns`） |
+| `prior_turns` | `list[dict]` | `new_chat = False` 时按序携带滑窗内各轮 `{"turn", "asked_at", "prompt", "reply", "referenced_goods", "referenced_places"}`（商品与地点均转为显示名，不含内部 ID）；首轮或 `new_chat = True` 为 `[]` |
+| `persona` | `str` | `render_card(persona_card(persona))` 生成的人设摘要文本（身份、作息、口味、已知人际关系） |
+| `environment` | `dict` | 含 `observed_at`、`local_date`、`weather`、`position`（停留 `{"mode": "stay", "place": display_name}` 或在途 `{"mode": "transit", "origin", "destination", "method", "eta", "remaining"}`）、`duty`、`tomorrow`、`body`（四项体感分级文字，严禁数值）与 `balance`（`money_phrase` 可读元字符串） |
+| `todo` | `dict` | 含 `ongoing_activities`、`paused_activities`、`day_plan`、`errands` 与剥离 `order_id` 的 `in_transit_orders` |
+| `open_apps` | `list[str]` | 目录全部可下单应用显示名列表 |
+| `category_overview` | `dict[str, int]` | 各商品品类中文名到商品总数的映射 |
+| `prompt` | `str` | 数字人本次发来的提问或追问原文 |
+
+子会话全回合恒定挂载 `ASSISTANT_SESSION_MODELS` 六个严格工具（定义于 `src/worldmock/state/interaction/assistant_requests.py`，全部必填无默认值，符合 `deepseek_strict_schema`，并计算 `assistant_prompt_sha256()` 与 `assistant_tool_schema_sha256()`）：
+
+| 工具名 | 请求模型 | 参数与职责边界 |
+| --- | --- | --- |
+| `query_memories` | `QueryMemoriesRequest` | `category`（饮食/工作/生活/全部）、`time`（`MEMORY_TIME_PATTERN`）、`keyword`（`<= 40` 字、`<= 4` 词或 `null`）、`include_views: bool`；只读检索本人已发布记忆与脱敏 `views`，不受主循环三次上限限制 |
+| `query_footprints` | `QueryFootprintsRequest` | `domain`（`purchases` / `stays` / `app_usage` / `activities`）、`start_date`、`end_date`、`keyword`（`1..100` 字或 `null`）、`limit`（`1..50`）、`offset`（`>= 0`）；返回区间汇总 `summary` 与脱敏分页 `items`（投影规则见[模拟引擎](04-simulation-engine.md#simulation-engine-个人助手)） |
+| `search_goods` | `SearchGoodsRequest` | 直接单源复用 `state/interaction/search_requests.py`，按 `anchor_location_id` 检索同城或目的地城市门店商品及全图线上商品 |
+| `inspect_goods_offers` | `InspectGoodsOffersRequest` | 直接单源复用 `search_requests.py`（`1..20` 个去重 `goods_id`），试算实时单价、运费、营业状态与在途 `buyable_in_transit` |
+| `search_places` | `SearchPlacesRequest` | 直接单源复用 `search_requests.py`，按 `anchor_location_id` 检索同城及直达异地枢纽的营业时段、可用单元与实时出行方案 |
+| `submit_assistant_reply` | `SubmitAssistantReplyRequest` | `reply`（去首尾空白 `1..2000` 字自然语言解答，严禁含八位以上十六进制串 `contains_hex_identity`）、`referenced_goods_ids`（`0..10` 项去重）、`referenced_place_ids`（`0..10` 项去重）；通过循环内 `Fact Guard` 白名单核验后结束子会话 |
+
+单轮模型回复必须全为前五个只读工具的并行调用，或单独一条 `submit_assistant_reply`；混批或无工具调用在循环内返回 `TOOL_CALL_REQUIRED`。若在 `turn_budget` 耗尽前仍未合法交卷，直接抛出 `ProtocolError("Assistant session turn budget exhausted")` 并将已产生的模型请求与响应草稿挂在 `error.evidence_drafts` 供 `RunHost` 补写落盘，绝不合成兜底回答。

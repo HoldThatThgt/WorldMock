@@ -15,6 +15,7 @@ class ActivityKind(StrEnum):
     INTERACT = "interact"
     PURCHASE = "purchase"
     SEARCH = "search"
+    ASSISTANT = "assistant"
 
 
 class ActivityStatus(StrEnum):

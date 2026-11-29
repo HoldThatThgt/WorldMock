@@ -5,7 +5,7 @@ from __future__ import annotations
 from worldmock.foundation.models import FrozenModel
 import re
 from worldmock.exchange_engine.conditions.activity_rules import MAIN_ACTIVITY_ACTIONS, SIDE_ACTIVITY_ACTIONS
-from worldmock.state.interaction.actions import SEARCH_TOOL, START_TOOLS
+from worldmock.state.interaction.actions import ASSISTANT_TOOL, SEARCH_TOOL, START_TOOLS
 from worldmock.state.interaction.sleep import parse_sleep_minutes
 from collections.abc import Sequence
 from typing import Annotated, Any, Literal
@@ -208,6 +208,31 @@ class SearchWorldRequest(ToolRequestModel):
 
 
 
+#: 个人助手提问或追问正文的字符上限（DeepSeek strict 禁 maxLength，由本地校验执行）。
+ASSISTANT_PROMPT_MAX_CHARS = 1000
+
+
+class AskAssistantRequest(ToolRequestModel):
+    """@brief 打开手机上的个人助手应用提问或继续追问。"""
+
+    #: 要打开的个人助手应用完整名称。
+    app: str = Field(pattern=r"\S", description="要打开的个人助手应用完整名称。")
+    #: 向个人助手提出的问题或继续追问的正文。
+    prompt: str = Field(pattern=r"\S", description="向个人助手提出的问题或继续追问的正文。")
+    #: 是否开启新对话。
+    new_chat: bool = Field(description="是否开启新对话，开启新话题写布尔真值，接着当前对话追问写布尔假值。")
+
+    @field_validator("prompt")
+    @classmethod
+    def validate_prompt(cls, prompt: str) -> str:
+        """@brief 提问正文去掉首尾空白后非空且不超过 1000 字。"""
+        if len(prompt.strip()) > ASSISTANT_PROMPT_MAX_CHARS:
+            _LOGGER.error("Assistant prompt exceeds its character limit")
+            raise ValueError("assistant prompt exceeds 1000 characters")
+        return prompt
+
+
+
 class RecallTaskSummaryRequest(ToolRequestModel):
     """@brief 按本轮可见的任务、当日目标或活动名称只读回看进展（会话名不在七层中出现，不可回看）。"""
 
@@ -215,35 +240,44 @@ class RecallTaskSummaryRequest(ToolRequestModel):
     task_name: str = Field(pattern=r"\S")
 
 
+#: 检索记忆的时间范围格式（主循环 search_memory 与个人助手子会话 query_memories 共用）。
+MEMORY_TIME_PATTERN = (
+    r"^(今天( \d{2}:\d{2}(~\d{2}:\d{2})?)?|全部|\d{4}(-\d{2}(-\d{2}(~\d{4}-\d{2}-\d{2})?)?)?)$"
+)
 #: 检索记忆关键词的上限：去掉首尾空白后的字数与按空白拆开的词数（DeepSeek strict 禁 maxLength，由本地校验执行）。
 MEMORY_KEYWORD_MAX_CHARS = 40
 MEMORY_KEYWORD_MAX_WORDS = 4
+
+
+def validate_memory_keyword(keyword: str | None) -> str | None:
+    """@brief 关键词去掉首尾空白后非空、至多 40 字、按空白拆开至多 4 个词（DeepSeek strict 禁 maxLength，由本地校验兜住）。"""
+    if keyword is None:
+        return None
+    words = keyword.split()
+    if not words:
+        _LOGGER.error("Memory search keyword is blank")
+        raise ValueError("memory search keyword must contain a word or be null")
+    if len(keyword.strip()) > MEMORY_KEYWORD_MAX_CHARS:
+        _LOGGER.error("Memory search keyword exceeds its character limit")
+        raise ValueError("memory search keyword exceeds 40 characters")
+    if len(words) > MEMORY_KEYWORD_MAX_WORDS:
+        _LOGGER.error("Memory search keyword has too many words")
+        raise ValueError("memory search keyword has more than four words")
+    return keyword
 
 
 class SearchMemoryRequest(ToolRequestModel):
     """@brief 按类别和时间查自己过去的记忆，可以加关键词，不改变世界。"""
 
     category: Literal["饮食", "工作", "生活", "全部"]
-    time: str = Field(pattern=r"^(今天( \d{2}:\d{2}(~\d{2}:\d{2})?)?|全部|\d{4}(-\d{2}(-\d{2}(~\d{4}-\d{2}-\d{2})?)?)?)$")
+    time: str = Field(pattern=MEMORY_TIME_PATTERN)
     keyword: str | None
 
     @field_validator("keyword")
     @classmethod
     def validate_keyword(cls, keyword: str | None) -> str | None:
-        """@brief 关键词去掉首尾空白后非空、至多 40 字、按空白拆开至多 4 个词（DeepSeek strict 禁 maxLength，由本地校验兜住）。"""
-        if keyword is None:
-            return None
-        words = keyword.split()
-        if not words:
-            _LOGGER.error("Memory search keyword is blank")
-            raise ValueError("memory search keyword must contain a word or be null")
-        if len(keyword.strip()) > MEMORY_KEYWORD_MAX_CHARS:
-            _LOGGER.error("Memory search keyword exceeds its character limit")
-            raise ValueError("memory search keyword exceeds 40 characters")
-        if len(words) > MEMORY_KEYWORD_MAX_WORDS:
-            _LOGGER.error("Memory search keyword has too many words")
-            raise ValueError("memory search keyword has more than four words")
-        return keyword
+        """@brief 委托共用记忆关键词校验函数核验非空、字数与词数上限。"""
+        return validate_memory_keyword(keyword)
 
 
 
@@ -681,8 +715,8 @@ class LookupTargetsRequest(ToolRequestModel):
 
 ActionRequest = Annotated[
     StartMainActivityRequest | StartSideActivityRequest | SearchWorldRequest |
-    ContinueActivityRequest | RecallTaskSummaryRequest | ReportStatusRequest |
-    PauseActivityRequest | ConcludeActivityRequest | ReviseDayPlanRequest,
+    AskAssistantRequest | ContinueActivityRequest | RecallTaskSummaryRequest |
+    ReportStatusRequest | PauseActivityRequest | ConcludeActivityRequest | ReviseDayPlanRequest,
     Field(union_mode="left_to_right"),
 ]
 
@@ -691,6 +725,7 @@ ActionRequest = Annotated[
 REQUEST_MODELS: dict[str, type[FrozenModel]] = {
     **dict(zip(START_TOOLS, (StartMainActivityRequest, StartSideActivityRequest), strict=True)),
     SEARCH_TOOL: SearchWorldRequest,
+    ASSISTANT_TOOL: AskAssistantRequest,
     "continue_activity": ContinueActivityRequest,
     "recall_task_summary": RecallTaskSummaryRequest,
     "report_status": ReportStatusRequest,

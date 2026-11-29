@@ -143,9 +143,9 @@ def _gate(value: Any, comparison: str, threshold: Any, note: str | None = None) 
 
 
 def _decision_model_requests(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """@brief 取人物行动唤醒的模型请求事件：排除任一带 purpose 的请求（search_session、工作验收、零点计划 plan_day、
-    日月年回顾 memory_digest）；带工具的请求只在工具中有 start_main_activity 时计入，所以只带 submit_reflection 的就寝反思及其
-    校验重试不计，不带工具的记忆巩固照计（docs/design/07-evaluation.md）。"""
+    """@brief 取人物行动唤醒的模型请求事件：排除任一带 purpose 的请求（search_session、assistant_session、工作验收、
+    零点计划 plan_day、日月年回顾 memory_digest）；带工具的请求只在工具中有 start_main_activity 时计入，所以只带
+    submit_reflection 的就寝反思及其校验重试不计，不带工具的记忆巩固照计（docs/design/07-evaluation.md）。"""
     selected = []
     for event in events:
         data = event.get("data", {})

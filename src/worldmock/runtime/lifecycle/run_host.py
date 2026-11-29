@@ -1,4 +1,4 @@
-"""@brief 运行宿主 RunHost：驱动全局离散时钟屏障、并发唤醒与搜索子会话及共同检查点（docs/design/10-runtime.md）。"""
+"""@brief 运行宿主 RunHost：驱动全局离散时钟屏障、并发唤醒、搜索与个人助手子会话及共同检查点（docs/design/10-runtime.md）。"""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, NoReturn
 
+from worldmock.agents.assistant.assistant_session import AssistantSessionRunner
 from worldmock.agents.life_agent import LifeAgent, PersonInputs
 from worldmock.agents.memory.life_memory import MemoryStep, MemoryStepOutcome, save_step
 from worldmock.agents.memory.workspace import create_workspaces, memory_stores, snapshot_workspaces
@@ -25,7 +26,13 @@ from worldmock.recording_engine.storage.opslog import transport_wait_record
 from worldmock.runtime.lifecycle.midnight import settle_pending_day_plans, settle_pending_memory_digests
 from worldmock.runtime.monitoring.status import write_status
 from worldmock.simulation_engine.engine import LifeEngine
-from worldmock.state.decisions.barrier import AgentWakeupInput, BarrierCommitReceipt, SandboxOutcome, SearchTaskSpec
+from worldmock.state.decisions.barrier import (
+    AgentWakeupInput,
+    AssistantTaskSpec,
+    BarrierCommitReceipt,
+    SandboxOutcome,
+    SearchTaskSpec,
+)
 from worldmock.state.decisions.results import CounterfactualIntervention, CounterfactualReceipt
 from worldmock.state.decisions.round import SchedulingState
 from worldmock.state.identity import RunIdentity
@@ -126,15 +133,23 @@ class RunHost:
             raise
 
     async def step(self) -> None:
-        """@brief 一步：先处理到期搜索，再并行唤醒就绪人物，无待搜索与就绪人物才推进时钟，最后写检查点。"""
+        """@brief 一步：依次处理到期搜索、到期个人助手与就绪人物唤醒，无待办时推进时钟并写检查点。"""
         searches = self.engine.due_searches()
         if searches:
             await self._search_barrier(searches)
+        assistants = self.engine.due_assistants()
+        if assistants:
+            await self._assistant_barrier(assistants)
         before = self.engine.scheduling_state()
         if before.ready_agent_ids:
             await self._decision_barrier(before)
         after = self.engine.scheduling_state()
-        if not after.ready_agent_ids and after.next_event_at is not None and not self.engine.due_searches():
+        if (
+            not after.ready_agent_ids
+            and after.next_event_at is not None
+            and not self.engine.due_searches()
+            and not self.engine.due_assistants()
+        ):
             await self._advance(after.next_event_at)
         self.step_count += 1
         await self._checkpoint()
@@ -193,6 +208,25 @@ class RunHost:
         self._log_transport_waits(outcomes)
         write_status(self.run_dir, "running", "resolving")
         self.engine.complete_searches(outcomes)
+
+    async def _assistant_barrier(self, assistants: Sequence[tuple[AssistantTaskSpec, Any]]) -> None:
+        """@brief 按应用与人物路由模型档，并发执行到期个人助手子会话并在主线程完成事实核验与副槽位释放。"""
+        write_status(self.run_dir, "running", "deciding")
+        jobs = [
+            _BarrierJob(
+                task.agent_id,
+                task.origin_wakeup_id,
+                view,
+                AssistantSessionRunner().run(
+                    task, view, self._registry.resolve_assistant(task.app_id, task.agent_id),
+                ),
+            )
+            for task, view in assistants
+        ]
+        outcomes = await self._gather_barrier(jobs, "Concurrent assistant sessions failed")
+        self._log_transport_waits(outcomes)
+        write_status(self.run_dir, "running", "resolving")
+        self.engine.complete_assistants(outcomes)
 
     async def _decision_barrier(self, state: SchedulingState) -> None:
         """@brief 校验就绪人物，分配只读唤醒快照与沙盒并并发推理，主线程提交后落盘无冲突人物记忆。"""
