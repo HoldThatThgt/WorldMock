@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 from pydantic import ValidationError
 
 from worldmock.configuration.inputs.environment import EnvironmentInputs, environment_identity, load_environment
-from worldmock.configuration.inputs.models import PersonaConfig, referenced_profile_ids
+from worldmock.configuration.inputs.models import PersonaConfig, effective_max_tokens, referenced_profile_ids
 from worldmock.configuration.inputs.warnings import frozen_input_warnings
 from worldmock.configuration.model.model_metadata import frozen_metadata_loader
 from worldmock.foundation.errors import IntegrityError
@@ -129,7 +129,7 @@ def _expected_profile_identity(inputs: EnvironmentInputs, profile_id: str) -> St
     profile = inputs.config.models[profile_id]
     metadata = inputs.model_metadata[profile_id]
     return StageProfileIdentity(**profile.model_dump(exclude={"api_key_env"}), model_metadata=metadata,
-                                effective_max_tokens=min(profile.max_output_tokens, metadata.max_output_tokens))
+                                effective_max_tokens=effective_max_tokens(profile.max_output_tokens, metadata))
 
 
 def _validate_routing_and_profiles(inputs: EnvironmentInputs, checked: ModelIdentity) -> None:

@@ -464,7 +464,7 @@ MUTATIONS = (
          "::test_persona_and_config_serialize_without_warnings_and_keep_arrays_as_written",)),
     SourceMutation("action_output_budget_back_to_eight_thousand",
         'worldmock.runtime.framework.setup::stage_profile_identity',
-        "effective = min(profile.max_output_tokens, metadata.max_output_tokens)", "effective = 8000",
+        "effective = effective_max_tokens(profile.max_output_tokens, metadata)", "effective = 8000",
         ("tests/integration/runtime/test_runtime_inputs_contract.py"
          "::test_prepared_runs_carry_the_frozen_agent_inputs_and_the_model_identity",)),
     SourceMutation("content_less_app_listed_as_target", 'worldmock.simulation_engine.observation.layers.observe::ObservationBuilder._catalog_bindings',

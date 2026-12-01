@@ -104,10 +104,12 @@ def _live(engine, until: int | None = None, decide=settle_decision) -> None:
 
 def _stage_registry(engine, stage: str, client):
     """@brief 按当前引擎配置的阶段模型档案构造最小注册表。"""
+    from worldmock.configuration.inputs.models import effective_max_tokens
+
     cfg = engine.context.config
     pid = getattr(cfg.model_routing, stage)
     prof, meta = cfg.models[pid], engine.context.inputs.model_metadata[pid]
-    binding = ResolvedModelBinding(pid, prof, meta, client, min(prof.max_output_tokens, meta.max_output_tokens))
+    binding = ResolvedModelBinding(pid, prof, meta, client, effective_max_tokens(prof.max_output_tokens, meta))
     return SimpleNamespace(resolve=lambda _stage, _aid: binding)
 
 

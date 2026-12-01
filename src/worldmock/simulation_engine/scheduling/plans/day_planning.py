@@ -17,7 +17,7 @@ from typing import Any, Sequence
 from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
-from worldmock.configuration.inputs.models import ModelMetadata
+from worldmock.configuration.inputs.models import ModelMetadata, effective_max_tokens
 
 from worldmock.foundation.errors import ProtocolError
 from worldmock.recording_engine.events.models import EventDraft
@@ -106,16 +106,17 @@ def prepare_plan_day(payload: dict[str, Any], model_name: str) -> dict[str, Any]
 
 
 def fit_plan_day(payload: dict[str, Any], sentences: Sequence[str], model_name: str,
-                 metadata: ModelMetadata) -> tuple[dict, int]:
+                 metadata: ModelMetadata, max_output_tokens: int = PLAN_DAY_MAX_TOKENS) -> tuple[dict, int]:
     """@brief 整次请求达到窗口 85% 时先裁掉较早的当日经历句子；仍超限按容量故障处理。
 
     @return (请求, 实际保留的经历句子条数；保留的是最后这些条)
     """
     limit = CONTEXT_THRESHOLD * model_context_length(model_name, metadata)
+    reserve = effective_max_tokens(max_output_tokens, metadata)
     kept = list(sentences)
     while True:
         request = prepare_plan_day({**payload, "已核验经历": kept}, model_name)
-        request["max_tokens"] = min(PLAN_DAY_MAX_TOKENS, metadata.max_output_tokens)
+        request["max_tokens"] = reserve
         if request_token_count(request) <= limit:
             return request, len(kept)
         if not kept:

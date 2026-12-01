@@ -148,7 +148,7 @@ def _fit_plan_day_with_binding(inputs: Any, binding: ResolvedModelBinding) -> tu
     """@brief 按人物绑定的输出上限与思考开关构造并检查日计划请求。"""
     sentences = [sentence for sentence, _ in inputs.experiences]
     original, kept = day_planning.fit_plan_day(
-        inputs.payload, sentences, binding.profile.requested_model, binding.metadata,
+        inputs.payload, sentences, binding.profile.requested_model, binding.metadata, binding.effective_max_tokens,
     )
     _apply_binding_options(original, binding)
     _ensure_binding_capacity(original, binding, "plan_day request capacity exceeded")
@@ -162,7 +162,9 @@ async def _prepare_memory_digest(
     """@brief 为单个人物生成并校验一期回顾；超限耗尽仍生成 fallback 结果交由主线程提交。"""
     caller = MemoryDigestClient(binding.client, {"requested_model": binding.profile.requested_model})
     now, period = engine.context.state.current_time, inputs.period
-    original = memory_digest.prepare_digest_request(inputs, caller.model_name, binding.metadata)
+    original = memory_digest.prepare_digest_request(
+        inputs, caller.model_name, binding.metadata, binding.effective_max_tokens,
+    )
     _apply_binding_options(original, binding)
     _ensure_binding_capacity(original, binding, "memory digest request capacity exceeded")
     request, evidence, previous, accepted, error, call_id = original, [], None, {}, None, ""

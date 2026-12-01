@@ -49,7 +49,7 @@ class SearchSessionRunner:
         catalog: SearchCatalogHandle,
         resolved: ResolvedModelBinding,
     ) -> SearchSessionOutcome:
-        """@brief 在禁用思考模式下执行搜索子会话直至合法交卷或预算耗尽抛 ProtocolError。"""
+        """@brief 按绑定模型档思考开关执行搜索子会话直至合法交卷或预算耗尽抛 ProtocolError。"""
         collector = SubSessionEvidenceCollector(task.action_id, task.activity_id, SEARCH_SESSION_PURPOSE)
         config = LoopConfig(
             scope_id=task.action_id,
@@ -59,7 +59,6 @@ class SearchSessionRunner:
             binding=resolved,
             start_turn=1,
             max_turns=task.turn_budget,
-            allow_thinking=False,
             purpose=SEARCH_SESSION_PURPOSE,
             activity_id=task.activity_id,
             exhausted_message=_BUDGET_EXHAUSTED,

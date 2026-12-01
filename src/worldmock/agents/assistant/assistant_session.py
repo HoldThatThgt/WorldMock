@@ -61,7 +61,6 @@ class AssistantSessionRunner:
             binding=resolved,
             start_turn=1,
             max_turns=task.turn_budget,
-            allow_thinking=True,
             purpose=ASSISTANT_SESSION_PURPOSE,
             activity_id=task.activity_id,
             exhausted_message=_BUDGET_EXHAUSTED,

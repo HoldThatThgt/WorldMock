@@ -19,6 +19,7 @@ from tests.life.conftest import (
 )
 from tests.life.environment_runtime import act, events, observe_only
 from worldmock.agents.prompt.narration import render_layer_json
+from worldmock.configuration.inputs.models import effective_max_tokens
 from worldmock.configuration.model.model_registry import ResolvedModelBinding
 from worldmock.foundation.time.readable import local_date
 from worldmock.runtime.lifecycle.midnight import settle_pending_day_plans, settle_pending_memory_digests
@@ -121,7 +122,7 @@ def test_recent_days_and_searchable_stay_byte_identical_through_a_day(engine_fac
         pid = getattr(cfg.model_routing, stage)
         prof, meta = cfg.models[pid], engine.context.inputs.model_metadata[pid]
         cli = cls({"requested_model": prof.requested_model})
-        bindings[stage] = ResolvedModelBinding(pid, prof, meta, cli, min(prof.max_output_tokens, meta.max_output_tokens))
+        bindings[stage] = ResolvedModelBinding(pid, prof, meta, cli, effective_max_tokens(prof.max_output_tokens, meta))
     registry = SimpleNamespace(resolve=lambda stage, aid: bindings[stage])
     assert [item["period"] for item in drive(settle_pending_memory_digests(engine, registry))] == [
         "2026-01-05"]

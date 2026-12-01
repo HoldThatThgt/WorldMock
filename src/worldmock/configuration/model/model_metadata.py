@@ -18,6 +18,7 @@ from worldmock.configuration.inputs.models import (
     ModelMetadata,
     ModelProfileConfig,
     RunConfig,
+    effective_max_tokens,
     referenced_profile_ids,
 )
 
@@ -137,17 +138,35 @@ def _require_service_urls(config: ModelProfileConfig) -> None:
         raise ValueError("Model metadata URL does not identify the configured model service")
 
 
+def _extract_context_window(row: Mapping[str, Any]) -> int:
+    """@brief 按同源字段 context_window、context_length 与 limit.context 提取并核对一致的总上下文容量。"""
+    candidates: list[Any] = []
+    for key in ("context_window", "context_length"):
+        if key in row and row[key] is not None:
+            candidates.append(row[key])
+    if "limit" in row and row["limit"] is not None:
+        limit = row["limit"]
+        if not isinstance(limit, Mapping):
+            _metadata_invalid()
+        if "context" in limit and limit["context"] is not None:
+            candidates.append(limit["context"])
+    if not candidates or any(type(val) is not int or val <= 0 for val in candidates) or len(set(candidates)) != 1:
+        _metadata_invalid()
+    return candidates[0]
+
+
 def parse_model_metadata(config: ModelProfileConfig, payload: object) -> ModelMetadata:
-    """@brief 服务必须给出唯一匹配模型、总容量与输出上限，缺失能力直接拒绝。"""
+    """@brief 服务必须给出唯一匹配模型与总容量（及可选输出上限），缺失或冲突直接拒绝。"""
     if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
         _metadata_invalid()
     matching = [row for row in payload["data"] if isinstance(row, dict) and row.get("id") == config.requested_model]
     if len(matching) != 1:
         _metadata_invalid()
     row = matching[0]
+    context_window = _extract_context_window(row)
     try:
         metadata = ModelMetadata(requested_model=config.requested_model, metadata_url=config.metadata_url,
-                                 context_window=row.get("context_window"),
+                                 context_window=context_window,
                                  max_output_tokens=row.get("max_output_tokens"))
     except ValidationError:
         _metadata_invalid()
@@ -156,6 +175,8 @@ def parse_model_metadata(config: ModelProfileConfig, payload: object) -> ModelMe
                   f"context_window {config.context_window}")
         _LOGGER.error("%s", reason)
         raise ValueError(reason)
+    if effective_max_tokens(config.max_output_tokens, metadata) > metadata.context_window:
+        _metadata_invalid()
     return metadata
 
 
@@ -225,7 +246,7 @@ def load_active_metadata(
 
 
 def _verify_metadata_matches_profile(profile: ModelProfileConfig, metadata: ModelMetadata) -> None:
-    """@brief 校验元数据返回的模型名、端点与最小上下文长度满足配置档声明。"""
+    """@brief 校验元数据返回的模型名、端点、最小上下文长度与输出上限均满足配置档声明。"""
     if metadata.requested_model != profile.requested_model or metadata.metadata_url != profile.metadata_url:
         _LOGGER.error("Model metadata identity disagrees with profile %s", profile.requested_model)
         raise ValueError("model context metadata is unavailable")
@@ -234,3 +255,9 @@ def _verify_metadata_matches_profile(profile: ModelProfileConfig, metadata: Mode
                   f"context_window {profile.context_window}")
         _LOGGER.error("%s", reason)
         raise ValueError(reason)
+    if effective_max_tokens(profile.max_output_tokens, metadata) > metadata.context_window:
+        _LOGGER.error(
+            "Model profile %s effective_max_tokens exceeds context_window %d",
+            profile.requested_model, metadata.context_window,
+        )
+        raise ValueError("model context metadata is unavailable")

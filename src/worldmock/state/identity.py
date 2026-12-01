@@ -9,6 +9,7 @@ from pydantic import Field, StrictBool, field_validator, model_validator
 from worldmock.configuration.inputs.models import (
     ModelMetadata,
     ModelRoutingConfig,
+    effective_max_tokens,
     has_assistant_routing,
     referenced_profile_ids,
 )
@@ -96,7 +97,11 @@ class StageProfileIdentity(FrozenModel):
             _LOGGER.error("Stage profile %s compact_trigger_tokens %d exceeds 85%% of context_window %d",
                           self.requested_model, self.compact_trigger_tokens, self.context_window)
             raise ValueError("compact_trigger_tokens must be strictly less than int(context_window * 0.85)")
-        expected_tokens = min(self.max_output_tokens, meta.max_output_tokens)
+        expected_tokens = effective_max_tokens(self.max_output_tokens, meta)
+        if expected_tokens > meta.context_window:
+            _LOGGER.error("Stage profile %s effective_max_tokens %d exceeds context_window %d",
+                          self.requested_model, expected_tokens, meta.context_window)
+            raise ValueError("effective_max_tokens exceeds model context_window")
         if self.effective_max_tokens != expected_tokens:
             _LOGGER.error("effective_max_tokens %d disagrees with expected %d",
                           self.effective_max_tokens, expected_tokens)

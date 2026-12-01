@@ -42,13 +42,13 @@ def _call(cid: str, name: str, args: dict[str, Any]) -> SimpleNamespace:
                            function=SimpleNamespace(name=name, arguments=json.dumps(args, ensure_ascii=False)))
 
 
-def _reply(calls: list[SimpleNamespace]) -> SimpleNamespace:
+def _reply(calls: list[SimpleNamespace], *, reasoning: str | None = None) -> SimpleNamespace:
     """@brief 构造模型响应替身。"""
     return SimpleNamespace(
         model="deepseek-chat",
         choices=[SimpleNamespace(finish_reason="tool_calls",
                                  message=SimpleNamespace(role="assistant", content=None,
-                                                         tool_calls=calls, reasoning_content=None))],
+                                                         tool_calls=calls, reasoning_content=reasoning))],
         usage={"prompt_tokens": 80, "completion_tokens": 16},
     )
 
@@ -97,13 +97,13 @@ class _FakeCatalog:
         return self._verdicts.pop(0)
 
 
-def _binding(client: Any) -> ResolvedModelBinding:
-    """@brief 构造开启思考开关的模型档，验证子会话依然强制关闭思考。"""
+def _binding(client: Any, *, thinking: bool = False) -> ResolvedModelBinding:
+    """@brief 构造按模型档 thinking 开关驱动搜索子会话的绑定。"""
     profile = ModelProfileConfig(
         provider="openai_compatible", base_url="https://api.example.invalid/v1",
         requested_model="deepseek-chat", api_key_env="WORLDMOCK_API_KEY",
         metadata_url="https://api.example.invalid/v1/models", context_window=262144,
-        thinking=True, max_output_tokens=4096, max_react_turns=8,
+        thinking=thinking, max_output_tokens=4096, max_react_turns=8,
     )
     meta = ModelMetadata(
         requested_model="deepseek-chat", metadata_url="https://api.example.invalid/v1/models",
@@ -194,3 +194,24 @@ async def test_search_session_wraps_catalog_errors_and_accepts_zero_hit_submissi
     ])
     with pytest.raises(RuntimeError, match="TOOL_SERVICE_FAILED"):
         await runner.run(_task(turn_budget=3), bad_catalog, _binding(bad_client))
+
+
+@pytest.mark.asyncio
+async def test_search_session_respects_profile_thinking_and_preserves_empty_reasoning():
+    """@brief 搜索子会话按绑定档案 thinking 启停思考，并在多轮历史中保留空字符串 reasoning_content。"""
+    runner = SearchSessionRunner()
+    catalog = _FakeCatalog([{"valid": True}])
+    client = _ScriptedSearchClient([
+        _reply([_call("s1", "search_goods", {
+            "keywords": ["拿铁"], "category": None, "app": "app-meituan", "store": None,
+            "max_price_yuan": None, "open_only": True, "limit": 10, "offset": 0})], reasoning="先看商品。"),
+        _reply([_call("s2", "inspect_goods_offers", {"goods_ids": ["g-latte"]})], reasoning=""),
+        _reply([_call("s3", "submit_search_results", {
+            "goods_ids": ["g-latte"], "place_ids": [], "summary": "推荐燕麦拿铁。"})], reasoning="已确认。"),
+    ])
+    outcome = await runner.run(_task(turn_budget=4), catalog, _binding(client, thinking=True))
+    assert outcome.goods_ids == ("g-latte",)
+    assert all(req["extra_body"] == {"thinking": {"type": "enabled"}} for req in client.requests)
+    assistants = [msg for msg in client.requests[2]["messages"] if msg["role"] == "assistant"]
+    assert assistants[0]["reasoning_content"] == "先看商品。"
+    assert assistants[1]["reasoning_content"] == ""

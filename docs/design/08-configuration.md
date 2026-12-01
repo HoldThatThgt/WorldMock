@@ -142,7 +142,7 @@ flowchart TD
 | `ModelProfileConfig` | `metadata_url` | 必填，同一模型服务的显式元数据接口 |
 | `ModelProfileConfig` | `context_window` | 必填严格整数，至少 `262144`，声明最低上下文要求 |
 | `ModelProfileConfig` | `thinking` | 必填严格布尔值，控制请求 `extra_body.thinking` 开关与思考内容校验 |
-| `ModelProfileConfig` | `max_output_tokens` | 必填正严格整数，模型档单次请求输出预留上限；实际有效值 `effective_max_tokens = min(max_output_tokens, metadata.max_output_tokens)` |
+| `ModelProfileConfig` | `max_output_tokens` | 必填正严格整数，模型档单次请求输出预留上限；实际有效值 `effective_max_tokens(max_output_tokens, metadata)`（服务端返回 `max_output_tokens` 时取两者较小值，未返回时取模型档 `max_output_tokens` 且不得超过服务端总容量） |
 | `ModelProfileConfig` | `compact_trigger_tokens` | 默认 `80000`，严格整数 `>= 16384`，日内 Compaction 触发阈值；`validate_compact_trigger` 校验严格满足 `compact_trigger_tokens < int(context_window * 0.85)`，不成立抛出 `ValueError("compact_trigger_tokens must be strictly less than int(context_window * 0.85)")` 并统一映射为 `EnvironmentInputError("config.toml", "RUN_CONFIG_INVALID", reason)` |
 | `ModelProfileConfig` | `prompt_cache_key` | 默认 `false`，`strict=True` 下仅接受严格布尔值；为 `true` 时仅主循环 `action` 请求在 `extra_body` 内注入 `"prompt_cache_key": f"{run_id}:a{agent_id}:{local_date}"` |
 | `ModelProfileConfig` | `max_retries` | 默认 `0`，严格整数 `0–10`，可重试非传输服务拒绝；限流 429 用尽后停放重发 |
@@ -195,9 +195,8 @@ flowchart TD
 <a name="configuration-上下文核验"></a>
 ## 权威上下文核验
 
-只读取实际服务元数据，针对 `referenced_profile_ids(model_routing)`（涵盖常驻四阶段、`assistant`、`assistant_apps` 与 `agent_overrides`）实际引用的每个模型档分别按 `requested_model` 精确匹配唯一 `data[].id`，要求严格正整数
-`context_window` 与 `max_output_tokens`。总容量不得低于模型档声明的 `context_window`，输出上限不得超过总容量。
-元数据缺失、身份不存在或能力不足直接失败（`_config_reason` 对 `("models", profile_id, ...)` 等路径生成精确字段错误并报 `RUN_CONFIG_INVALID`），不使用社区表、静态模型表或估算。
+只读取实际服务元数据，针对 `referenced_profile_ids(model_routing)`（涵盖常驻四阶段、`assistant`、`assistant_apps` 与 `agent_overrides`）实际引用的每个模型档分别按 `requested_model` 精确匹配唯一 `data[].id`：总容量从同源字段 `context_window`、`context_length` 与 `limit.context` 读取（至少存在一项非空值；所有出现的非空值均须为严格正整数且数值一致，`limit` 非空但不是对象时拒绝），`max_output_tokens` 为可选正严格整数（缺失或 `null` 时冻结为 `None`；存在时须为严格正整数且不超过总容量）。总容量不得低于模型档声明的 `context_window`，且 `effective_max_tokens(profile.max_output_tokens, metadata)` 不得超过服务端总容量。
+元数据缺失、身份不存在、字段冲突或能力不足直接失败（`_config_reason` 对 `("models", profile_id, ...)` 等路径生成精确字段错误并报 `RUN_CONFIG_INVALID`），不使用社区表、静态模型表或估算。
 接口位于 `model_metadata.py`，token 计数用 litellm 的 `token_counter`，经模型客户端模块取得。
 
 纯环境校验允许只读元数据 HTTP，不发生成请求。连接（含 TLS 与代理）、超时、响应体中断与 429/5xx 整次重试（GET、核对
@@ -207,7 +206,7 @@ flowchart TD
 恢复与重放不访问模型服务：运行进程读父运行清单 `model_identity.profiles` 冻结的 `model_metadata`；
 清单里的值缺失或不合法时报 `Frozen model metadata is missing or invalid`。
 服务容量在运行途中变小时，恢复不会提前发现，第一次模型调用以参数错误失败。
-发送容量与浓缩阈值取对应绑定档已核验的实际总容量，预留输出取 `effective_max_tokens = min(profile.max_output_tokens, metadata.max_output_tokens)`。
+发送容量与浓缩阈值取对应绑定档已核验的实际总容量，预留输出取 `effective_max_tokens(profile.max_output_tokens, metadata)`。
 
 <a name="configuration-配置验证"></a>
 ## 校验与输入冻结

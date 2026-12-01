@@ -23,6 +23,7 @@ from worldmock.configuration.inputs.models import (
     ModelStageOverride,
     PersonaConfig,
     RunConfig,
+    effective_max_tokens,
 )
 from worldmock.configuration.model.model_metadata import (
     load_active_metadata,
@@ -230,6 +231,37 @@ def test_duplicate_model_metadata_is_rejected():
     row = {"id": "test-model", "context_window": 524288, "max_output_tokens": 32768}
     with pytest.raises(ValueError):
         parse_model_metadata(config.models["reasoner"], {"data": [row, row]})
+
+
+def test_model_metadata_supports_context_length_limit_context_and_optional_output():
+    config, _ = parse_run_config_file(SOURCE / "config.toml")
+    profile = config.models["reasoner"]
+
+    moonshot_row = {"id": "test-model", "context_length": 1048576, "limit": {"context": 1048576}}
+    parsed_moonshot = parse_model_metadata(profile, {"data": [moonshot_row]})
+    assert parsed_moonshot.context_window == 1048576
+    assert parsed_moonshot.max_output_tokens is None
+    assert effective_max_tokens(profile.max_output_tokens, parsed_moonshot) == profile.max_output_tokens
+
+    limit_only = parse_model_metadata(profile, {"data": [{"id": "test-model", "limit": {"context": 524288}}]})
+    assert limit_only.context_window == 524288
+    assert limit_only.max_output_tokens is None
+
+    for bad_row in (
+        {"id": "test-model", "context_window": 524288, "context_length": 262144},
+        {"id": "test-model", "context_length": 524288, "limit": {"context": 262144}},
+        {"id": "test-model", "context_window": 524288, "context_length": True},
+        {"id": "test-model", "context_length": 524288, "limit": {"context": 0}},
+        {"id": "test-model", "context_length": 524288, "limit": "invalid"},
+        {"id": "test-model", "context_length": 524288, "max_output_tokens": 0},
+        {"id": "test-model", "context_length": 524288, "max_output_tokens": True},
+    ):
+        with pytest.raises(ValueError, match="model context metadata is unavailable"):
+            parse_model_metadata(profile, {"data": [bad_row]})
+
+    oversized_profile = profile.model_copy(update={"max_output_tokens": 524289})
+    with pytest.raises(ValueError, match="model context metadata is unavailable"):
+        parse_model_metadata(oversized_profile, {"data": [{"id": "test-model", "context_length": 524288}]})
 
 
 def test_initial_location_can_differ_from_home(environment):

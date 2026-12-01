@@ -383,7 +383,7 @@ async def test_agent_loop_error_paths_failures_cancellations_and_budget_exhausti
     assert trunc_client.requests[1]["messages"] == trunc_client.requests[0]["messages"]
 
     loop = AgentLoop(
-        LoopConfig("s", "w", 1, "model", _binding(_ScriptedClient([_reply([])]), max_turns=1), allow_thinking=False),
+        LoopConfig("s", "w", 1, "model", _binding(_ScriptedClient([_reply([])]), thinking=False, max_turns=1)),
         LoopCallbacks(
             turn_tools=lambda rem, r: ([], {"search_memory": SearchMemoryRequest}),
             validate_call=lambda c, m: None,
@@ -418,3 +418,16 @@ async def test_agent_loop_error_paths_failures_cancellations_and_budget_exhausti
     ])
     with pytest.raises(RuntimeError, match="Suspended search_world result lacks activity_id"):
         await agent.decide_wakeup(fail_wakeup, bad_suspend, _binding(bad_sw_client, thinking=False))
+
+    empty_reasoning_sandbox = _FakeSandbox(
+        [ToolDispatchResult(accepted=True, terminal_exit=True, suspended=False, tool_message_payload={"ok": True})],
+        query_results={"search_memory": [{"ok": True, "entries": []}]},
+    )
+    empty_reasoning_client = _ScriptedClient([
+        _reply([_tool_call("q1", "search_memory", {"category": "饮食", "time": "今天", "keywords": None})],
+               reasoning=""),
+        _reply([_tool_call("d1", "continue_activity", {"reason": "继续"})], reasoning=None),
+    ])
+    await agent.decide_wakeup(fail_wakeup, empty_reasoning_sandbox, _binding(empty_reasoning_client, thinking=True))
+    second_turn_assistant = empty_reasoning_client.requests[1]["messages"][2]
+    assert second_turn_assistant["reasoning_content"] == ""

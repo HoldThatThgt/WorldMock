@@ -16,6 +16,7 @@ from worldmock.configuration.inputs.models import (
     ModelMetadata,
     ModelProfileConfig,
     RunConfig,
+    effective_max_tokens,
     has_assistant_routing,
     referenced_profile_ids,
 )
@@ -28,7 +29,7 @@ logger = logging.getLogger(__name__)
 
 def stage_profile_identity(profile: ModelProfileConfig, metadata: ModelMetadata) -> StageProfileIdentity:
     """@brief 由配置档与实测元数据构造冻结的单模型档身份，不包含凭据值或环境变量名。"""
-    effective = min(profile.max_output_tokens, metadata.max_output_tokens)
+    effective = effective_max_tokens(profile.max_output_tokens, metadata)
     return StageProfileIdentity(
         provider=profile.provider, base_url=profile.base_url, requested_model=profile.requested_model,
         metadata_url=profile.metadata_url, context_window=profile.context_window, thinking=profile.thinking,

@@ -14,6 +14,7 @@ from worldmock.configuration.inputs.models import (
     ModelProfileConfig,
     ModelRoutingConfig,
     RunConfig,
+    effective_max_tokens,
     referenced_profile_ids,
     resolve_assistant_profile_id,
 )
@@ -153,6 +154,6 @@ class ModelRegistry:
                 profile=profile,
                 metadata=metadata,
                 client=self._clients[key],
-                effective_max_tokens=min(profile.max_output_tokens, metadata.max_output_tokens),
+                effective_max_tokens=effective_max_tokens(profile.max_output_tokens, metadata),
             )
         return bindings

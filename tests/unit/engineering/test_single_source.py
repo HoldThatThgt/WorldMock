@@ -13,7 +13,7 @@ OWNERS = {
     'src/worldmock/agents/prompt/life_prompt.py': ('life_user_layers', 'user_layer', 'last_progress_layer'),
     'src/worldmock/agents/prompt/prompt_schemas.py': ('USER_LAYER_NAMES',),
     'src/worldmock/agents/protocol/agent_loop.py': ('TURNS_EXHAUSTED', 'model_call_id'),
-    'src/worldmock/configuration/inputs/models.py': ('LEGACY_TEMPLATE_FIELDS', 'HourWindow', 'NonBlankText', 'Identity', 'Situation', 'Relationship', 'HabitDeclaration', 'Tastes'),
+    'src/worldmock/configuration/inputs/models.py': ('LEGACY_TEMPLATE_FIELDS', 'HourWindow', 'NonBlankText', 'Identity', 'Situation', 'Relationship', 'HabitDeclaration', 'Tastes', 'effective_max_tokens'),
     'src/worldmock/configuration/inputs/warnings.py': ('INPUT_WARNING_CODES', 'InputWarning', 'frozen_input_warnings'),
     'src/worldmock/configuration/model/model_metadata.py': ('IndependentModelClient',),
     'src/worldmock/configuration/persona/persona_card.py': ('PersonaCard', 'persona_card', 'persona_card_struct'),

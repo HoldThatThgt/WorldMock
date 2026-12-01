@@ -186,7 +186,7 @@ class _WakeupRunner:
         config = LoopConfig(
             scope_id=self.wakeup.wakeup_id, wakeup_id=self.wakeup.wakeup_id, agent_id=self.inputs.agent_id,
             call_kind="model", binding=resolved, start_turn=start_turn, max_turns=max_turns,
-            allow_thinking=True, prompt_cache_key=cache_key, render_tool_content=render_layer_json,
+            prompt_cache_key=cache_key, render_tool_content=render_layer_json,
         )
         callbacks = LoopCallbacks(
             turn_tools=lambda remaining, retry: _life_turn_tools(self.inputs.has_assistant),

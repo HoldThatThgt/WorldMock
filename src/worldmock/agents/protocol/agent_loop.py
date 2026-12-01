@@ -100,7 +100,6 @@ class LoopConfig:
     binding: ResolvedModelBinding
     start_turn: int = 1
     max_turns: int | None = None
-    allow_thinking: bool = True
     purpose: str | None = None
     activity_id: str | None = None
     exhausted_message: str = TURNS_EXHAUSTED
@@ -353,7 +352,7 @@ class AgentLoop:
 
     def _turn_request(self, history: list[dict[str, Any]], tools: list[dict[str, Any]], retry: bool) -> dict[str, Any]:
         """@brief 构造满足六键次序的模型请求，保持工具与思考开关恒定并按需注入缓存路由键。"""
-        thinking_on = self.config.allow_thinking and self.config.binding.profile.thinking
+        thinking_on = self.config.binding.profile.thinking
         extra_body: dict[str, Any] = {"thinking": {"type": "enabled" if thinking_on else "disabled"}}
         if self.config.prompt_cache_key:
             extra_body["prompt_cache_key"] = self.config.prompt_cache_key
@@ -474,7 +473,7 @@ def _raw_response_dict(raw: Any) -> dict[str, Any]:
         if calls:
             msg_dict["tool_calls"] = calls
         reasoning = getattr(msg, "reasoning_content", None)
-        if reasoning:
+        if reasoning is not None:
             msg_dict["reasoning_content"] = reasoning
         choices.append({"finish_reason": getattr(choice, "finish_reason", None), "message": msg_dict})
     usage = getattr(raw, "usage", None)

@@ -68,10 +68,10 @@ def test_generic_agent_loop_decouples_from_life_and_runs_multi_turn() -> None:
             _ModelResponse("t2", "done_tool", '{"value":"final"}', content="完成"),
         ]
         model = ScriptedModel(responses)
-        binding = resolved_binding(model, max_turns=4)
+        binding = resolved_binding(model, stage="search", max_turns=4)
         config = LoopConfig(
             scope_id="scope-1", wakeup_id="wakeup-1", agent_id=1, call_kind="generic",
-            binding=binding, start_turn=1, max_turns=4, allow_thinking=False,
+            binding=binding, start_turn=1, max_turns=4,
         )
 
         def turn_tools(_remaining: int, _retry: bool) -> tuple[list[dict], dict[str, type[BaseModel]]]:

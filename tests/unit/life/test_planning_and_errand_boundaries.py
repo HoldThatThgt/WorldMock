@@ -65,11 +65,18 @@ def test_plan_capacity_removes_oldest_real_experience_and_preserves_other_input(
 
 
 def test_plan_day_keeps_its_own_eight_thousand_output_budget():
-    """零点日计划用自己的 8000 输出上限，思考关闭；不随决策的 16000 改变。"""
+    """零点日计划默认使用 8000 输出上限，并支持按绑定档位覆盖及服务端省略 max_output_tokens。"""
     profile, _ = _plan_model(inputs())
     request = prepare_plan_day({"已核验经历": []}, profile.requested_model)
     assert request["max_tokens"] == 8000
     assert request["extra_body"] == {"thinking": {"type": "disabled"}}
+
+    optional_meta = ModelMetadata(
+        requested_model=profile.requested_model, metadata_url=profile.metadata_url,
+        context_window=262144, max_output_tokens=None,
+    )
+    fitted, kept = fit_plan_day({"人物": {"名字": "测试"}}, ["经历一。"], profile.requested_model, optional_meta, 16000)
+    assert kept == 1 and fitted["max_tokens"] == 16000
 
 
 def test_plan_day_request_has_exactly_the_six_draft_keys():

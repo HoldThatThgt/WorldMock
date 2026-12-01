@@ -94,8 +94,8 @@ def wire_tool_call(identity: Any, name: Any, arguments: Any) -> dict[str, Any]:
 
 
 def assistant_message(content: Any, tool_calls: list[dict[str, Any]], reasoning: Any) -> dict[str, Any]:
-    """@brief 回传给后续请求的 assistant 消息：键依次为 role、content、tool_calls，思考为真值时追加 reasoning_content。"""
+    """@brief 回传给后续请求的 assistant 消息：键依次为 role、content、tool_calls，推理字段非空（含空串）时追加 reasoning_content。"""
     message: dict[str, Any] = {"role": "assistant", "content": content, "tool_calls": tool_calls}
-    if reasoning:
+    if reasoning is not None:
         message["reasoning_content"] = reasoning
     return message

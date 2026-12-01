@@ -57,7 +57,9 @@ def _sample_config_dict() -> dict:
     return payload
 
 
-def _build_metadata_map(config: RunConfig, cap_overrides: dict[str, int] | None = None) -> dict[str, ModelMetadata]:
+def _build_metadata_map(
+    config: RunConfig, cap_overrides: dict[str, int | None] | None = None,
+) -> dict[str, ModelMetadata]:
     caps = cap_overrides or {}
     loaded: dict[str, ModelMetadata] = {}
     for profile_id in active_profile_ids(config):
@@ -72,7 +74,7 @@ def _build_metadata_map(config: RunConfig, cap_overrides: dict[str, int] | None 
 def test_model_registry_reuses_pools_resolves_overrides_and_caps_tokens() -> None:
     """相同连接池键复用客户端，不同键新建客户端；人物覆盖只作用于所覆盖阶段，未引用档位不实例化。"""
     config = RunConfig.model_validate(_sample_config_dict())
-    meta_map = _build_metadata_map(config, {"search_dedicated": 4096})
+    meta_map = _build_metadata_map(config, {"search_dedicated": 4096, "fast_search": None})
     created: list[_FakeClient] = []
 
     def factory(profile) -> _FakeClient:

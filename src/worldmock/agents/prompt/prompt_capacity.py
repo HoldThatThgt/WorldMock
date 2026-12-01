@@ -105,7 +105,8 @@ def fit_request(request: dict[str, Any], metadata: ModelMetadata | dict,
     """@brief 请求低于阈值时原样放进结果；否则按第四章步骤浓缩进度层，每步重计，仍超限即容量故障。"""
     frozen = metadata if isinstance(metadata, ModelMetadata) else ModelMetadata.model_validate(metadata)
     reserve = request.get("max_tokens")
-    if type(reserve) is not int or not 0 < reserve <= frozen.max_output_tokens:
+    output_limit = frozen.context_window if frozen.max_output_tokens is None else frozen.max_output_tokens
+    if type(reserve) is not int or not 0 < reserve <= output_limit:
         logging.error("Model request output reserve exceeds verified service capacity")
         raise RuntimeError("model request output reserve exceeds verified service capacity")
     limit = model_context_length(request["model"], frozen) * CONTEXT_THRESHOLD

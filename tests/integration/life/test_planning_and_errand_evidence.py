@@ -7,6 +7,7 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
+from worldmock.configuration.inputs.models import effective_max_tokens
 from worldmock.configuration.model.model_registry import ResolvedModelBinding
 
 from tests.life.conftest import (
@@ -149,7 +150,7 @@ def _plan_registry(engine, client):
     pid = cfg.model_routing.plan_day
     prof = cfg.models[pid]
     meta = engine.context.inputs.model_metadata[pid]
-    binding = ResolvedModelBinding(pid, prof, meta, client, min(prof.max_output_tokens, meta.max_output_tokens))
+    binding = ResolvedModelBinding(pid, prof, meta, client, effective_max_tokens(prof.max_output_tokens, meta))
     return SimpleNamespace(resolve=lambda stage, aid: binding)
 
 

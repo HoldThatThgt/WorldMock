@@ -94,7 +94,7 @@ flowchart LR
 同一个开始工具两次、多个 `search_world`、`ask_assistant` 或 `continue_activity`、`continue_activity` 或 `ask_assistant` 与其他任何工具混发、开始工具与控制/只读/`search_world` 混发都不合法。
 两条开始调用各自校验参数和名称，全部问题合并成一次纠偏；全部通过后按回复中的先后依次登记，
 `action_id` 为 `{wakeup_id}:action:{序号:04d}`（环境只受理这个形式，见[模拟引擎](04-simulation-engine.md)「原子性与恢复」）。
-**全回合恒定工具与恒定思考**：单次运行内所有决策回合（含最后一回合与截断重试回合）一律下发完全相同的 `11` 个或 `12` 个原生工具定义并保持 `allow_thinking and profile.thinking` 恒定不变，绝不在末轮或重试时删减工具或关闭思考，以维持网关前缀缓存逐字节命中。
+**全回合恒定工具与恒定思考**：单次运行内所有决策回合（含最后一回合与截断重试回合）一律下发完全相同的 `11` 个或 `12` 个原生工具定义并保持 `profile.thinking` 恒定不变，绝不在末轮或重试时删减工具或关闭思考，以维持网关前缀缓存逐字节命中。
 原生 `tool_calls` 是唯一可执行模型输出（已彻底废除 `can_finish_idle` 纯文本空闲退出）。人物请求不提供运行种子、截止时间、凭据、付款 app 或系统参数。
 
 系统层用规则条目写明：各层写什么，进度层只写此刻还没了结的事；工具层顶层 `gate` 宣告当前主副槽位占用、是否睡眠、是否在途及待收尾活动清单，目标行仅反映自身固有条件，未直接列出的同城地点、内容 app 或门店商品可通过 `lookup_targets` 按需检索后按全名调用；记忆层按饮食、工作、生活三类记已经过去的事，「今天」按单次唤醒会话（`wakeup_id`）归并，提交后经工具消息差量增量交付或从下一次唤醒起可见，「核验」是环境确认的经过，「自述」是人物当时写下的话，五种前缀分别是收尾或暂停的总结、report_status 的进展、看法、想记住的事和回复正文，每条至多 120 字、写不下的地方以「…」结尾；过了零点每类当天的条目整理成一段回顾，「近三天」的饮食和生活取最近三天、工作取最近三个有工作的日子，回顾像日记，只记要紧的事和当时的感受，可能记错或漏记，是回忆而不是核验事实，「未整理」只说明那天这一类没整理出回顾；日子以零点为界，一件事在哪天结束就记在哪天；更早的事和今天条目的全文经 `search_memory` 按类别、时间和可选关键词去查，按名称回看任务或活动的进展用 `recall_task_summary`，每次唤醒至多查三次记忆；拿不准时可以先看记忆再定，记忆只说明过去发生了什么、人物当时怎么想，不替人物决定，照旧、重复还是换一换都可以；每次唤醒内控制动作和查询结果直接回传当前对话继续思考，不再需要其他操作且已有进行中活动时调用 `continue_activity` 显式续行退出（或调用开始、`search_world`、`ask_assistant` 边界工具结束唤醒），什么时候时钟停着、醒着时什么事会再唤醒人物；`start_main_activity`、`start_side_activity`、`search_world`、`continue_activity` 与 `lookup_targets` 各自填什么，`prefer` 照工具层 `prefer_apps` 列出的名称写；启用个人助手时末尾追加 `ASSISTANT_SYSTEM_RULE`，说明想结合个人情况商量安排、复盘开销作息或请参谋挑商品和去处时单独调用 `ask_assistant(app, prompt, new_chat)`（`app` 照 `callable_index.assistant_apps` 写完整名称，追问写 `new_chat = false`、换新话题写 `true`；占副槽位 `1` 到 `4` 分钟，停留与在途都可调用且不阻断出发，答完自动收尾并带回解答与核验过的 `goods_rows`、`place_rows` 恢复同一对话，各应用对话历史跨唤醒与跨零点保留，不会代为下单、出行或改计划）；名称要写完整，`prefer` 只是意向、写得不准不返回候选；在地点做哪件事由人物点名；内容 app 打开后自动连续放，人物结束它才停，找不到能接的内容时这次使用停下、等人物收尾；用内容 app 只是看，买东西只有购买，想按口味、预算或位置找商品与同城地点用 `search_world`（占副槽位几分钟后以真实报价和同城信息恢复当前对话继续下单或出发）；主槽位与副槽位各自放什么；睡眠怎样写；出发前要先结束什么；活动怎样收尾，搜索与个人助手到期自动结算并腾出副槽位；在地点做的事结束就算做完，只有暂停保留进度；暂停的活动怎样恢复；进度层的结果和「今天」里的核验是核验事实，自己写的总结、正文，记忆层的自述和回顾都只是想法和回忆，不改变世界事实，也不缩小人物此刻能做的事，想法变了就照现在的想法选；解饿只有两种办法，系列哪一集供一餐写在单元行的 `note` 或进行中活动的 `state` 里；今日计划是人物给自己定的打算，环境不判定完成与否，计划里有在工具层和拒绝原因中都看不到做法的事时，人物用 `revise_day_plan` 去掉它或改成做得到的；`available` 为 `true` 的动作在 `gate` 放行时单独提交一定受理，重复与先后环境不另加限制；个人事务只用于要买到或领取的商品，通话、家务之类没有商品的打算不记；正文写了就作为这次唤醒的自述，从下一次唤醒起记在记忆层「今天」里；日会话在同一本地日内跨唤醒保留连续消息前缀并以配对工具消息增量推进，达到触发阈值时执行日内 Compaction、跨越零点时重置为新日会话。规则文字只在系统层写一次，逐字原文只在代码里；工具说明只写用途与参数格式。
@@ -909,7 +909,7 @@ interact 活动的开始内容是放完的第一条，没放完任何一条时�
 
 ## 宿主模型协议
 
-生成模型调用由 WorldMock 的 `ModelRegistry`（[configuration/model/model_registry.py](../../src/worldmock/configuration/model)）与模型客户端承载，见[配置](08-configuration.md#configuration-模型客户端)「模型客户端与模型注册表」。实际服务元数据提供总上下文容量和输出上限；发送前上下文适配及输出上限均使用配置档 `ModelProfileConfig` 与冻结实际元数据计算的 `effective_max_tokens = min(profile.max_output_tokens, metadata.max_output_tokens)`，没有静态模型容量表。
+生成模型调用由 WorldMock 的 `ModelRegistry`（[configuration/model/model_registry.py](../../src/worldmock/configuration/model)）与模型客户端承载，见[配置](08-configuration.md#configuration-模型客户端)「模型客户端与模型注册表」。实际服务元数据提供总上下文容量与可选输出上限；发送前上下文适配及输出上限均使用配置档 `ModelProfileConfig` 与冻结实际元数据计算的 `effective_max_tokens(profile.max_output_tokens, metadata)`（服务端给出 `max_output_tokens` 时取两者较小值，缺失时取 `profile.max_output_tokens` 且核验不超过总容量），没有静态模型容量表。
 普通失败和传输失败只消耗对应的一种预算；计数用尽后传输失败与限流停放重发同一请求，规则见[配置](08-configuration.md)「模型配置与凭据」；身份或参数错误立即失败。
 每次模型往来的响应与失败证据在信封 `data` 顶层带 `transport_attempts`：这次调用在结果之前失败的每一次发送，按顺序各一项
 `{attempt, error, failed_after_ms, wait_ms}`，依次是发送序号、根因异常链（只有类型名）、距第一次发送的毫秒数、到下一次
@@ -954,7 +954,7 @@ flowchart TD
 | 序 | 动作 |
 | --- | --- |
 | 1 | 定工具面：单次运行内所有回合（含最后一回合与截断重试回合）一律下发由 `has_assistant` 恒定决定的 `11` 个或 `12` 个原生工具定义（隐藏模式不含 `ask_assistant`，启用模式含 `ask_assistant`），绝不删减工具 |
-| 2 | 组装请求字典，恰为 `model`、`messages`、`tools`、`tool_choice`、`max_tokens`、`extra_body` 六个键，依此次序：`thinking_on = self.config.allow_thinking and profile.thinking` 跨轮保持恒定（截断重试亦不关闭思考）；当 `thinking_on` 为 `True` 时 `tool_choice` 恒为 `"auto"`，仅当 `thinking_on` 为 `False` 且处于截断重试（`last_truncated` 为 `True`）时 `tool_choice` 为 `"required"`；`extra_body` 含 `"thinking"`（`{"type": "enabled"}` 或 `{"type": "disabled"}`），且当 `profile.prompt_cache_key` 为 `True` 时仅主循环 `action` 请求额外注入 `"prompt_cache_key": f"{run_id}:a{agent_id}:{local_date}"`；请求里没有 `temperature`、`top_p`、`stream` 或重试次数 |
+| 2 | 组装请求字典，恰为 `model`、`messages`、`tools`、`tool_choice`、`max_tokens`、`extra_body` 六个键，依此次序：`thinking_on = profile.thinking` 跨轮保持恒定（截断重试亦不关闭思考）；当 `thinking_on` 为 `True` 时 `tool_choice` 恒为 `"auto"`，仅当 `thinking_on` 为 `False` 且处于截断重试（`last_truncated` 为 `True`）时 `tool_choice` 为 `"required"`；`extra_body` 含 `"thinking"`（`{"type": "enabled"}` 或 `{"type": "disabled"}`），且当 `profile.prompt_cache_key` 为 `True` 时仅主循环 `action` 请求额外注入 `"prompt_cache_key": f"{run_id}:a{agent_id}:{local_date}"`；请求里没有 `temperature`、`top_p`、`stream` 或重试次数 |
 | 3 | **日内阈值 Compaction 与容量预检**：在调用 `fit_request` 之前，若存在压缩钩子（仅主循环 `LifeAgent` 启用）且 `len(history) > 2`，以 `prompt_token_count(request)` 计量当前草拟请求的令牌数；若 `prompt_tokens >= profile.compact_trigger_tokens`，执行确定性结构化 Compaction（算法见下文）并刷新 `self.budget`；随后经 `prompt_capacity.py` `fit_request` 校验 `request_token_count < 0.85 * context_window`（`budget is None` 时从 `request["messages"][1]` 解析层数组输出分段诊断；极端单组仍超限时仅对当前 `messages[1]` 的 `进度层` 浓缩，仍超限则抛出 `RuntimeError("model request capacity exceeded")`）。发出并留证的是预检后的请求 |
 | 4 | 将 `model_request` 证据写入沙盒证据草稿列表后经模型客户端发送；客户端收到的与请求证据完全一致 |
 | 5 | 发送失败时将失败证据写入沙盒证据草稿列表：`error` 是 `MODEL_SERVICE_FAILED: The model service failed before a response was available.`，`response` 只带 `protocol_feedback` 与 `transport_attempts`，再把原异常上抛，原异常的 `repr` 不进证据；主线程在中止前调用 `LifeEngine.record_failed_evidence` 补写尚未落盘的模型草稿。发送被取消时不写失败证据 |
@@ -968,7 +968,7 @@ flowchart TD
 3. 否则保持 `messages[0]`（`day_session.system_prompt`）逐字节不变；调用 `self.sandbox.compact_snapshot()` 清空 `loaded_target_keys = ()`、刷新最新权威 `待办层`、`环境层`、`工具层` 与 `_delivered_layers`；保持静态 `人设层`、`记忆层.可查` 与 `记忆层.近三天` 不变，更新 `记忆层.今天` 为当日最新权威条目并依据 `AgentWakeupInput.settled_day_events` 与被折叠条目确定性生成 `"折叠摘要"`；依 `USER_LAYER_NAMES` 重建 `messages[1]` 并拼接 `*tail_messages` 构成 `[system, rebuilt_user, *tail_messages]`，同时返回新的 `ProgressBudget(rebuilt_layers, rebuilt_meta)` 刷新 `self.budget`；更新 `compaction_count += 1`、`compacted_through_seq = folded_through_seq`，并向 `SandboxOutcome.compaction_records` 写入一条记录（提交时落盘 `day_session_compacted` 环境事件与 `DAY_SESSION_COMPACTED` 运维日志）。
 
 **消息形态与无 `user` 纠偏连续性**：
-- `assistant` 消息的键依次是 `role`（`"assistant"`）、`content`（回复原值，`null` 或空串不改写）、`tool_calls`、`reasoning_content`（回复带非空推理时才有，放在最后）；每个工具调用的键依次是 `id`、`type`（`"function"`）、`function`（`name` 与 `arguments`，`arguments` 缺省为 `"{}"`）。`tool` 消息的键依次是 `role`、`tool_call_id`、`content`（经 `render_tool_content` 渲染；`LifeAgent` 传入带黑名单检查的 `render_layer_json`）。
+- `assistant` 消息的键依次是 `role`（`"assistant"`）、`content`（回复原值，`null` 或空串不改写）、`tool_calls`、`reasoning_content`（回复携带非 null 推理字段时原样保留，含空字符串 `""`，放在最后）；每个工具调用的键依次是 `id`、`type`（`"function"`）、`function`（`name` 与 `arguments`，`arguments` 缺省为 `"{}"`）。`tool` 消息的键依次是 `role`、`tool_call_id`、`content`（经 `render_tool_content` 渲染；`LifeAgent` 传入带黑名单检查的 `render_layer_json`）。
 - 当模型回复包含结构完整且 `id` 互异的 `tool_calls`（`_pairable_calls(calls)` 为 `True` 且非 `truncated(raw)`）但发生参数校验、批次形状、看法主体或业务规则拒绝时，**无论 `thinking` 开启与否**，一律追加 `_response_assistant_message(raw)` 与配对的 `role: "tool"` 纠偏消息（将 `{**feedback.report.payload(), "instruction": FEEDBACK_INSTRUCTION}` 经 `render_tool_content` 渲染），并将局部状态 `last_truncated` 置为 `False`。
 - 当模型回复为纯文本无工具调用、`choices` 为空或输出截断（`finish_reason == "length"` 且无 `tool_calls`）时，**严禁向 `history` 追加或替换 `role: "user"` 消息**。`AgentLoop` 将该次异常记入 `model_response` 证据与 `protocol_feedback` 后保持 `history` 停留在上一个合法边界不变（完整保留前缀缓存），通过局部状态 `last_truncated = truncated(raw)` 标记下一回合的 `retry` 状态（非截断异常置 `False`）并继续重发至多至 `effective_turn_limit`；耗尽仍未产生合法调用时抛出 `ProtocolError`。交给引擎或模型客户端的请求字典、消息列表与其中每条消息，交出之后都不再被原地改动。
 
@@ -977,7 +977,7 @@ flowchart TD
 <a name="agent-llm-search-session"></a>
 ### LLM Search Session 与 `Fact Guard`
 
-`LLM Search Session` 是在 `ActivityKind.SEARCH` 到达 `planned_end_at` 时由 `RunHost` 通过 `SearchSessionRunner`（位于 `src/worldmock/agents/search/`）并发执行的独立轻量级子会话，通过共享的通用 `AgentLoop` 引擎与 `ModelRegistry.resolve("search", agent_id)` 绑定的搜索模型档运行（`allow_thinking = False`、全回合恒定 4 个搜索工具、不启用日内 Compaction 钩子、不注入 `prompt_cache_key`，并使用无观察黑名单的紧凑 JSON `render_tool_content` 以允许子会话使用 `goods_id` 与 `location_id`）。
+`LLM Search Session` 是在 `ActivityKind.SEARCH` 到达 `planned_end_at` 时由 `RunHost` 通过 `SearchSessionRunner`（位于 `src/worldmock/agents/search/`）并发执行的独立轻量级子会话，通过共享的通用 `AgentLoop` 引擎与 `ModelRegistry.resolve("search", agent_id)` 绑定的搜索模型档运行（思考开关按绑定档案 `profile.thinking` 控制、全回合恒定 4 个搜索工具、不启用日内 Compaction 钩子、不注入 `prompt_cache_key`，并使用无观察黑名单的紧凑 JSON `render_tool_content` 以允许子会话使用 `goods_id` 与 `location_id`）。
 
 ```mermaid
 sequenceDiagram
@@ -1008,7 +1008,7 @@ sequenceDiagram
 <a name="agent-assistant-session"></a>
 ### 个人助手子会话（`AssistantSessionRunner`）与混合式 `Fact Guard`
 
-个人助手子会话是在 `ActivityKind.ASSISTANT` 到达 `planned_end_at` 时由 `RunHost` 通过 `AssistantSessionRunner`（位于 `src/worldmock/agents/assistant/`）并发执行的独立多轮参谋子会话。它与 `SearchSessionRunner` 共用通用 `AgentLoop` 及 `SubSessionEvidenceCollector`（位于 `src/worldmock/agents/protocol/agent_loop.py`），通过 `ModelRegistry.resolve_assistant(app_id, agent_id)` 路由至专属模型档案运行（`call_kind = "assistant"`、`call_id = "{action_id}:assistant:{turn:04d}:attempt:1"`、`max_turns = task.turn_budget`、`allow_thinking = True` 按所绑定档案 `thinking` 布尔开关控制、`prompt_cache_key = None`、`purpose = "assistant_session"`、`activity_id = task.activity_id`），并经抽象只读协议 `AssistantContextHandle`（位于 `src/worldmock/agents/protocol/engine_handle.py`）与模拟引擎 `AssistantContextView` 交互。
+个人助手子会话是在 `ActivityKind.ASSISTANT` 到达 `planned_end_at` 时由 `RunHost` 通过 `AssistantSessionRunner`（位于 `src/worldmock/agents/assistant/`）并发执行的独立多轮参谋子会话。它与 `SearchSessionRunner` 共用通用 `AgentLoop` 及 `SubSessionEvidenceCollector`（位于 `src/worldmock/agents/protocol/agent_loop.py`），通过 `ModelRegistry.resolve_assistant(app_id, agent_id)` 路由至专属模型档案运行（`call_kind = "assistant"`、`call_id = "{action_id}:assistant:{turn:04d}:attempt:1"`、`max_turns = task.turn_budget`、思考开关按所绑定档案 `thinking` 布尔开关控制、`prompt_cache_key = None`、`purpose = "assistant_session"`、`activity_id = task.activity_id`），并经抽象只读协议 `AssistantContextHandle`（位于 `src/worldmock/agents/protocol/engine_handle.py`）与模拟引擎 `AssistantContextView` 交互。
 
 ```mermaid
 flowchart LR

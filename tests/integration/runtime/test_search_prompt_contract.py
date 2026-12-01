@@ -166,3 +166,12 @@ async def test_search_details_projection_unfinished_and_completed_shapes(engine_
     assert details["place_rows"][0]["name"] == "一心面馆" and details["place_rows"][0]["travel_options"]
     assert isinstance(details["place_rows"][0]["today_hours"], list)
     assert ALL_ROUTES != SCOPED
+
+    thinking_model = ScriptedModel([
+        _ModelResponse("s-t", "submit_search_results", json.dumps({
+            "goods_ids": ["beef-noodles"], "place_ids": ["noodle-1"], "summary": "推荐牛肉面。",
+        }, ensure_ascii=False), reasoning_content="考虑当前需求后提交。"),
+    ])
+    thinking_binding = resolved_binding(thinking_model, frozen=engine.context.inputs, stage="action")
+    await SearchSessionRunner().run(task, catalog, thinking_binding)
+    assert thinking_model.requests[0]["extra_body"] == {"thinking": {"type": "enabled"}}

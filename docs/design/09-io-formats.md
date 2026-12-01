@@ -158,8 +158,8 @@ flowchart LR
 | `max_retries`、`transport_max_retries` | `int`（`0..10`） | 非传输与传输服务重试预算 |
 | `max_react_turns` | `int`（`1..64`） | 单次唤醒、搜索子会话或个人助手子会话最大回合预算 |
 | `reflection_validation_max_retries`、`day_plan_validation_max_retries` | `int`（`0..5`） | 回顾与日计划输出校验重试预算 |
-| `model_metadata` | `dict[str, Any]` | 从服务元数据接口冻结的真实 `context_window` 与 `max_output_tokens` |
-| `effective_max_tokens` | `int` | `min(max_output_tokens, model_metadata.max_output_tokens)` |
+| `model_metadata` | `dict[str, Any]` | 从服务元数据接口冻结的真实 `context_window`（`int > 0`）与可选 `max_output_tokens`（`int > 0 \| None`） |
+| `effective_max_tokens` | `int` | `effective_max_tokens(max_output_tokens, model_metadata)`（服务端未提供输出上限时等于 `max_output_tokens`，否则取两者较小值） |
 
 清单不保存由人物卡片换算出的数值：社交需要每小时增长在冻结的对应 `personas/*.toml` 里，世界创建时直接读它。
 `code_sha256` 覆盖 `src/` 下的全部 Python 源码与根目录的 `pyproject.toml`、`uv.lock`；项目根由已导入的 `worldmock` 包位置推出（包目录 `src/worldmock` 往上两级）。

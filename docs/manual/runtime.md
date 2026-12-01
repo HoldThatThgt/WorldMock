@@ -82,7 +82,7 @@ claude = "claude_assistant"
 `stop_time` 必须晚于开始时刻。唯一整数 `seed` 控制地图、天气、内容、功能 app、购买时长、搜索时长（`search-duration:{action_id}`）、搜索默认下单 app（`search-app:{action_id}`）、个人助手咨询时长（`assistant-duration:{action_id}`）与推送。
 
 每个被路由引用的 `[models.<profile_id>]` 声明实际 OpenAI 兼容服务、`base_url`、`requested_model`、`api_key_env`、`metadata_url`、`context_window`、`thinking` 与 `max_output_tokens`。
-`api_key_env` 填进程环境变量的名称。实际服务必须返回唯一匹配模型的上下文容量与输出上限；
+`api_key_env` 填进程环境变量的名称。实际服务必须返回唯一匹配模型的上下文容量（及可选输出上限）；
 容量不足、缺失或身份不一致时停止，不能通过填写更大的声明绕过核验。
 
 ```mermaid

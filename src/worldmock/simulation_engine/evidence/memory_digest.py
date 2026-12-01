@@ -27,7 +27,7 @@ from weakref import WeakKeyDictionary
 from pydantic import ValidationError, WithJsonSchema
 
 from worldmock.agents.prompt.prompt_capacity import CONTEXT_THRESHOLD, model_context_length, request_token_count
-from worldmock.configuration.inputs.models import ModelMetadata
+from worldmock.configuration.inputs.models import ModelMetadata, effective_max_tokens
 from worldmock.configuration.persona.persona_card import persona_card
 from worldmock.configuration.persona.persona_text import render_card
 from worldmock.foundation.errors import ProtocolError
@@ -355,7 +355,8 @@ _TIERS: Mapping[str, tuple[Callable[[_Scope], list[DigestPeriod]],
     "year": (_year_periods, _summary_inputs)})
 
 
-def prepare_digest_request(inputs: DigestInputs, model_name: str, metadata: ModelMetadata) -> dict[str, Any]:
+def prepare_digest_request(inputs: DigestInputs, model_name: str, metadata: ModelMetadata,
+                           max_output_tokens: int = MEMORY_DIGEST_MAX_TOKENS) -> dict[str, Any]:
     """@brief 一期回顾的请求：中文固定模板、紧凑不排序的 JSON 用户消息、唯一严格工具，思考关闭；只含交给模型客户端的六个键。
 
     容量预检：整次请求（含输出预留）超过窗口的 85% 时写错误日志并抛 RuntimeError，这是运行故障，输入不裁剪、不留证据。
@@ -367,8 +368,9 @@ def prepare_digest_request(inputs: DigestInputs, model_name: str, metadata: Mode
     )
     messages = [{"role": "system", "content": system_prompt},
                 {"role": "user", "content": json.dumps(inputs.payload, ensure_ascii=False, separators=(",", ":"))}]
+    reserve = effective_max_tokens(max_output_tokens, metadata)
     request = {"model": model_name, "messages": messages, "tools": [memory_digest_tool()],
-               "tool_choice": "required", "max_tokens": min(MEMORY_DIGEST_MAX_TOKENS, metadata.max_output_tokens),
+               "tool_choice": "required", "max_tokens": reserve,
                "extra_body": {"thinking": {"type": "disabled"}}}
     if request_token_count(request) > CONTEXT_THRESHOLD * model_context_length(model_name, metadata):
         _LOGGER.error("Memory digest request exceeds the model context")

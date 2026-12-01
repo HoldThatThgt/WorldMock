@@ -104,7 +104,7 @@ def _problems(inputs: DigestInputs, accepted=None, **categories) -> str | None:
     return None if error is None else str(error)
 
 
-def _metadata(window: int = 262144, output: int = 32000) -> ModelMetadata:
+def _metadata(window: int = 262144, output: int | None = 32000) -> ModelMetadata:
     """冻结的模型元数据。"""
     return ModelMetadata(requested_model="test-model", metadata_url="https://model.example.invalid/v1/models",
                          context_window=window, max_output_tokens=output)
@@ -141,10 +141,10 @@ def test_submit_memory_digest_tool_and_schema_are_pinned():
         "parameters": _SCHEMA}}
 
 
-@pytest.mark.parametrize("output,cap", [(32000, 8000), (4096, 4096)])
+@pytest.mark.parametrize("output,cap", [(32000, 8000), (4096, 4096), (None, 8000)])
 def test_request_caps_output_and_disables_thinking(output, cap):
     """请求恰为交给模型客户端的六个键、按 REQUEST_KEYS 的次序，没有 stream 与重试次数；系统消息是这一级的模板，用户消息
-    是紧凑、不排序的 JSON，输出上限取 8000 与元数据上限中较小的。"""
+    是紧凑、不排序的 JSON，输出上限在服务端给出时取较小值，缺失时取配置值。"""
     inputs = _inputs(life=[_LIFE])
     request = prepare_digest_request(inputs, "test-model", _metadata(output=output))
     content = json.dumps(inputs.payload, ensure_ascii=False, separators=(",", ":"))

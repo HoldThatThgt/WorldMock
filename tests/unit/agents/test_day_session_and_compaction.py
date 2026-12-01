@@ -324,9 +324,19 @@ async def test_cross_midnight_resume_search_starts_fresh_day_session_and_search_
         query="咖啡", prefer=None, current_location_id="home", location_name="家",
         opened_at_clock="09:00", local_date="2026-01-05", weather_label="晴", turn_budget=1,
     )
-    await SearchSessionRunner().run(task, catalog, _binding(search_client, prompt_cache_key=True, max_turns=1))
+    await SearchSessionRunner().run(
+        task, catalog, _binding(search_client, thinking=False, prompt_cache_key=True, max_turns=1),
+    )
     assert len(search_client.requests[0]["tools"]) == 4
     assert search_client.requests[0]["extra_body"] == {"thinking": {"type": "disabled"}}
+
+    search_thinking_client = _ScriptedClient([
+        _reply([_tool_call("sr2", "submit_search_results", {"goods_ids": [], "place_ids": [], "summary": "无结果"})]),
+    ])
+    await SearchSessionRunner().run(
+        task, catalog, _binding(search_thinking_client, thinking=True, prompt_cache_key=True, max_turns=1),
+    )
+    assert search_thinking_client.requests[0]["extra_body"] == {"thinking": {"type": "enabled"}}
 
 
 @pytest.mark.asyncio

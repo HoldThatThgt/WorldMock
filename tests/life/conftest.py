@@ -258,6 +258,7 @@ def drive(coroutine):
 
 def _midnight_registry(engine: LifeEngine, plan_client=None, digest_client=None):
     """构建零点阶段复用注册表桩与计划/回顾客户端。"""
+    from worldmock.configuration.inputs.models import effective_max_tokens
     from worldmock.configuration.model.model_registry import ResolvedModelBinding
 
     cfg = engine.context.config
@@ -267,7 +268,7 @@ def _midnight_registry(engine: LifeEngine, plan_client=None, digest_client=None)
         pid = getattr(routing, stage)
         prof = cfg.models[pid]
         meta = engine.context.inputs.model_metadata[pid]
-        eff = min(prof.max_output_tokens, meta.max_output_tokens)
+        eff = effective_max_tokens(prof.max_output_tokens, meta)
         return ResolvedModelBinding(pid, prof, meta, client, eff)
 
     model = {"requested_model": cfg.models[routing.plan_day].requested_model}

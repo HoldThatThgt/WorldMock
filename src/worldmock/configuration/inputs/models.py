@@ -388,16 +388,27 @@ class RunConfig(InputModel):
 
 
 class ModelMetadata(InputModel):
-    """@brief 已从实际模型服务核验的上下文容量和输出上限。"""
+    """@brief 已从实际模型服务核验的上下文容量和可选输出上限。"""
 
+    #: 请求的模型标识。
     requested_model: str
+    #: 模型容量元数据核验端点 URL。
     metadata_url: str
+    #: 从模型服务端核验的总上下文容量令牌数。
     context_window: int = Field(gt=0)
-    max_output_tokens: int = Field(gt=0)
+    #: 模型服务端可选给出的最大输出令牌上限；缺失时为空。
+    max_output_tokens: int | None = Field(default=None, gt=0)
 
     @model_validator(mode="after")
     def validate_output(self) -> ModelMetadata:
-        """@brief 输出上限不得超过输入加输出的总容量。"""
-        if self.max_output_tokens > self.context_window:
+        """@brief 输出上限非空时不得超过输入加输出的总容量。"""
+        if self.max_output_tokens is not None and self.max_output_tokens > self.context_window:
             _invalid("model output limit exceeds the context window")
         return self
+
+
+def effective_max_tokens(configured: int, metadata: ModelMetadata) -> int:
+    """@brief 计算有效输出上限：服务端给出输出上限时取配置与服务端较小值，未给出时取配置值。"""
+    if metadata.max_output_tokens is None:
+        return configured
+    return min(configured, metadata.max_output_tokens)

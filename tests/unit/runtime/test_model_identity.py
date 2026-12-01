@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from tests.frozen_inputs import fixture_metadata
 from worldmock.configuration.inputs.environment import load_environment
-from worldmock.configuration.inputs.models import referenced_profile_ids
+from worldmock.configuration.inputs.models import effective_max_tokens, referenced_profile_ids
 from worldmock.runtime.framework.setup import model_identity as build_model_identity
 from worldmock.state.identity import (
     RUN_MANIFEST_SCHEMA_VERSION,
@@ -44,7 +44,7 @@ def _profile_identity(profile, metadata) -> StageProfileIdentity:
         reflection_validation_max_retries=profile.reflection_validation_max_retries,
         day_plan_validation_max_retries=profile.day_plan_validation_max_retries,
         model_metadata=metadata,
-        effective_max_tokens=min(profile.max_output_tokens, metadata.max_output_tokens),
+        effective_max_tokens=effective_max_tokens(profile.max_output_tokens, metadata),
     )
 
 
@@ -80,6 +80,11 @@ def test_run_manifest_schema_version_and_stage_profile_excludes_credentials():
     capped_meta = reasoner_meta.model_copy(update={"max_output_tokens": 8192})
     capped = _profile_identity(reasoner, capped_meta)
     assert capped.effective_max_tokens == 8192
+
+    optional_meta = reasoner_meta.model_copy(update={"max_output_tokens": None})
+    optional_identity = _profile_identity(reasoner, optional_meta)
+    assert optional_identity.effective_max_tokens == reasoner.max_output_tokens
+    assert optional_identity.model_dump(mode="json")["model_metadata"]["max_output_tokens"] is None
 
     bad_payload = {**dumped, "effective_max_tokens": 8000}
     with pytest.raises(ValidationError, match="effective_max_tokens"):
