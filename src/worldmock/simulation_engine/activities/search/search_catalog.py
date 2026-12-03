@@ -148,6 +148,14 @@ def _place_in_scope(catalog, here: str, loc_id: str) -> bool:
     return loc_id in dict(graph.intercity_edges_from(here))
 
 
+def search_scope_counts(catalog: Any, here_location_id: str, scoped_app_id: str | None = None) -> tuple[int, int]:
+    """@brief 统计当前停留地点与限定应用作用域内的可达商品数与可达地点数。"""
+    current_city = _anchor_city(catalog, here_location_id)
+    goods_count = sum(1 for gid in catalog.goods if _goods_in_scope(catalog, gid, current_city, scoped_app_id))
+    place_count = sum(1 for pid in catalog.locations if _place_in_scope(catalog, here_location_id, pid))
+    return goods_count, place_count
+
+
 def _resolve_app_filter(catalog, app_text: str | None) -> tuple[bool, str | None]:
     """@brief 把调用方所写的下单 app 文本规整为唯一 app_id，未命中时返回不可匹配标记。"""
     if app_text is None:

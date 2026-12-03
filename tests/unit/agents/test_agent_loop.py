@@ -388,7 +388,7 @@ async def test_agent_loop_error_paths_failures_cancellations_and_budget_exhausti
             turn_tools=lambda rem, r: ([], {"search_memory": SearchMemoryRequest}),
             validate_call=lambda c, m: None,
             validate_batch=lambda c, m: None,
-            execute_calls=lambda c, n: LoopStepOutcome("completed"),
+            execute_calls=lambda c, n, r: LoopStepOutcome("completed"),
             record_exchange=lambda e: None,
         ),
     )

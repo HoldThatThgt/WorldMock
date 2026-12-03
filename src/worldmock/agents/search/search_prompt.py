@@ -30,6 +30,8 @@ SEARCH_SYSTEM_LAYER: dict[str, Any] = {
         ("先调用 search_goods 或 search_places（含同城地点与直达邻城枢纽）发现候选编号，"
          "再对关键候选商品调用 inspect_goods_offers 检查实时营业与报价。"),
         "最终必须调用 submit_search_results 提交候选 goods_ids（至多 20 项）与 place_ids（至多 10 项）以及简短说明 summary。",
+        ("每次只读查询回执末尾均带有 remaining_turns 提示剩余回合数；"
+         "当出现 wrap_up_required 为 true（仅剩最后 1 轮）时，下一轮必须单独调用 submit_search_results 交卷，不得再发只读查询。"),
         "submit_search_results 的 summary 只写自然语言推荐依据、替代说明或未找到原因，严禁写出价格、运费、评分、时长或可买结论。",
         "若真实目录没有命中任何匹配项，仍须提交空的 goods_ids/place_ids 并在 summary 明确说明未找到原因。",
     ],

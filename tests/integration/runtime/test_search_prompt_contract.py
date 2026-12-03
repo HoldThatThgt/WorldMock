@@ -107,7 +107,7 @@ async def test_search_session_prompt_is_strictly_isolated_with_thinking_disabled
 
 @pytest.mark.asyncio
 async def test_last_turn_narrows_search_tools_to_submit_only(engine_factory) -> None:
-    """只剩最后 1 个搜索回合时自动收窄工具列表，仅保留 submit_search_results。"""
+    """只剩最后 1 个搜索回合时保持全部四个工具定义，并在只读查询回执末尾注入 remaining_turns 与 wrap_up_required。"""
     engine = engine_factory()
     stage_day_plan(engine)
     await decide(engine, "s", [_ModelResponse("c-sw", SEARCH_TOOL, '{"query":"芯片","prefer":null}')])
@@ -128,6 +128,9 @@ async def test_last_turn_narrows_search_tools_to_submit_only(engine_factory) -> 
     assert [t["function"]["name"] for t in model.requests[1]["tools"]] == [
         "search_goods", "inspect_goods_offers", "search_places", "submit_search_results",
     ]
+    tool_receipt = json.loads(model.requests[1]["messages"][-1]["content"])
+    assert list(tool_receipt)[-2:] == ["remaining_turns", "wrap_up_required"]
+    assert tool_receipt["remaining_turns"] == 1 and tool_receipt["wrap_up_required"] is True
 
 
 def SearchTaskSpec_with_budget(task, budget: int):

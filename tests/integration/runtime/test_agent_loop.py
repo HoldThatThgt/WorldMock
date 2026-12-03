@@ -79,9 +79,9 @@ def test_generic_agent_loop_decouples_from_life_and_runs_multi_turn() -> None:
             schemas = [build_tool_schema(name, name, mdl) for name, mdl in models.items()]
             return schemas, models
 
-        def execute_calls(calls: list[LoopToolCall], _note: str | None) -> LoopStepOutcome:
+        def execute_calls(calls: list[LoopToolCall], _note: str | None, remaining_turns: int) -> LoopStepOutcome:
             call = calls[0]
-            calls_seen.append((call.tool, call.arguments))
+            calls_seen.append((call.tool, call.arguments, remaining_turns))
             if call.tool == "done_tool":
                 return LoopStepOutcome("completed", payload=call.arguments["value"])
             return LoopStepOutcome("continue", ({"role": "tool", "tool_call_id": call.tool_call_id,
@@ -99,7 +99,7 @@ def test_generic_agent_loop_decouples_from_life_and_runs_multi_turn() -> None:
             {"role": "user", "content": "usr"},
         ])
         assert outcome.status == "completed" and outcome.turns_used == 2 and outcome.payload == "final"
-        assert calls_seen == [("echo_tool", {"value": "first"}), ("done_tool", {"value": "final"})]
+        assert calls_seen == [("echo_tool", {"value": "first"}, 3), ("done_tool", {"value": "final"}, 2)]
         assert [e.call_id for e in evidences] == [
             "scope-1:generic:0001:attempt:1", "scope-1:generic:0001:attempt:1",
             "scope-1:generic:0002:attempt:1", "scope-1:generic:0002:attempt:1",

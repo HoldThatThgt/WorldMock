@@ -143,6 +143,13 @@ async def test_search_session_completes_with_fact_guard_feedback_and_evidence_dr
     assert [t["function"]["name"] for t in client.requests[3]["tools"]] == [
         t["function"]["name"] for t in client.requests[0]["tools"]
     ]
+    turn1_tool_msgs = [json.loads(m["content"]) for m in client.requests[1]["messages"][-2:]]
+    assert all(msg["remaining_turns"] == 3 and "wrap_up_required" not in msg for msg in turn1_tool_msgs)
+    assert all(list(msg)[-1] == "remaining_turns" for msg in turn1_tool_msgs)
+    turn2_tool_msg = json.loads(client.requests[2]["messages"][-1]["content"])
+    assert turn2_tool_msg["remaining_turns"] == 2 and "wrap_up_required" not in turn2_tool_msg
+    turn3_submit_fb = json.loads(client.requests[3]["messages"][-1]["content"])
+    assert "remaining_turns" not in turn3_submit_fb and "wrap_up_required" not in turn3_submit_fb
     assert len(outcome.evidence_drafts) == 8
     reqs = [d for d in outcome.evidence_drafts if d.event_type == "model_request"]
     resps = [d for d in outcome.evidence_drafts if d.event_type == "model_response"]
@@ -209,9 +216,15 @@ async def test_search_session_respects_profile_thinking_and_preserves_empty_reas
         _reply([_call("s3", "submit_search_results", {
             "goods_ids": ["g-latte"], "place_ids": [], "summary": "推荐燕麦拿铁。"})], reasoning="已确认。"),
     ])
-    outcome = await runner.run(_task(turn_budget=4), catalog, _binding(client, thinking=True))
+    outcome = await runner.run(_task(turn_budget=3), catalog, _binding(client, thinking=True))
     assert outcome.goods_ids == ("g-latte",)
     assert all(req["extra_body"] == {"thinking": {"type": "enabled"}} for req in client.requests)
+    turn1_msg = json.loads(client.requests[1]["messages"][-1]["content"])
+    assert turn1_msg["remaining_turns"] == 2 and "wrap_up_required" not in turn1_msg
+    turn2_msg = json.loads(client.requests[2]["messages"][-1]["content"])
+    assert list(turn2_msg)[-2:] == ["remaining_turns", "wrap_up_required"]
+    assert turn2_msg["remaining_turns"] == 1 and turn2_msg["wrap_up_required"] is True
+    assert len(client.requests[2]["tools"]) == 4
     assistants = [msg for msg in client.requests[2]["messages"] if msg["role"] == "assistant"]
     assert assistants[0]["reasoning_content"] == "先看商品。"
     assert assistants[1]["reasoning_content"] == ""

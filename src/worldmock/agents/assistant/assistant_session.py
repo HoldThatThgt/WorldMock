@@ -70,7 +70,7 @@ class AssistantSessionRunner:
             turn_tools=_assistant_turn_tools,
             validate_call=validate_single_tool_call,
             validate_batch=_validate_assistant_batch,
-            execute_calls=lambda calls, note: _execute_assistant_calls(calls, view),
+            execute_calls=lambda calls, note, _remaining: _execute_assistant_calls(calls, view),
             record_exchange=collector.record,
         )
         try:

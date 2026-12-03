@@ -987,9 +987,9 @@ sequenceDiagram
     participant View as "SearchCatalogView"
     Host->>Engine: due_searches() 读取当前到期 SearchTaskSpec 与绑定只读视图
     Host->>Runner: asyncio.gather 并发运行独立子会话
-    loop 最多 profile.max_react_turns 回合
+    loop 最多 task.turn_budget 回合（自适应 6..32，4 个工具全程恒定）
         Runner->>View: search_goods / inspect_goods_offers / search_places
-        View-->>Runner: 当前城市（地点含直达异地枢纽）且受 scoped_app_id 约束的目录检索与实时报价
+        View-->>Runner: 当前城市（地点含直达异地枢纽）且受 scoped_app_id 约束的目录检索与实时报价（回执末尾附 remaining_turns，剩 1 轮时标 wrap_up_required: true）
     end
     Runner->>View: submit_search_results(goods_ids, place_ids, summary)
     View-->>Runner: Fact Guard ID 白名单校验通过并交回 SearchSessionOutcome
@@ -1003,7 +1003,7 @@ sequenceDiagram
 | 最小隔离上下文 | 仅注入 `SearchTaskSpec` 携带的 `query`、`prefer`、`scoped_app_id`、当前停留地点与所属城市 `city_id`、当地时刻、当前城市天气标签、可用应用与目录品类计数；数字人 `personas/*.toml` 人设、个人记忆、`MEMORY.md` 与资金余额绝不进入搜索子会话 |
 | 严格工具集 | 全部定义于 [search_requests.py](../../src/worldmock/state/interaction/search_requests.py) 并遵循 `deepseek_strict_schema`（无默认值、无 JSON Schema 关键字 `minLength`/`maxLength`/`minItems`/`maxItems`/`oneOf`）：`search_goods`（限定当前城市门店及全图线上商品，含 `instant: true` 即时到账商品，`category` 同时接受内部品类键与中文品类展示名）、`inspect_goods_offers`、`search_places`（限定当前城市地点及从当前地点直达的异地枢纽，附带受 `city_wide`/`MapEdge` 约束的出行选项）与 `submit_search_results` |
 | 交卷与 `Fact Guard` | 子会话严禁输出商品价格、运费、商铺评分、配送时长或可下单状态；仅通过 `submit_search_results` 提交至多 20 个合法 `goods_id` 与 10 个地点 `location_id`（`place_ids` 元素）及自然语言 `summary`；允许双列表均为空的零命中提交，此时 `summary` 必须明确说明未找到原因；提交时由 `SearchCatalogView.validate_submission` 校验（门店商品限当前城市、地点限当前城市及直达异地枢纽、且受 `scoped_app_id` 约束），交回后由 `LifeEngine.complete_searches` 执行二次 `Fact Guard` 白名单核对与实时报价/营业投影（线上 `instant: true` 商品按 `prompt_schemas.py` `_SEARCH_ROW` 输出 `"即时到账"` 途径、`store=null` 与 `delivery_fee="0 元"`） |
-| 回合预算与证据归属 | 回合上限读取搜索模型档 `max_react_turns`；耗尽仍未交卷则抛出 `ProtocolError("Search session turn budget exhausted")`；每次模型请求与响应草稿均在信封标明 `EventDraft.activity_id = search_activity_id` 且 `data.purpose = "search_session"` |
+| 回合预算与证据归属 | `SearchTaskSpec.turn_budget` 由 `search_turn_budget(G_scope, L_scope)` 在 `[6, 32]` 确定性派生（不再读取搜索模型档 `max_react_turns`）；`_search_turn_tools` 全回合恒定下发 4 个工具定义，`_execute_search_calls` 在每轮只读查询回执末尾附带 `remaining_turns`（剩 `1` 轮时标 `wrap_up_required: true`）；耗尽仍未交卷则抛出 `ProtocolError("Search session turn budget exhausted")` 并由 `record_failed_evidence` 将 `occurred_at == 0` 的草稿对齐当前 `state.current_time` 落盘；每次模型请求与响应草稿均在信封标明 `EventDraft.activity_id = search_activity_id` 且 `data.purpose = "search_session"` |
 
 <a name="agent-assistant-session"></a>
 ### 个人助手子会话（`AssistantSessionRunner`）与混合式 `Fact Guard`

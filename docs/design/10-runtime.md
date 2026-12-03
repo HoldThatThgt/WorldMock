@@ -129,7 +129,7 @@ flowchart TD
 ### 中止与停止
 
 并发人物循环、搜索子会话或个人助手子会话抛出的异常（含 `ProtocolError` 或网络服务错误）原样到达 `RunHost`，不包装、不改类型；由于沙盒分支与草稿尚未由 `commit_barrier`、`complete_searches` 或 `complete_assistants` 落盘，不会污染已提交的 `WorldState`。
-在中止运行之前，若异常发生在 `AgentLoop` 或子会话内部且已收集部分 `model_request`、`model_response` 或失败证据草稿，`RunHost` 调用同步方法 `LifeEngine.record_failed_evidence(agent_id, wakeup_id, drafts)` 将现场证据补写落库。
+在中止运行之前，若异常发生在 `AgentLoop` 或子会话内部且已收集部分 `model_request`、`model_response` 或失败证据草稿，`RunHost` 调用同步方法 `LifeEngine.record_failed_evidence(agent_id, wakeup_id, drafts)` 将占位时间戳（`occurred_at == 0`）对齐至当前 `state.current_time` 后把现场证据补写落库。
 随后（以及取调度状态、推进、共同检查点、零点任务、反事实干预、关闭引擎出错时）主线程调用 `LifeEngine.fail_run` 登记 `run_failed`，原因为原异常的 `repr`（库里已有 `run_failed` 时不再写），再把原异常原样传出；引擎尚未建立或已经关闭时不登记。
 补写或登记失败时保留复合异常 `ExceptionGroup("Run and failure recording both failed", …)`。
 `KeyboardInterrupt` 与任务取消不登记 `run_failed`，原样传出。

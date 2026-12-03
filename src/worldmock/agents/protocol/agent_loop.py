@@ -114,7 +114,7 @@ class LoopCallbacks:
     turn_tools: Callable[[int, bool], tuple[list[dict[str, Any]], dict[str, type[BaseModel]]]]
     validate_call: Callable[[LoopToolCall, Mapping[str, type[BaseModel]]], ProtocolFeedback | None]
     validate_batch: Callable[[Sequence[LoopToolCall], Mapping[str, type[BaseModel]]], ProtocolFeedback | None]
-    execute_calls: Callable[[list[LoopToolCall], str | None], LoopStepOutcome]
+    execute_calls: Callable[[list[LoopToolCall], str | None, int], LoopStepOutcome]
     record_exchange: Callable[[ModelCallEvidence], None]
     compact_history: Callable[
         [list[dict[str, Any]], int],
@@ -292,7 +292,7 @@ class AgentLoop:
                 continue
             last_truncated = False
             history.append(_response_assistant_message(raw))
-            step = self.callbacks.execute_calls(decisions, response_self_note(payload))
+            step = self.callbacks.execute_calls(decisions, response_self_note(payload), remaining - 1)
             if step.status in ("completed", "suspended"):
                 pending = tuple(call.tool_call_id for call in decisions)
                 return LoopOutcome(step.status, turn, tuple(history), step.payload, last_prompt_tokens, pending)

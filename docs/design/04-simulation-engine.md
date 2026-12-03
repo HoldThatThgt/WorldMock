@@ -574,7 +574,7 @@ flowchart TD
 
 `search_world` 搜索的计划结束是离散时钟边界。时钟推进至 `planned_end_at` 且活动仍处于 `ACTIVE` 时，`RunHost` 通过 `LifeEngine.due_searches()` 在最新已提交世界状态上绑定只读 `SearchCatalogView`（按 `SearchTaskSpec` 仅注入本次 `query`、锁定的 `scoped_app_id`、当前停留地点与所属城市 `city_id`、当地时刻、当前城市天气标签与目录品类概览；人物人设、记忆与余额绝不进入子会话），并发运行隔离上下文的 `LLM Search Session`。
 
-子会话使用纯内存确定性只读工具集（`search_goods`、`inspect_goods_offers`、`search_places`、`submit_search_results`，见[人物](06-agent.md)），并仅在**当前停留城市（`store.city_id == current_city`）**范围内检索门店商品，在**当前停留城市与从当前地点存在跨城声明边直达的异地枢纽（`_place_in_scope`）**范围内检索地点（绑定 `app_ids` 的线上商品含 `instant: true` 电子凭证全图可检索），在模型档 `max_react_turns` 预算内经 `submit_search_results(goods_ids, place_ids, summary)` 交回候选身份清单（至多 20 个 `goods_id` 与 10 个地点 `location_id`）。若在预算用尽前未能通过提交，直接抛出 `ProtocolError("Search session turn budget exhausted")` 并保留完整子会话交互证据，**严禁静默回退旧版静态截断列表**。
+子会话使用纯内存确定性只读工具集（`search_goods`、`inspect_goods_offers`、`search_places`、`submit_search_results`，见[人物](06-agent.md)），并仅在**当前停留城市（`store.city_id == current_city`）**范围内检索门店商品，在**当前停留城市与从当前地点存在跨城声明边直达的异地枢纽（`_place_in_scope`）**范围内检索地点（绑定 `app_ids` 的线上商品含 `instant: true` 电子凭证全图可检索）。`build_search_task` 不再读取模型档静态 `max_react_turns`，而是调用 `search_scope_counts` 统计当次搜索作用域内的可达商品数 $G_{\text{scope}}$（当前城市门店商品与全图线上商品并集，若指定 `scoped_app_id` 则收缩至该应用可售范围）与可达地点数 $L_{\text{scope}}$（当前城市全部地点与当前位置直达异地枢纽并集），按对数公式确定性派生 `SearchTaskSpec.turn_budget = clamp(4 + ceil(2 * log2(1 + G_scope / 25)) + ceil(1.5 * log2(1 + L_scope / 8)), 6, 32)`。子会话每轮只读查询回执末尾均附带 `remaining_turns`（执行完本轮后仅剩 1 轮时额外标记 `wrap_up_required: true`），引导模型在预算内经 `submit_search_results(goods_ids, place_ids, summary)` 交回候选身份清单（至多 20 个 `goods_id` 与 10 个地点 `location_id`）。若在预算用尽前未能通过提交，直接抛出 `ProtocolError("Search session turn budget exhausted")` 并由 `record_failed_evidence` 将占位时间戳对齐至 `state.current_time` 后保留完整子会话交互证据，**严禁静默回退旧版静态截断列表**。
 
 随后 `LifeEngine.complete_searches(outcomes)` 在单次主线程事务内完成确定性结算：
 
@@ -879,7 +879,7 @@ B_D 只有时钟到达 D 日零点之后才确定，在那之前读取是完整�
 恢复严格核对原始 `personas/*.toml`、`config.toml`、目录、内存地图和完整 `ModelIdentity`；反事实干预 `apply_counterfactual` 强制清空全部人物的 `suspended_loop = None` 与 `day_session = None`（保留检查点前已提交的 `assistant_threads`）；只读重放只消费冻结事实。
 
 唤醒身份 `wakeup_id` 为 `f"{run_id}:wake:{current_time}:v{state.version}:a{agent_id}"`，动作身份 `action_id` 为 `{wakeup_id}:action:{序号:04d}`，由人物一侧在唤醒会话内形成（见[人物](06-agent.md)「宿主模型协议」）。沙盒与屏障登记时
-核对这个形式，不符直接抛出 `ProtocolError`。由于移除了批处理决策轮外壳与同秒续接重建，废弃 `decision_id`、`round_id`、`same_moment_rounds`、`same_moment_stage` 与 `DECISION_ROUND_ABORTED`；单次唤醒会话内的回合预算统一由对应模型档案的 `max_react_turns` 约束，用尽直接抛出 `ProtocolError`。
+核对这个形式，不符直接抛出 `ProtocolError`。由于移除了批处理决策轮外壳与同秒续接重建，废弃 `decision_id`、`round_id`、`same_moment_rounds`、`same_moment_stage` 与 `DECISION_ROUND_ABORTED`；单次主唤醒与个人助手子会话内的回合预算由对应模型档案的 `max_react_turns` 约束，搜索子会话由可达目录规模自适应派生 `turn_budget`，用尽直接抛出 `ProtocolError`。
 
 世界状态的 `processed_actions` 以动作身份为键，保存已结算动作的状态与即时结果，只留规则还会读取的条目：
 

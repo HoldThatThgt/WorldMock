@@ -55,6 +55,10 @@ def test_search_user_message_enforces_strict_context_isolation():
         assert secret not in decoded
     assert search_system_message()["role"] == "system"
     assert json.loads(search_system_message()["content"]) == SEARCH_SYSTEM_LAYER
+    assert any(
+        "remaining_turns" in rule and "wrap_up_required" in rule
+        for rule in SEARCH_SYSTEM_LAYER["rules"]
+    )
 
 
 def test_search_tool_schemas_match_four_strict_models():

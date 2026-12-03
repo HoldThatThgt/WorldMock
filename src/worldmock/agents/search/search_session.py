@@ -67,7 +67,7 @@ class SearchSessionRunner:
             turn_tools=_search_turn_tools,
             validate_call=validate_single_tool_call,
             validate_batch=_validate_search_batch,
-            execute_calls=lambda calls, note: _execute_search_calls(calls, catalog),
+            execute_calls=lambda calls, note, remaining_turns: _execute_search_calls(calls, catalog, remaining_turns),
             record_exchange=collector.record,
         )
         try:
@@ -111,7 +111,19 @@ def _validate_search_batch(
     return host_feedback(host_report("TOOL_CALL_REQUIRED", reason, items=(item,)), reason)
 
 
-def _execute_search_calls(calls: Sequence[LoopToolCall], catalog: SearchCatalogHandle) -> LoopStepOutcome:
+def _with_turn_budget_hint(payload: Mapping[str, Any], remaining_turns: int) -> dict[str, Any]:
+    """@brief 在只读查询工具回执字典末尾附加剩余回合数，仅剩最后一轮时标记必须收尾交卷。"""
+    enriched = {**payload, "remaining_turns": remaining_turns}
+    if remaining_turns == 1:
+        enriched["wrap_up_required"] = True
+    return enriched
+
+
+def _execute_search_calls(
+    calls: Sequence[LoopToolCall],
+    catalog: SearchCatalogHandle,
+    remaining_turns: int,
+) -> LoopStepOutcome:
     """@brief 调度只读目录工具或校验 submit_search_results 白名单；非法 ID 返回循环内纠错消息。"""
     messages: list[dict[str, Any]] = []
     for index, call in enumerate(calls):
@@ -125,5 +137,5 @@ def _execute_search_calls(calls: Sequence[LoopToolCall], catalog: SearchCatalogH
             return LoopStepOutcome("completed", payload=request)
         handler = getattr(catalog, call.tool)
         payload = dispatch_tool_safely(call.tool, index, lambda h=handler, req=request: h(req))
-        messages.append(tool_message(call.tool_call_id, payload))
+        messages.append(tool_message(call.tool_call_id, _with_turn_budget_hint(payload, remaining_turns)))
     return LoopStepOutcome("continue", tuple(messages))

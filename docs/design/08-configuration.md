@@ -147,7 +147,7 @@ flowchart TD
 | `ModelProfileConfig` | `prompt_cache_key` | 默认 `false`，`strict=True` 下仅接受严格布尔值；为 `true` 时仅主循环 `action` 请求在 `extra_body` 内注入 `"prompt_cache_key": f"{run_id}:a{agent_id}:{local_date}"` |
 | `ModelProfileConfig` | `max_retries` | 默认 `0`，严格整数 `0–10`，可重试非传输服务拒绝；限流 429 用尽后停放重发 |
 | `ModelProfileConfig` | `transport_max_retries` | 默认 `3`，严格整数 `0–10`，连接、超时（含单次发送整次期限）与服务暂不可用；用尽后停放重发 |
-| `ModelProfileConfig` | `max_react_turns` | 默认 `16`，严格整数 `1–64`，单次主活动唤醒、单次搜索子会话或单次个人助手子会话最大模型回合预算 |
+| `ModelProfileConfig` | `max_react_turns` | 默认 `16`，严格整数 `1–64`，单次主活动唤醒或单次个人助手子会话最大模型回合预算（搜索子会话回合预算按当次可达商品与地点规模在 `6–32` 间自适应派生，不读取该字段） |
 | `ModelProfileConfig` | `reflection_validation_max_retries` | 默认 `3`，严格整数 `0–5`，日、月、年回顾输出校验重试；用完时没通过的类记为 `null` 并列入 `fallback`，运行继续，不是运行故障 |
 | `ModelProfileConfig` | `day_plan_validation_max_retries` | 默认 `3`，严格整数 `0–5`，日计划输出校验重试 |
 | `ModelRoutingConfig` | `action`、`search`、`plan_day`、`digest` | 必填非空白字符串，各自指向 `[models.*]` 中的一个模型档键 |

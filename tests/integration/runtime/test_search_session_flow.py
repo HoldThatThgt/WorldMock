@@ -186,8 +186,12 @@ async def test_tail_recall_over_large_catalog_past_rank_20(engine_factory, tmp_p
         }, ensure_ascii=False)),
     ])
     out = await SearchSessionRunner().run(task, catalog, resolved_binding(model, frozen=engine.context.inputs, stage="search"))
+    assert task.turn_budget >= 11
     assert out.goods_ids == ("tail-special-brew",)
-    assert len(json.loads(model.requests[2]["messages"][-1]["content"])["items"]) >= 10
+    assert json.loads(model.requests[1]["messages"][-1]["content"])["remaining_turns"] == task.turn_budget - 1
+    last_receipt = json.loads(model.requests[2]["messages"][-1]["content"])
+    assert len(last_receipt["items"]) >= 10
+    assert last_receipt["remaining_turns"] == task.turn_budget - 2
     receipt = engine.complete_searches([out])
     assert receipt.completed_count == 1
 

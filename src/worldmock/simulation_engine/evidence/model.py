@@ -30,10 +30,15 @@ def validate_failed_evidence(agent_id: int, wakeup_id: str,
 
 def record_failed_evidence(context: EngineContext, agent_id: int, wakeup_id: str,
                            drafts: Sequence[EventDraft]) -> None:
-    """@brief 仅在故障退出前追加失败模型或唤醒证据，不改变已提交世界版本或状态。"""
+    """@brief 仅在故障退出前追加失败模型或唤醒证据（子会话占位时间戳对齐当前世界时钟），不改变已提交世界版本。"""
     if agent_id not in context.state.agents:
         _LOGGER.error("Failed evidence targets unknown agent %s", agent_id)
         raise ProtocolError("Failed evidence targets unknown agent")
     checked = validate_failed_evidence(agent_id, wakeup_id, drafts)
     if checked:
-        context.store.append_evidence(list(checked))
+        now = context.state.current_time
+        stamped = [
+            draft.model_copy(update={"occurred_at": now}) if draft.occurred_at == 0 else draft
+            for draft in checked
+        ]
+        context.store.append_evidence(stamped)

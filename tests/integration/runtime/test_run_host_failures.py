@@ -308,3 +308,54 @@ async def test_base_exception_is_neither_aborted_nor_registered(engine_factory, 
     assert caught.value is stop
     assert _events(engine, "run_failed") == []
     assert _ops_details(engine, "RUN_FAILED") == []
+
+
+class _SearchBudgetExhaustModel:
+    """脚本模型替身：主决策发起 search_world 后，搜索子会话每轮仅调只读 search_goods 直至耗尽预算。"""
+
+    def __init__(self) -> None:
+        self.search_requests: list[dict] = []
+
+    async def call(self, request: dict) -> ModelResponse:
+        """按工具面区分主决策与搜索子会话。"""
+        names = [tool["function"]["name"] for tool in request.get("tools") or []]
+        if "submit_search_results" in names:
+            self.search_requests.append(request)
+            return _reply(
+                100 + len(self.search_requests),
+                [("search_goods", {
+                    "keywords": ["不存在的早饭"], "category": None, "app": None, "store": None,
+                    "max_price_yuan": None, "open_only": True, "limit": 50, "offset": 0,
+                })],
+                "",
+            )
+        return _reply(1, [("search_world", {"query": "早饭", "prefer": None})], "")
+
+
+async def test_search_subsession_budget_exhaustion_stamps_evidence_and_records_run_failed(
+    engine_factory, host_factory, caplog,
+):
+    """搜索子会话耗尽自适应回合预算时，失败证据占位时间戳对齐世界时钟落盘，不触发 IntegrityError。"""
+    engine = engine_factory()
+    stage_day_plan(engine, submitted=True)
+    model = _SearchBudgetExhaustModel()
+    host = host_factory(engine, model)
+    with caplog.at_level(logging.ERROR), pytest.raises(ProtocolError, match="^Search session turn budget exhausted$"):
+        await host.run()
+
+    assert _host_records(caplog) == []
+    search_act = next(iter(engine.context.state.activities.values()))
+    budget = json.loads(model.search_requests[0]["messages"][1]["content"])["turn_budget"]
+    assert budget >= 6 and len(model.search_requests) == budget
+    final_receipt = json.loads(model.search_requests[-1]["messages"][-1]["content"])
+    assert final_receipt["remaining_turns"] == 1 and final_receipt["wrap_up_required"] is True
+
+    now = engine.context.state.current_time
+    assert now > 0
+    reqs = [ev for ev in _events(engine, "model_request") if ev["data"].get("purpose") == "search_session"]
+    resps = [ev for ev in _events(engine, "model_response") if ev["data"].get("purpose") == "search_session"]
+    assert len(reqs) == budget and len(resps) == budget
+    assert all(ev["activity_id"] == search_act.activity_id and ev["occurred_at"] == now for ev in (*reqs, *resps))
+    assert [ev["data"] for ev in _events(engine, "run_failed")] == [
+        {"error_type": "RuntimeError", "error": "ProtocolError('Search session turn budget exhausted')"},
+    ]

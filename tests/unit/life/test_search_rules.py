@@ -12,7 +12,12 @@ from tests.life.environment_runtime import act, finish_activity
 from worldmock.foundation.errors import ProtocolError
 from worldmock.foundation.randomness import random_stream
 from worldmock.recording_engine.events.models import EventDraft
-from worldmock.simulation_engine.activities.search.search_activity import attribute_search_app, search_seconds
+from worldmock.simulation_engine.activities.search.search_activity import (
+    attribute_search_app,
+    search_seconds,
+    search_turn_budget,
+)
+from worldmock.simulation_engine.activities.search.search_catalog import search_scope_counts
 from worldmock.simulation_engine.commerce.purchase.order_apps import order_app_ids
 from worldmock.simulation_engine.observation.layers.result_projection import public_result
 from worldmock.simulation_engine.observation.layers.search_projection import (
@@ -254,3 +259,46 @@ def test_search_catalog_view_isolates_city_preserves_instant_and_hides_locked_un
     assert catalog.validate_submission(SubmitSearchResultsRequest(
         goods_ids=["instant-pass"], place_ids=["hub-b"], summary="合规",
     ))["valid"] is True
+
+
+def test_adaptive_search_turn_budget_tracks_reachable_scope_and_ignores_profile_max_turns(engine_factory, tmp_path):
+    """search_turn_budget 按可达商品与地点规模在 [6, 32] 确定性派生，due_searches 不读取模型档 max_react_turns。"""
+    expected_points = [
+        (0, 0, 6),
+        (10, 4, 6),
+        (46, 3, 9),
+        (107, 23, 12),
+        (211, 10, 13),
+        (586, 14, 17),
+        (3000, 150, 25),
+        (50000, 5000, 32),
+    ]
+    for goods_count, place_count, expected in expected_points:
+        assert search_turn_budget(goods_count, place_count) == expected
+
+    root = _city_isolation_search_env(tmp_path)
+    low_engine = engine_factory(
+        environment_root=root,
+        mutate=lambda _p, cfg: cfg["models"]["fast_search"].__setitem__("max_react_turns", 2),
+    )
+    high_engine = engine_factory(
+        environment_root=root,
+        mutate=lambda _p, cfg: cfg["models"]["fast_search"].__setitem__("max_react_turns", 64),
+    )
+    for eng in (low_engine, high_engine):
+        act(eng, "scope-unbounded", search_world("找商品", prefer=None))
+        advance_next(eng)
+    [(spec_low, _)] = low_engine.due_searches()
+    [(spec_high, _)] = high_engine.due_searches()
+    g_all, l_all = search_scope_counts(low_engine.context.catalog, "home", None)
+    g_eleme, l_eleme = search_scope_counts(low_engine.context.catalog, "home", "eleme")
+    assert l_all == l_eleme
+    assert g_eleme < g_all
+    assert spec_low.turn_budget == spec_high.turn_budget == search_turn_budget(g_all, l_all)
+    assert spec_low.turn_budget >= 6
+
+    scoped_engine = engine_factory(environment_root=root)
+    act(scoped_engine, "scope-eleme", search_world("买点啥", prefer="饿了么"))
+    advance_next(scoped_engine)
+    [(spec_scoped, _)] = scoped_engine.due_searches()
+    assert spec_scoped.turn_budget == search_turn_budget(g_eleme, l_eleme)

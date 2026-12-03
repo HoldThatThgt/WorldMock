@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from collections import Counter
 from collections.abc import Sequence
 
@@ -23,6 +24,7 @@ from worldmock.simulation_engine.activities.search.search_catalog import (
     SearchCatalogView,
     project_goods_row,
     project_place_row,
+    search_scope_counts,
     validate_fact_ids,
 )
 from worldmock.simulation_engine.commerce.purchase.order_apps import order_app_ids, preferred_app_id, selling_app_ids
@@ -51,8 +53,18 @@ _LOGGER = logging.getLogger(__name__)
 #: search_world 搜索时长闭区间秒数。
 SEARCH_SECONDS_MIN = 180
 SEARCH_SECONDS_MAX = 420
+#: 搜索子会话自适应回合预算闭区间上下界。
+SEARCH_TURN_BUDGET_MIN = 6
+SEARCH_TURN_BUDGET_MAX = 32
 #: 搜索与个人助手子会话允许提交的纯证据事件类型。
 SUBSESSION_EVIDENCE_TYPES = frozenset({"model_request", "model_response"})
+
+
+def search_turn_budget(goods_count: int, place_count: int) -> int:
+    """@brief 按作用域可达商品数与可达地点数的对数公式确定性计算搜索子会话回合预算。"""
+    goods_turns = math.ceil(2.0 * math.log2(1.0 + goods_count / 25.0))
+    place_turns = math.ceil(1.5 * math.log2(1.0 + place_count / 8.0))
+    return min(SEARCH_TURN_BUDGET_MAX, max(SEARCH_TURN_BUDGET_MIN, 4 + goods_turns + place_turns))
 
 
 def search_seconds(random_state: str, action_id: str) -> int:
@@ -129,18 +141,17 @@ def _validate_search_request(pending: ToolInvocation) -> SearchWorldRequest:
 def build_search_task(inputs: EnvironmentInputs, state: WorldState,
                       activity: ActivityState) -> tuple[SearchTaskSpec, SearchCatalogView]:
     """@brief 为到达计划终点的搜索活动装配隔离子会话任务契约与只读目录视图。"""
-    routing = inputs.config.model_routing
-    override = routing.agent_overrides.get(str(activity.agent_id))
-    profile_id = override.search if override and override.search is not None else routing.search
-    turn_budget = inputs.config.models[profile_id].max_react_turns
     loc_id = activity.location_id
+    scoped_app_id = activity.data.get("app_id")
+    goods_count, place_count = search_scope_counts(inputs.catalog, loc_id, scoped_app_id)
+    turn_budget = search_turn_budget(goods_count, place_count)
     counts = Counter(goods.category for goods in inputs.catalog.goods.values())
     overview = {GOODS_CATEGORY_LABELS.get(cat, cat): counts[cat] for cat in sorted(counts)}
     spec = SearchTaskSpec(
         action_id=activity.origin_action_id, agent_id=activity.agent_id,
         activity_id=activity.activity_id, origin_wakeup_id=activity.origin_wakeup_id,
         query=activity.data["query"], prefer=activity.data.get("prefer"),
-        scoped_app_id=activity.data.get("app_id"), current_location_id=loc_id,
+        scoped_app_id=scoped_app_id, current_location_id=loc_id,
         location_name=inputs.catalog.locations[loc_id].display_name,
         opened_at_clock=iso_time(activity.started_at, state.timezone),
         local_date=local_date(state.current_time, state.timezone),

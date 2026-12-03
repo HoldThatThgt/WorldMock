@@ -345,8 +345,9 @@ class _WakeupRunner:
             self._count_rejection(feedback.report.error_code)
         return feedback
 
-    def _execute_calls(self, calls: list[LoopToolCall], note: str | None) -> LoopStepOutcome:
+    def _execute_calls(self, calls: list[LoopToolCall], note: str | None, remaining_turns: int) -> LoopStepOutcome:
         """@brief 按顺序执行只读查询或通过沙盒调度世界工具并原子提交本批结果。"""
+        del remaining_turns
         if all(call.tool in _QUERY_TOOLS for call in calls):
             return self._execute_queries(calls)
         ids = [f"{self.wakeup.wakeup_id}:action:{self._action_seq + i:04d}" for i in range(len(calls))]

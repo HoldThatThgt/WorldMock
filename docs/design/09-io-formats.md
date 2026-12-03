@@ -156,7 +156,7 @@ flowchart LR
 | `compact_trigger_tokens` | `int`（`strict=True, ge=16384`，且 `< int(context_window * 0.85)`） | 日内 Compaction 触发阈值，与 `ModelProfileConfig` 同步冻结 |
 | `prompt_cache_key` | `StrictBool = False` | 是否为主循环 `action` 请求注入 `extra_body.prompt_cache_key` |
 | `max_retries`、`transport_max_retries` | `int`（`0..10`） | 非传输与传输服务重试预算 |
-| `max_react_turns` | `int`（`1..64`） | 单次唤醒、搜索子会话或个人助手子会话最大回合预算 |
+| `max_react_turns` | `int`（`1..64`） | 单次唤醒或个人助手子会话最大回合预算（搜索子会话按可达目录规模自适应派生 `turn_budget`） |
 | `reflection_validation_max_retries`、`day_plan_validation_max_retries` | `int`（`0..5`） | 回顾与日计划输出校验重试预算 |
 | `model_metadata` | `dict[str, Any]` | 从服务元数据接口冻结的真实 `context_window`（`int > 0`）与可选 `max_output_tokens`（`int > 0 \| None`） |
 | `effective_max_tokens` | `int` | `effective_max_tokens(max_output_tokens, model_metadata)`（服务端未提供输出上限时等于 `max_output_tokens`，否则取两者较小值） |
