@@ -61,5 +61,5 @@ flowchart LR
 
 这两件是提案自己放在本次之外的，不是延后的实现：
 
-- **WorldMock-Dataset 重新发布。** 合入之后，数据集已发布的环境会被拒绝：目录清单是规则版本 8，人物文件是 `schema_version = 3`。每份人物文件要写 `schema_version = 4` 并在 `[tastes]` 里补 `repeat_fatigue`、`familiar_attachment` 两个档位，每份目录清单写 `rules_version = 9` 并刷新身份，目录 JSONL 不改。
+- **WorldMock-Dataset 重新发布。** 规格「范围外」一节以为数据集已按规则版本 8 发布，核对后不是：数据集 `main`（`c47f935`）仍按 WorldMock `6440605a` 制包，五个环境是单个 `persona.toml`、人物声明 `schema_version = 2`、运行配置 `schema_version = 2`、目录格式 6、规则版本 6，在本次合入之前就已不能被 WorldMock `main` 加载。要追上 `main`，除了在人物声明 `[tastes]` 里补 `repeat_fatigue`、`familiar_attachment` 两个档位，还要改成 `personas/*.toml`、人物声明 4、带模型登记与路由的运行配置 5、目录格式 8、规则版本 9，并同步数据集自己的工具与测试。所有者 2026-12-03 决定这次不动数据集仓库。
 - **三次计费的 30 天运行。** 按裁决，等数据集补好 `0008` 的人物文件，开跑前再经所有者确认；门槛在第一次运行后连同参数一起校准。
