@@ -707,7 +707,7 @@ def _case_body(log):
 def _entry_of(inputs, log):
     """经 agent_events、wakeup_commits 与 build_entry 逐次建条目，返回最后一条；窗口下界是上一次唤醒的提交末序号。"""
     book = memory_book(log, inputs)
-    cached = agent_events(log, 1, inputs.catalog.kit_states())
+    cached = agent_events(log, 1)
     entry, lower = None, 0
     for commit in wakeup_commits(log, cached, log.last_event_seq, book.timezone):
         entry, lower = build_entry(book, log, cached, commit, lower), commit.commit
@@ -731,7 +731,7 @@ def test_line_and_item_categories_follow_the_two_tables(tmp_path, case):
     log = entry_events.Log()
     lines, items, label = case(log)
     if case is _case_crossing:
-        book, cached = memory_book(log, inputs), agent_events(log, 1, inputs.catalog.kit_states())
+        book, cached = memory_book(log, inputs), agent_events(log, 1)
         entry = build_closing_entry(book, cached, MONDAY, (log.last_event_seq, log.last_event_seq))
     else:
         entry = _entry_of(inputs, log)

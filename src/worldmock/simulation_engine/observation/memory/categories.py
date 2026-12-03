@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 
 from worldmock.configuration.inputs.environment import EnvironmentInputs
 from worldmock.configuration.persona.work_schedule import STATUS_ON_DUTY, duty_status, shift_on
-from worldmock.exchange_engine.definitions.types import GOODS_CATEGORY_LABELS
+from worldmock.exchange_engine.definitions.types import FOOD_GOODS_CATEGORIES, GOODS_CATEGORY_LABELS
 from worldmock.foundation.errors import IntegrityError
 from worldmock.foundation.time.readable import local_date
 from worldmock.recording_engine.events.models import Event
@@ -30,8 +30,6 @@ from worldmock.state.model.memory import MEMORY_CATEGORIES, MemoryCategory
 from worldmock.state.world.activity import ActivityState
 from worldmock.state.world.kinds import ActivityKind
 
-#: 规则 2 的食品商品类别。
-FOOD_GOODS_CATEGORIES = frozenset({"meal", "snack", "drink"})
 #: 被拒的购买与查询对不上目录行时，目标文字含其中之一即归饮食：三个食品类别的中文名，再加提案逐字列出的九个字词。
 FOOD_TEXT_MARKERS: tuple[str, ...] = (*(GOODS_CATEGORY_LABELS[key] for key in ("meal", "snack", "drink")),
                                       "饭", "菜", "面", "餐", "食", "饮", "咖啡", "奶", "茶")
@@ -81,7 +79,7 @@ def category_book(inputs: EnvironmentInputs, agent_id: int | None = None) -> Cat
     resolved = inputs.personas[0].agent_id if agent_id is None else agent_id
     persona = inputs.persona_by_id[resolved]
     catalog = inputs.catalog
-    kits = {goods_id for name in catalog.food_states() for goods_id in catalog.callback_states[name].reset_on_goods}
+    kits = catalog.kit_goods()
     food_goods = frozenset(goods_id for goods_id, goods in catalog.goods.items()
                            if goods.category in FOOD_GOODS_CATEGORIES or goods_id in kits)
     workplace_id = inputs.workplace_location_ids[resolved]

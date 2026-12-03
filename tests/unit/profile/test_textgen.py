@@ -1,10 +1,13 @@
-"""@brief 卡片渲染：确定性、≤600 汉字、时刻照卡片里的原值写到分钟。"""
+"""@brief 卡片渲染：确定性、≤600 汉字、时刻照卡片里的原值写到分钟；口味的两个档位各写成提案表格里那一格的一句话。"""
 
 from __future__ import annotations
+
+import json
 
 import pytest
 
 from worldmock.agents.prompt.life_persona import persona_layer
+from worldmock.agents.prompt.prompt_schemas import validate_layer
 from worldmock.configuration.inputs.models import Relationship, Situation, Tastes
 from worldmock.configuration.persona.persona_card import (
     PERSONA_CARD_HANZI_BUDGET,
@@ -32,7 +35,7 @@ def test_render_within_hanzi_budget():
 
 
 def test_maxed_out_card_still_within_budget():
-    """@brief 满配卡片（4 关系/5 习惯/6 题材/6 饮食/4 媒介）仍不超 600 汉字。"""
+    """@brief 满配卡片（4 关系/5 习惯/6 题材/6 饮食/4 媒介，口味档位取同一样东西那一行最长的 low/low）仍不超 600 汉字。"""
     card = make_card(
         relationships=tuple(
             Relationship(name_or_appellation=f"朋友{index}", role="老友",
@@ -44,7 +47,7 @@ def test_maxed_out_card_still_within_budget():
             for index in range(5)),
         tastes=Tastes(content_genres=[f"题材{index}" for index in range(6)],
                       food_preferences=[f"食物{index}" for index in range(6)],
-                      media=[f"媒介{index}" for index in range(4)]),
+                      media=[f"媒介{index}" for index in range(4)], repeat_fatigue="low", familiar_attachment="low"),
         situation=Situation(
             busy_this_week="推进一个跨团队项目的收尾阶段并准备评审材料",
             cares_about="家里长辈的身体检查结果与自己的睡眠质量"))
@@ -54,7 +57,8 @@ def test_maxed_out_card_still_within_budget():
 def test_render_card_without_relationships_habits_or_tastes_uses_fallback_lines():
     """@brief 人设表的关系、习惯和口味三个数组都可以为空：各写一行固定说法，其余行不变。"""
     card = make_card(relationships=(), habits=(),
-                     tastes=Tastes(content_genres=[], food_preferences=[], media=[]))
+                     tastes=Tastes(content_genres=[], food_preferences=[], media=[], repeat_fatigue="none",
+                                   familiar_attachment="none"))
     lines = render_card(card).splitlines()
     assert lines[2] == "亲近的人：无。"
     assert lines[4] == "习惯：无明确习惯签名。"
@@ -72,6 +76,52 @@ def test_render_carries_card_content():
     assert "下班到家→公园慢跑半小时" in text
     assert "悬疑" in text and "川菜" in text
     assert "压力时拼高达模型" in text
+
+
+#: 提案「人设新增两个档位」表的八个格子，逐字照抄（不从生产表取）：重样厌倦度、熟店依恋度各四档。
+_REPEAT_FATIGUE_CELLS = {
+    "none": "天天吃也不腻",
+    "low": "连吃两天，只在吃完当晚不想再吃同款；连吃四天，第五天中午还腻，歇一天就好",
+    "medium": "吃完当天晚上不想再吃同款；连吃两天，第三天还腻，歇一天就好",
+    "high": "吃一顿，第二天还腻；连吃两天，后面两天都腻",
+}
+_FAMILIAR_ATTACHMENT_CELLS = {
+    "none": "吃多少回都不算常吃的",
+    "low": "一两天吃一回、每回品质都好，吃上八九回才算常吃；一周只吃一回养不成",
+    "medium": "每回品质都好，吃上四回算常吃；连吃十天后停下，大约还记一个月",
+    "high": "品质好的吃上两回就认准；连吃十天后停下，大约还记五十天",
+}
+#: 夹具人物口味的三个数组，人设层照搬。
+_TASTE_ARRAYS = {"content_genres": ["悬疑", "纪录片"], "food_preferences": ["川菜", "面食"], "media": ["长视频", "短视频"]}
+
+
+def _card_with_levels(repeat_fatigue: str, familiar_attachment: str):
+    """@brief 夹具卡片换上给定两个口味档位的口味（三个数组同夹具），经严格的口味模型构造。"""
+    return make_card(tastes=Tastes(**_TASTE_ARRAYS, repeat_fatigue=repeat_fatigue,
+                                   familiar_attachment=familiar_attachment))
+
+
+def test_every_tier_pair_renders_its_two_sentences():
+    """@brief 十六种档位组合：卡片文本在口味行之后另起一行「同一样东西：〈重样厌倦度那一格〉。〈熟店依恋度那一格〉。」，
+    人设层 tastes 在三个数组之后依次是这两格，都逐字等于提案表格，档位名不出现；口味行下标不变，应对行下标加一。
+    这一行两档都是 none 时 21 个汉字、都是 low 时 67 个汉字；low/low 时人设层派生字段的汉字数仍不超过卡片文本。"""
+    for repeat_fatigue, fatigue_text in _REPEAT_FATIGUE_CELLS.items():
+        for familiar_attachment, attachment_text in _FAMILIAR_ATTACHMENT_CELLS.items():
+            card = _card_with_levels(repeat_fatigue, familiar_attachment)
+            lines = render_card(card).splitlines()
+            assert lines[5] == "口味：爱看悬疑、纪录片；喜欢吃川菜、面食；常用长视频、短视频。"
+            assert lines[6] == f"同一样东西：{fatigue_text}。{attachment_text}。"
+            assert lines[7] == "压力时拼高达模型。" and len(lines) == 8
+            layer = persona_layer(persona_card_struct(card), "林舟")
+            validate_layer(layer)
+            assert list(layer["tastes"]) == [*_TASTE_ARRAYS, "repeat_fatigue", "familiar_attachment"]
+            assert layer["tastes"] == {**_TASTE_ARRAYS, "repeat_fatigue": fatigue_text,
+                                       "familiar_attachment": attachment_text}
+    assert count_hanzi(render_card(_card_with_levels("none", "none")).splitlines()[6]) == 21
+    widest = _card_with_levels("low", "low")
+    assert count_hanzi(render_card(widest).splitlines()[6]) == 67
+    derived = {key: value for key, value in persona_layer(persona_card_struct(widest), None).items() if key != "layer"}
+    assert count_hanzi(json.dumps(derived, ensure_ascii=False)) <= count_hanzi(render_card(widest))
 
 
 def test_over_budget_card_raises_honestly():
@@ -97,8 +147,10 @@ def test_cross_midnight_bedtime_renders_as_next_day():
 
 _IDENTITY = ("产品经理，32岁，与伴侣合租两居室。\n本周在忙新版上线收尾；在意父母的体检结果。\n"
              "亲近的人：母亲（家人，很亲近，电话、微信联系）、老周（老友，较亲近，微信、见面联系）。\n")
-_TAIL = "口味：爱看悬疑、纪录片；喜欢吃川菜、面食；常用长视频、短视频。\n压力时拼高达模型。"
-#: 卡片文本对三类卡片的输出：时刻写到分钟，刻钟睡眠中点写「三刻」「一刻」，午夜及其后的时刻按钟面写「0点」「1点」。
+_TAIL = ("口味：爱看悬疑、纪录片；喜欢吃川菜、面食；常用长视频、短视频。\n"
+         "同一样东西：天天吃也不腻。吃多少回都不算常吃的。\n压力时拼高达模型。")
+#: 卡片文本对三类卡片的输出：时刻写到分钟，刻钟睡眠中点写「三刻」「一刻」，午夜及其后的时刻按钟面写「0点」「1点」；
+#: 夹具人物的两个口味档位都是 none，口味行之后是这两档的那一行。
 _EXPECTED_RENDERED_CARDS = {
     "quarter_hour": _IDENTITY + (
         "约7点到7点半起床、8点到8点半出门；午餐12点到13点、晚餐18点半到19点半；就寝23点到0点，睡眠中点约3点三刻，"
@@ -189,7 +241,7 @@ def test_non_null_work_anchors_each_append_a_clause_and_count_towards_the_budget
     assert render_card(_with_work_anchors(card, None, None)) == plain
     spare = PERSONA_CARD_HANZI_BUDGET - count_hanzi(plain)
     full = make_card(tastes=Tastes(content_genres=["悬疑", "纪" * (spare + 3)], food_preferences=["川菜", "面食"],
-                                   media=["长视频", "短视频"]))
+                                   media=["长视频", "短视频"], repeat_fatigue="none", familiar_attachment="none"))
     assert count_hanzi(render_card(full)) == PERSONA_CARD_HANZI_BUDGET
     with pytest.raises(RenderBudgetExceededError, match="606 hanzi > 600"):
         render_card(_with_work_anchors(full, leave, None))
@@ -200,7 +252,7 @@ def test_the_arrive_home_clause_counts_towards_the_budget_alone_and_with_the_lea
     时如实报 606、两个分句都带时报 612，不截断也不放行；每个分句恰好多 6 个汉字。"""
     spare = PERSONA_CARD_HANZI_BUDGET - count_hanzi(render_card(make_card()))
     full = make_card(tastes=Tastes(content_genres=["悬疑", "纪" * (spare + 3)], food_preferences=["川菜", "面食"],
-                                   media=["长视频", "短视频"]))
+                                   media=["长视频", "短视频"], repeat_fatigue="none", familiar_attachment="none"))
     assert count_hanzi(render_card(full)) == PERSONA_CARD_HANZI_BUDGET
     leave, arrive = make_window(18.0, 18.5), make_window(19.0, 19.5)
     roomy = make_card()

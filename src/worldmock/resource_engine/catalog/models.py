@@ -13,7 +13,7 @@ from pydantic import Field, StrictBool, StrictInt, field_validator
 from worldmock.foundation.models import DeepFrozenModel, require_finite_number
 from worldmock.resource_engine.map.graph import Graph
 from worldmock.foundation.errors import reject_value
-from worldmock.exchange_engine.definitions.types import GoodsCategory
+from worldmock.exchange_engine.definitions.types import GoodsCategory, ReliefLevel
 from worldmock.state.model.memory import MemoryCategory
 
 if TYPE_CHECKING:
@@ -28,7 +28,6 @@ NonEmptyTravelMethods = Annotated[tuple[NonEmptyString, ...], Field(min_length=1
 #: 功能 app 的动作绑定只有购买；出行绑定写在 travel_method_ids。
 FunctionAction = Literal["purchase"]
 Exertion = Literal["idle", "light", "moderate", "heavy"]
-ReliefLevel = Literal["none", "low", "medium", "high"]
 #: 完成效果补能的档位，与同名商品类别同热量。
 FoodTier = Literal["snack", "meal"]
 #: 完成效果一次缓解的档位，与内容行顶层同名的缓解档位同一套，不收 none。
@@ -461,6 +460,11 @@ class Catalog:
     def kit_states(self) -> frozenset[str]:
         """@brief 食材包状态：reset_on_goods 非空的食品状态；只有凭它们的活动写所用食材包。"""
         return frozenset(name for name in self.food_states() if self.callback_states[name].reset_on_goods)
+
+    def kit_goods(self) -> frozenset[str]:
+        """@brief 食材包商品：重置某个食材包状态的商品。"""
+        return frozenset(goods_id for name in self.kit_states()
+                         for goods_id in self.callback_states[name].reset_on_goods)
 
     def shortest_m(self, origin: str, destination: str) -> int:
         """@brief 全部登记地点参与寻路的最短距离。"""

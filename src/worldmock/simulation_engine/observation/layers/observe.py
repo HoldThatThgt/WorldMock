@@ -105,7 +105,7 @@ class ObservationBuilder:
         layer, catalog_bindings = self._annotated_layer(agent, state, loaded_target_keys)
         body = self._body(agent, state)
         memory = memory_layer.memory_view(layer, self.context.store)
-        view = progress_layer.progress_view(layer, self.context.store, memory.published, memory.facts.kits)
+        view = progress_layer.progress_view(layer, self.context.store, memory.published)
         return {
             "agent_id": agent.agent_id, "current_time": state.current_time,
             "location_id": agent.location_id,
@@ -244,9 +244,9 @@ def layer_changes(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[s
 
 
 def _environment_changes(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
-    """@brief 计算环境层子键差量；body 仅输出发生分级变化的体感子键。"""
+    """@brief 计算环境层子键差量；body 仅输出发生分级变化的体感子键，palate 变了整份输出。"""
     delta: dict[str, Any] = {}
-    for key in ("observed_at", "body", "location", "weather", "duty", "tomorrow"):
+    for key in ("observed_at", "body", "palate", "location", "weather", "duty", "tomorrow"):
         if key not in after or before.get(key) == after[key]:
             continue
         if key == "body" and isinstance(before.get("body"), Mapping) and isinstance(after["body"], Mapping):

@@ -4,7 +4,7 @@ from types import MappingProxyType
 
 
 
-RULES_VERSION = 8
+RULES_VERSION = 9
 #: 引擎自带的步行：保留的身份与名称，数据集的出行方式行不得使用；其余出行方式的数值都来自数据集。
 WALKING_TRAVEL_METHOD_ID = "walking"
 WALKING_TRAVEL_METHOD_NAME = "步行"
@@ -16,6 +16,30 @@ DELIVERY_FEE_FEN = 500
 GOODS_ENERGY_KCAL = MappingProxyType({"snack": 200, "meal": 600})
 #: 饮料与商品每次实际收货减少的放松需要。
 GOODS_RELAXATION_RELIEF = 0.10
+#: 厌倦存量的半衰期（秒）：36 小时。
+TASTE_FATIGUE_HALF_LIFE_SECONDS = 36 * 3600
+#: 习惯存量的半衰期（秒）：21 天。
+TASTE_HABIT_HALF_LIFE_SECONDS = 21 * 86400
+#: 每份加的厌倦量 φ，按重样厌倦度的档位。
+TASTE_FATIGUE_PER_PORTION = MappingProxyType({"none": 0.0, "low": 0.75, "medium": 1.4, "high": 2.2})
+#: 每份加的习惯量 α，按熟店依恋度的档位。
+TASTE_HABIT_PER_PORTION = MappingProxyType({"none": 0.0, "low": 0.15, "medium": 0.3, "high": 0.6})
+#: 品质权重 w(q)。
+TASTE_QUALITY_WEIGHTS = MappingProxyType({"好": 1.0, "中": 0.5, "坏": -2.0})
+#: 没有品质的一份（快递取件、即时电子履约、供餐的事）按这一档计。
+TASTE_UNRATED_QUALITY = "中"
+#: 这样东西那一行（商品行或供餐的事那一行）的系数 c。
+TASTE_ITEM_COEFFICIENT = 1.0
+#: 卖出商铺那一行的系数 c。
+TASTE_STORE_COEFFICIENT = 0.5
+#: 腻线：厌倦存量达到它就是腻。
+TASTE_FATIGUE_LINE = 1.0
+#: 顺口线：不腻而且习惯存量达到它就是顺口。
+TASTE_FAMILIAR_LINE = 1.0
+#: 吃到腻（这样东西或这家店）的一份加的放松需要。
+PALATE_FATIGUE_RELAXATION = 0.06
+#: 吃到顺口的一份减的放松需要。
+PALATE_FAMILIAR_RELAXATION = 0.05
 MAP_MIN_NODES = 2
 MAP_EDGE_LENGTH_M = (200, 2000)
 #: 任何一次出行的用时上限，也是地图上任意两地在最差天气下必须走得到的时限。

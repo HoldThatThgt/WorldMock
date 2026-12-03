@@ -1,5 +1,8 @@
 """@brief 地点内容做完时结算一次的完成效果：按档位补能与一次缓解两项需要，纯函数，不读世界，不在缓冲里留下分录。
 
+做完供餐的事时，调用方在这三个成员之后另吃下一份（simulation_engine/body/palate.py），并在证据里加第四个成员 palate；
+本模块不读口味表。
+
 @note 数值只读两张既有的表：补能读商品类别的收货热量 `exchange/constants.py::GOODS_ENERGY_KCAL`，缓解读内容按小时
       缓解的档位 `life/interact.py::RELIEF_PER_HOUR`，由调用方 `InteractivityRuntime.settle_completion` 原样传入
       （interact 要调用本模块，本模块不能反过来引入它）；本模块不复制任何数值。补能经与食品收货共用的 `body.food_intake` 结算，

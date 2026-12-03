@@ -1,6 +1,5 @@
 """当前观察的结构、冻结身份、查询纠错和已核验经历投影。"""
 
-import logging
 from copy import deepcopy
 
 import pytest
@@ -208,18 +207,6 @@ def test_content_sentence_requires_authenticated_progress_and_pending_conclusion
     for tool in ("report_status", "pause_activity"):
         refusal = refusal_for(waiting_layer, Candidate(tool, activity_id=started.activity_id))
         assert refusal.code == "ACTIVITY_CONCLUSION_REQUIRED"
-
-
-def test_interact_sentence_requires_grocery_kit_evidence(engine_factory, caplog):
-    """interact 活动的句子给了内容进度证据（app_progress={}）却没有食材包证据（kits=None）：先记同文字的错误日志，再以
-    IntegrityError 失败，不静默省略食材包句。"""
-    engine = engine_factory()
-    _, started = act(engine, "content", do_at("家", "测试休息"))
-    activity = engine.context.state.activities[started.activity_id]
-    with caplog.at_level(logging.ERROR), pytest.raises(IntegrityError) as raised:
-        activity_sentence(_context(engine), activity, (), {}, None)
-    assert str(raised.value) == "Action activity sentence has no grocery kit evidence"
-    assert "Action activity sentence has no grocery kit evidence" in caplog.messages
 
 
 def test_compact_groups_reject_conflicting_metadata_for_the_same_full_name(engine_factory):

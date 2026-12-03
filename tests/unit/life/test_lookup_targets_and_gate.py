@@ -137,13 +137,14 @@ def test_lookup_targets_is_zero_footprint_paginated_and_blacklist_clean(engine_f
     assert len(events(engine, "action_result")) == before_res_count
 
 
-def test_observation_builder_layer_changes_outputs_fine_grained_chinese_diffs():
-    """ObservationBuilder.layer_changes 仅输出变化层的精细子键差量，并对 group_deltas 显式紧凑化。"""
-    before = {
+def _five_layers() -> dict:
+    """手写的五层观察：环境层带空的胃口清单，其余各层取最小形状。"""
+    return {
         "environment_layer": {
             "layer": "环境层",
             "observed_at": "2026-01-05T08:00:00+08:00",
             "body": {"appetite": "不饿", "sleepiness": "清醒", "relaxation": "不闷", "social": "不想找人"},
+            "palate": {"fatigued": [], "familiar": []},
             "location": {"session_kind": "stay", "name": "家"},
             "weather": "晴",
             "duty": None,
@@ -182,6 +183,11 @@ def test_observation_builder_layer_changes_outputs_fine_grained_chinese_diffs():
             "callable_index": {"goods": [], "prefer_apps": []},
         },
     }
+
+
+def test_observation_builder_layer_changes_outputs_fine_grained_chinese_diffs():
+    """ObservationBuilder.layer_changes 仅输出变化层的精细子键差量，并对 group_deltas 显式紧凑化。"""
+    before = _five_layers()
     after = deepcopy(before)
     after["environment_layer"]["observed_at"] = "2026-01-05T08:30:00+08:00"
     after["environment_layer"]["body"]["sleepiness"] = "有点乏"
@@ -221,3 +227,22 @@ def test_observation_builder_layer_changes_outputs_fine_grained_chinese_diffs():
         "今天_tail": {"from_index": 1, "entries": [{"时刻": "08:00", "类别": "饮食", "核验": ["改写尾部"]}]},
     }
     assert ObservationBuilder.layer_changes(before, before) == {}
+
+
+def test_layer_changes_write_the_palate_whole_only_when_it_changed():
+    """只改环境层 palate 的一张清单：差量把整个 palate 对象写出（两张清单都在），环境层没有别的键；palate 相同、只改
+    时刻时差量里没有 palate；整份差量是深拷贝，改它不动观察。"""
+    before = _five_layers()
+    after = deepcopy(before)
+    after["environment_layer"]["palate"]["fatigued"] = ["柠檬茶"]
+    diff = ObservationBuilder.layer_changes(before, after)
+    assert diff == {"环境层": {"palate": {"fatigued": ["柠檬茶"], "familiar": []}}}
+    diff["环境层"]["palate"]["familiar"].append("饭团")
+    assert after["environment_layer"]["palate"] == {"fatigued": ["柠檬茶"], "familiar": []}
+    later = deepcopy(after)
+    later["environment_layer"]["observed_at"] = "2026-01-05T08:30:00+08:00"
+    assert ObservationBuilder.layer_changes(after, later) == {"环境层": {"observed_at": "2026-01-05T08:30:00+08:00"}}
+    gone = deepcopy(later)
+    gone["environment_layer"]["palate"] = {"fatigued": [], "familiar": ["柠檬茶"]}
+    assert ObservationBuilder.layer_changes(later, gone)["环境层"] == {
+        "palate": {"fatigued": [], "familiar": ["柠檬茶"]}}

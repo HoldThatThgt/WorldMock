@@ -2,13 +2,30 @@
 
 
 from __future__ import annotations
-from worldmock.foundation.models import StrictModel
+from worldmock.foundation.models import FrozenModel, StrictModel
 from typing import Any
 from pydantic import Field, field_serializer, model_validator
 from worldmock.state.planning.schedule import IntentKind
 
 from worldmock.state.world.kinds import ActivityKind, ActivityStatus, CONCLUDABLE_TERMINAL_STATUSES, SessionTaskKind
 from worldmock.state.logging import _LOGGER
+
+
+class KitUse(FrozenModel):
+    """@brief 所用的食材包：重置食材包状态的那件商品与收到时刻；两项同为空表示家里原有的食材。"""
+
+    #: 重置这个状态的商品身份；家里原有的食材为空。
+    goods_id: str | None = Field(min_length=1)
+    #: 收到这件商品的时刻（UTC 纪元秒）；家里原有的食材为空。
+    received_at: int | None = Field(ge=0)
+
+    @model_validator(mode="after")
+    def validate_pairing(self) -> "KitUse":
+        """@brief 商品与收到时刻同为空或同不为空。"""
+        if (self.goods_id is None) != (self.received_at is None):
+            _LOGGER.error("Grocery kit goods and receipt time disagree")
+            raise ValueError("kit goods_id and received_at must both be set or both be null")
+        return self
 
 
 class ActivityState(StrictModel):
@@ -32,6 +49,8 @@ class ActivityState(StrictModel):
     destination_id: str | None = None
     # 出行活动所用出行方式的身份（自带的步行是 walking，其余是数据集的身份）；其他活动为空。
     travel_method_id: str | None = None
+    # 开始时用掉食材包状态的地点 interact 活动所用的食材包（开始那一刻写下，之后不变）；其他活动为空。
+    kit: KitUse | None = None
     resource_claims: set[str] = Field(default_factory=set)
     origin_action_id: str = Field(min_length=1)
     origin_wakeup_id: str = Field(min_length=1)

@@ -106,7 +106,7 @@ def test_valid_environment_result_has_only_public_identity(environment):
 
 
 def test_independent_invalid_inputs_are_all_reported(environment):
-    (environment / "personas" / "persona_1.toml").write_bytes(b"schema_version = 3\n")
+    (environment / "personas" / "persona_1.toml").write_bytes(b"schema_version = 4\n")
     (environment / "config.toml").write_bytes(b"schema_version = 5\n")
     (environment / "catalog/app-catalog.jsonl").write_bytes(b"[]\n")
     result = validate_environment(environment, metadata_loader=metadata)
@@ -281,10 +281,11 @@ def rejected(environment, mutate=None, **values):
     return caught.value.path, caught.value.code, caught.value.reason
 
 
-@pytest.mark.parametrize("version", [1, 2])
+@pytest.mark.parametrize("version", [1, 2, 3])
 def test_old_schema_versions_are_rejected_without_an_old_format_reader(environment, version):
-    """personas/*.toml 的结构版本是 3：写旧版的文件直接被严格字面量拒绝，纯校验给出同一条 {path, code, reason}。"""
-    reason = "schema_version: Input should be 3"
+    """personas/*.toml 的结构版本是 4：写旧版（含没有口味档位的 3）的文件直接被严格字面量拒绝，
+    纯校验给出同一条 {path, code, reason}。"""
+    reason = "schema_version: Input should be 4"
     assert rejected(environment, schema_version=version) == ("personas/persona_1.toml", "PERSONA_INVALID", reason)
     assert validate_environment(environment, metadata_loader=metadata) == {
         "valid": False, "errors": [{"path": "personas/persona_1.toml", "code": "PERSONA_INVALID", "reason": reason}]}
@@ -335,6 +336,28 @@ def test_each_required_persona_field_is_rejected_when_missing_and_named(environm
     """人设表的必填字段没有缺省值：缺任何一个都以 PERSONA_INVALID 拒绝，原因写出这个字段的点分路径。"""
     assert rejected(environment, lambda document: drop_field(document, field)) == (
         "personas/persona_1.toml", "PERSONA_INVALID", f"{field} is required")
+
+
+@pytest.mark.parametrize(("field", "value"), [(field, value) for field in ("repeat_fatigue", "familiar_attachment")
+                                              for value in ("mid", "None", "HIGH", "", 2, True)])
+def test_taste_levels_outside_the_four_are_rejected_with_the_field_named(environment, field, value):
+    """口味的两个档位只收四档 none、low、medium、high：别的词、大小写不同、空串、数字与布尔都以 PERSONA_INVALID
+    拒绝，原因写出这个字段与四个合法值；纯校验给出同一条 {path, code, reason}。"""
+    reason = f"tastes.{field}: Input should be 'none', 'low', 'medium' or 'high'"
+    assert rejected(environment, lambda document: document["tastes"].update({field: value})) == (
+        "personas/persona_1.toml", "PERSONA_INVALID", reason)
+    assert validate_environment(environment, metadata_loader=metadata) == {
+        "valid": False, "errors": [{"path": "personas/persona_1.toml", "code": "PERSONA_INVALID", "reason": reason}]}
+
+
+@pytest.mark.parametrize("level", ["none", "low", "medium", "high"])
+@pytest.mark.parametrize("field", ["repeat_fatigue", "familiar_attachment"])
+def test_each_taste_level_loads_and_is_kept_as_written(environment, field, level):
+    """四档的每一档都能加载，人设表与由它构造的卡片里都是写的那个档位名，不换算、不改写。"""
+    path = edit_persona(environment, lambda document: document["tastes"].update({field: level}))
+    loaded = parse_persona_file(path)[0]
+    assert getattr(loaded.tastes, field) == level
+    assert getattr(persona_card(loaded).tastes, field) == level
 
 
 @pytest.mark.parametrize("field", ["health_habits", "social_style", "leave_work_window", "arrive_home_window",
@@ -541,7 +564,7 @@ def test_relationship_and_habit_counts_are_capped_for_the_prompt_budget(environm
 ])
 def test_values_exactly_at_a_length_or_count_limit_load(environment, mutate):
     """字数、条数和亲密度正好写到上限或下限的人设表可以加载：上限本身不被拒绝。"""
-    assert parse_persona_file(edit_persona(environment, mutate))[0].schema_version == 3
+    assert parse_persona_file(edit_persona(environment, mutate))[0].schema_version == 4
 
 
 def _crowded(document, last_response: int) -> None:
@@ -555,11 +578,14 @@ def _crowded(document, last_response: int) -> None:
 
 def test_card_text_over_600_hanzi_is_rejected_at_load_although_every_field_is_within_its_limit(environment):
     """条数与字数上限各管一个字段，合起来仍可能超过卡片文本的 600 汉字：正好 600 汉字的人设表可以加载，601 汉字的在加载
-    时以 PERSONA_INVALID 拒绝并写出汉字数，纯校验给出同一条，不必等到新建运行。"""
-    loaded = parse_persona_file(edit_persona(environment, lambda document: _crowded(document, 25)))[0]
-    assert count_hanzi(render_card(persona_card(loaded))) == 600
+    时以 PERSONA_INVALID 拒绝并写出汉字数，纯校验给出同一条，不必等到新建运行。口味档位那一行也计入：夹具两档都是
+    none，卡片多出「同一样东西：天天吃也不腻。吃多少回都不算常吃的。」21 个汉字，最后一条习惯的反应少写 21 个字才是 600。"""
+    loaded = parse_persona_file(edit_persona(environment, lambda document: _crowded(document, 4)))[0]
+    text = render_card(persona_card(loaded))
+    assert count_hanzi(text) == 600
+    assert count_hanzi(next(line for line in text.splitlines() if line.startswith("同一样东西："))) == 21
     reason = "persona card render exceeds budget: 601 hanzi > 600 (input-side problem, not truncated)"
-    assert rejected(environment, lambda document: _crowded(document, 26)) == (
+    assert rejected(environment, lambda document: _crowded(document, 5)) == (
         "personas/persona_1.toml", "PERSONA_INVALID", reason)
     assert validate_environment(environment, metadata_loader=metadata) == {
         "valid": False, "errors": [{"path": "personas/persona_1.toml", "code": "PERSONA_INVALID", "reason": reason}]}

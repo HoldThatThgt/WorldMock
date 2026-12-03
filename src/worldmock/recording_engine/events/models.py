@@ -7,9 +7,10 @@ from worldmock.foundation.models import FrozenModel
 from worldmock.foundation.errors import reject_value
 import logging
 import math
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from worldmock.exchange_engine.definitions.types import PalateVerdict
 from worldmock.exchange_engine.ledger.ledger_models import DRAIN_DIRECTION, SOURCE_DIRECTION
 
 
@@ -66,6 +67,25 @@ def validate_resource_flows(payload: Any) -> list[dict[str, Any]]:
                 or not math.isfinite(amount) or amount <= 0:
             reject_value(f"resource_flows[{index}].amount must be a finite positive number")
     return payload
+
+
+#: 胃口结论证据的键闭集（docs/design/05-recording-engine.md「事件与来源」）。
+_PALATE_FIELDS = frozenset({"verdict", "provided", "applied"})
+
+
+def valid_palate(value: Any, store_sold: bool) -> bool:
+    """@brief 一份吃食的胃口结论证据：null，或键恰为 verdict、provided、applied 的对象；verdict 在胃口结论闭集内，
+    这家店腻了只在有实际卖出商铺时成立；两个数是有限数（不收布尔），provided 为正，applied 不小于 0、不大于 provided。"""
+    if value is None:
+        return True
+    if not isinstance(value, dict) or set(value) != _PALATE_FIELDS:
+        return False
+    numbers = (value["provided"], value["applied"])
+    if any(isinstance(number, bool) or not isinstance(number, (int, float)) or not math.isfinite(number)
+           for number in numbers):
+        return False
+    return (value["verdict"] in get_args(PalateVerdict) and (store_sold or value["verdict"] != "store_fatigued")
+            and value["provided"] > 0 and 0 <= value["applied"] <= value["provided"])
 
 
 

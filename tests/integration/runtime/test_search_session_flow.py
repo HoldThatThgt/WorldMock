@@ -1,4 +1,4 @@
-"""search_world 启动、耗时随机流、作用域与 app_use 归因、>100 尾召回、Fact Guard 纠错与退役项缺席测试。"""
+"""search_world 启动、耗时随机流、作用域与 app_use 归因、超过 100 件的翻页召回、Fact Guard 纠错与退役项缺席测试。"""
 
 from __future__ import annotations
 
@@ -138,8 +138,8 @@ async def test_complete_searches_attribution_majority_tie_break_and_seeded_fallb
 
 
 @pytest.mark.asyncio
-async def test_tail_recall_over_large_catalog_past_rank_20(engine_factory, tmp_path):
-    """超过 100 件商品的冻结目录中，目标商品排在 100 名之后（远超 20 条上限），子会话分页检索召回并通过 Fact Guard。"""
+async def test_session_paging_recalls_every_goods_of_a_large_catalog(engine_factory, tmp_path):
+    """超过 100 件商品的冻结目录中，子会话按 limit 50 翻三页：三条回执并起来恰好是全部候选、没有重复，交卷的目标通过 Fact Guard。断言与候选次序无关。"""
     large_root = tmp_path / "large-catalog-env"
     shutil.copytree(ENVIRONMENT_ROOT, large_root)
     merchant_path = large_root / "catalog" / "merchant-catalog.jsonl"
@@ -166,34 +166,31 @@ async def test_tail_recall_over_large_catalog_past_rank_20(engine_factory, tmp_p
     while not engine.due_searches():
         advance_next(engine)
     [(task, catalog)] = engine.due_searches()
-    page1 = catalog.search_goods({
-        "keywords": ["咖啡"], "category": None, "app": None, "store": None,
-        "max_price_yuan": None, "open_only": False, "limit": 20, "offset": 0,
-    })
-    assert page1["total"] > 100 and all(item["goods_id"] != "tail-special-brew" for item in page1["items"])
 
     model = ScriptedModel([
-        _ModelResponse("s-p1", "search_goods", json.dumps({
-            "keywords": ["咖啡"], "category": None, "app": None, "store": None,
-            "max_price_yuan": None, "open_only": False, "limit": 50, "offset": 0,
-        }, ensure_ascii=False)),
-        _ModelResponse("s-p3", "search_goods", json.dumps({
-            "keywords": ["咖啡"], "category": None, "app": None, "store": None,
-            "max_price_yuan": None, "open_only": False, "limit": 50, "offset": 100,
-        }, ensure_ascii=False)),
+        *(
+            _ModelResponse(f"s-p{page}", "search_goods", json.dumps({
+                "keywords": ["咖啡"], "category": None, "app": None, "store": None,
+                "max_price_yuan": None, "open_only": False, "limit": 50, "offset": offset,
+            }, ensure_ascii=False))
+            for page, offset in enumerate((0, 50, 100), start=1)
+        ),
         _ModelResponse("s-sub", "submit_search_results", json.dumps({
-            "goods_ids": ["tail-special-brew"], "place_ids": ["cafe"], "summary": "第 3 页召回目标特调咖啡。",
+            "goods_ids": ["tail-special-brew"], "place_ids": ["cafe"], "summary": "翻完三页找到目标特调咖啡。",
         }, ensure_ascii=False)),
     ])
     out = await SearchSessionRunner().run(task, catalog, resolved_binding(model, frozen=engine.context.inputs, stage="search"))
+    receipts = [json.loads(model.requests[index]["messages"][-1]["content"]) for index in (1, 2, 3)]
+    ids = [item["goods_id"] for receipt in receipts for item in receipt["items"]]
     assert task.turn_budget >= 11
+    assert len(ids) == len(set(ids)) == receipts[0]["total"]
+    assert {f"filler-drink-{idx:03d}" for idx in range(110)} | {"tail-special-brew"} <= set(ids)
+    assert receipts[2]["has_more"] is False
+    assert [receipt["remaining_turns"] for receipt in receipts] == [
+        task.turn_budget - 1, task.turn_budget - 2, task.turn_budget - 3,
+    ]
     assert out.goods_ids == ("tail-special-brew",)
-    assert json.loads(model.requests[1]["messages"][-1]["content"])["remaining_turns"] == task.turn_budget - 1
-    last_receipt = json.loads(model.requests[2]["messages"][-1]["content"])
-    assert len(last_receipt["items"]) >= 10
-    assert last_receipt["remaining_turns"] == task.turn_budget - 2
-    receipt = engine.complete_searches([out])
-    assert receipt.completed_count == 1
+    assert engine.complete_searches([out]).completed_count == 1
 
 
 @pytest.mark.asyncio

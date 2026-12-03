@@ -137,19 +137,22 @@ def test_republished_fixture_copy_with_a_distinct_unit_name_stays_valid(publishe
 
 
 @pytest.mark.parametrize("original,replacement,reason", [
-    (b"schema_version = 3\n", b"schema_version = 2\n", "schema_version: Input should be 3"),
+    (b"schema_version = 4\n", b"schema_version = 3\n", "schema_version: Input should be 4"),
     (b"coping = \"\xe6\x8b\xbc\xe9\xab\x98\xe8\xbe\xbe\xe6\xa8\xa1\xe5\x9e\x8b\"\n", b"", "coping is required"),
     (b"social_need_growth_per_hour = 0.06\n", b"", "social_need_growth_per_hour is required"),
     (b"wake_window = [7.0, 7.5]\n", b"", "wake_window is required"),
     (b"age = 32\n", b"", "identity.age is required"),
+    (b'repeat_fatigue = "none"\n', b"", "tastes.repeat_fatigue is required"),
+    (b'familiar_attachment = "none"\n', b'familiar_attachment = "often"\n',
+     "tastes.familiar_attachment: Input should be 'none', 'low', 'medium' or 'high'"),
     (b"lunch_window = [12.0, 13.0]\n", b"lunch_window = [13.0, 12.0]\n",
      "lunch_window: must be two finite hours with start < end"),
     (b"sleep_need_hours = 7.5\n", b"sleep_need_hours = 7.5\nbig_five = 4\n", "big_five is not a persona field"),
 ])
 def test_persona_table_failures_are_reported_with_the_field_named(published_environment, original, replacement,
                                                                    reason):
-    """@brief 结构版本 2、缺少必填的卡片字段、不合格的时段和未知键都让 validate 非零退出，输出里是 personas/persona_1.toml、
-    PERSONA_INVALID 和写出字段的英文原因。"""
+    """@brief 结构版本 3、缺少必填的卡片字段或口味档位、四档以外的档位、不合格的时段和未知键都让 validate 非零退出，
+    输出里是 personas/persona_1.toml、PERSONA_INVALID 和写出字段的英文原因。"""
     path = published_environment / "personas" / "persona_1.toml"
     assert path.read_bytes().count(original) == 1
     path.write_bytes(path.read_bytes().replace(original, replacement))
@@ -265,13 +268,14 @@ def test_package_with_or_without_optional_catalog_files_is_valid(published_envir
     ({"rules_version": 5}, "RULES_VERSION_MISMATCH", "The environment was published for a different rules version."),
     ({"rules_version": 6}, "RULES_VERSION_MISMATCH", "The environment was published for a different rules version."),
     ({"rules_version": 7}, "RULES_VERSION_MISMATCH", "The environment was published for a different rules version."),
+    ({"rules_version": 8}, "RULES_VERSION_MISMATCH", "The environment was published for a different rules version."),
     ({"rules_version": 6, "format_version": 5}, "RULES_VERSION_MISMATCH",
      "The environment was published for a different rules version."),
     ({"rules_version": 7, "format_version": 7}, "RULES_VERSION_MISMATCH",
      "The environment was published for a different rules version."),
 ])
 def test_package_published_for_the_previous_rules_version_is_refused(published_environment, change, code, reason):
-    """@brief 规则版本是 5、6 或 7 的夹具副本：输出 {path, code, reason}，非零退出，原因没有详情时只有固定原因。"""
+    """@brief 规则版本是 5、6、7 或 8 的夹具副本：输出 {path, code, reason}，非零退出，原因没有详情时只有固定原因。"""
     path = published_environment / "catalog/manifest.json"
     path.write_bytes(json.dumps({**json.loads(path.read_bytes()), **change}, separators=(",", ":")).encode() + b"\n")
     assert report(published_environment) == [{"path": "catalog", "code": code, "reason": reason}]

@@ -145,7 +145,7 @@ def _public_views_before_cutoff(
     cutoff_seq: int,
 ) -> dict[str, list[dict[str, Any]]]:
     """@brief 按截止事件序号提取本人已成功收尾沉淀的人际关系看法与事物偏好，不含内部条目标识。"""
-    cached = agent_events(context.store, agent_id, context.catalog.kit_states())
+    cached = agent_events(context.store, agent_id)
     latest_status: dict[str, str] = {}
     for event in cached.events["action_result"]:
         if event.event_seq <= cutoff_seq and event.action_id is not None:

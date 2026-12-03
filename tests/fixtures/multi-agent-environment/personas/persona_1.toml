@@ -1,4 +1,4 @@
-schema_version = 3
+schema_version = 4
 agent_id = 1
 name = "林舟"
 background_story = "林舟是一名住在社区里的普通办公职员，每个工作日去公司完成自己的事务。他喜欢吃清淡的家常饭，偶尔买零食和饮料，愿意步行去附近的公园，也会在休息时阅读、看电影或听音乐。平时消费比较谨慎，重要的事情会记下来，困倦时愿意按自己的节律休息，不把一时的想法当作已经完成的事情。"
@@ -52,6 +52,8 @@ time_window = [22.5, 23.0]
 content_genres = ["悬疑", "纪录片"]
 food_preferences = ["川菜", "面食"]
 media = ["长视频", "短视频"]
+repeat_fatigue = "none"
+familiar_attachment = "none"
 
 [body]
 mass_kg = 65.0

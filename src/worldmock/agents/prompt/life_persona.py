@@ -1,6 +1,7 @@
 """@brief 宿主侧人设层只由必需的结构化人物卡片和姓名构建，整次运行逐字节不变。
 
-身份、作息、习惯、口味、应对与人物关系（称呼、角色、亲疏、联系渠道）都来自卡片，卡片派生字段受六百汉字上限约束。
+身份、作息、习惯、口味、应对与人物关系（称呼、角色、亲疏、联系渠道）都来自卡片，卡片派生字段受六百汉字上限约束；
+口味的两个档位（重样厌倦度、熟店依恋度）写成所填那一档的一句话，档位名不进人设层。
 收尾写下的看法与偏好不进人设层：当天以「看法·对象：」写在记忆层「今天」的条目里，过了零点只在回顾里（按日期查到「未整理」的那一天时，检索退回的原始条目里也有）。
 relationship 看法可写的对象来自卡片关系名，以及观察私有证据 persona_views 里已有关系看法的人物。
 工作安排只由环境层给出；卡片由人设表直接构造，作息值是人设表的原值，不取整，时刻显示写到分钟。
@@ -16,7 +17,13 @@ from typing import Any
 
 from worldmock.agents.prompt.narration import PERSONA_CARD_HANZI_BUDGET, RenderBudgetExceededError, count_hanzi
 from worldmock.configuration.persona.persona_card import PersonaCardStruct, TimeWindow
-from worldmock.configuration.persona.persona_text import hour_text, intimacy_text, window_text
+from worldmock.configuration.persona.persona_text import (
+    FAMILIAR_ATTACHMENT_TEXTS,
+    REPEAT_FATIGUE_TEXTS,
+    hour_text,
+    intimacy_text,
+    window_text,
+)
 
 
 def persona_layer(card: Mapping[str, Any], name: str | None) -> dict[str, Any]:
@@ -69,7 +76,9 @@ def _card_fields(card: PersonaCardStruct) -> dict[str, Any]:
         "habits": [{"trigger": item.trigger, "response": item.response, "time_window": window_text(item.time_window)}
                    for item in card.habits],
         "tastes": {"content_genres": list(card.tastes.content_genres),
-                   "food_preferences": list(card.tastes.food_preferences), "media": list(card.tastes.media)},
+                   "food_preferences": list(card.tastes.food_preferences), "media": list(card.tastes.media),
+                   "repeat_fatigue": REPEAT_FATIGUE_TEXTS[card.tastes.repeat_fatigue],
+                   "familiar_attachment": FAMILIAR_ATTACHMENT_TEXTS[card.tastes.familiar_attachment]},
         "coping": card.coping,
         "relationships": [{"person": item.name_or_appellation, "role": item.role,
                            "closeness": intimacy_text(item.intimacy), "channels": list(item.channels)}

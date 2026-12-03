@@ -116,6 +116,7 @@ def _observation(clock: str = "08:00", today_entries: list[dict[str, Any]] | Non
         "environment_layer": {
             "layer": "环境层", "observed_at": f"2026-01-05T{clock}:00+08:00",
             "body": {k: v[0] for k, v in BODY_LEVELS.items()},
+            "palate": {"fatigued": [], "familiar": []},
         },
         "progress_layer": {"layer": "进度层", "session_started_at": "2026-01-05T08:00:00+08:00",
                            "rejected_today": [], "events": []},

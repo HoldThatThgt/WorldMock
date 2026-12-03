@@ -63,7 +63,7 @@ def _model_identity_from_fixture() -> ModelIdentity:
 
 
 def test_run_manifest_schema_version_and_stage_profile_excludes_credentials():
-    """运行清单结构版本为 10，StageProfileIdentity 冻结端点、压缩阈值、缓存键开关与有效输出上限且不含凭据字段。"""
+    """运行清单结构版本为 10，StageProfileIdentity 冻结端点、压缩阈值、缓存键开关与有效输出上限（不超过服务端上下文容量）且不含凭据字段。"""
     assert RUN_MANIFEST_SCHEMA_VERSION == 10
     loaded = load_environment(SOURCE, metadata_loader=fixture_metadata)
     reasoner = loaded.config.models["reasoner"]
@@ -85,6 +85,20 @@ def test_run_manifest_schema_version_and_stage_profile_excludes_credentials():
     optional_identity = _profile_identity(reasoner, optional_meta)
     assert optional_identity.effective_max_tokens == reasoner.max_output_tokens
     assert optional_identity.model_dump(mode="json")["model_metadata"]["max_output_tokens"] is None
+
+    # 服务端未给出输出上限时有效上限取配置值，超过服务端上下文容量即拒绝。
+    oversized_tokens = optional_meta.context_window + 1
+    oversized_payload = {
+        **optional_identity.model_dump(mode="json"),
+        "max_output_tokens": oversized_tokens,
+        "effective_max_tokens": oversized_tokens,
+    }
+    with pytest.raises(ValidationError, match="effective_max_tokens exceeds model context_window"):
+        StageProfileIdentity.model_validate(oversized_payload)
+    assert StageProfileIdentity.model_validate(
+        {**oversized_payload, "max_output_tokens": optional_meta.context_window,
+         "effective_max_tokens": optional_meta.context_window},
+    ).effective_max_tokens == optional_meta.context_window
 
     bad_payload = {**dumped, "effective_max_tokens": 8000}
     with pytest.raises(ValidationError, match="effective_max_tokens"):

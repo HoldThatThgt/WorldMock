@@ -446,7 +446,7 @@ def test_purchase_result_names_the_actual_channel_in_both_results(engine_factory
     assert ended.status == "completed", ended.error_code
     assert stopped.context.state.activities[result.activity_id].status == "cancelled"
     terminal = [row for row in events(stopped, "action_result") if row.action_id == result.action_id][-1]
-    rows = public_result(terminal.data, stopped.context.inputs, {})["details"]["purchases"]
+    rows = public_result(terminal.data, stopped.context.inputs)["details"]["purchases"]
     assert [(row["product"], row["channel"], "paid" in row) for row in rows] == [("柠檬茶", "饿了么", False)]
 
 

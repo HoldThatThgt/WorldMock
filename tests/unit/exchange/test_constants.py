@@ -1,12 +1,15 @@
 """系统规则与身体常数由当前行为合同冻结。"""
 
+from typing import get_args
+
 import pytest
 from worldmock.exchange_engine.definitions import constants as c
 from worldmock.exchange_engine.definitions.body_constants import BODY_CONSTANTS, RESOURCE_METAS
+from worldmock.exchange_engine.definitions.types import ReliefLevel
 
 
 def test_fixed_travel_delivery_map_and_push_constants():
-    assert c.RULES_VERSION == 8
+    assert c.RULES_VERSION == 9
     assert (c.WALKING_TRAVEL_METHOD_ID, c.WALKING_TRAVEL_METHOD_NAME, c.WALKING_METERS_PER_SECOND) == (
         "walking", "步行", 1.2)
     assert (c.DELIVERY_METERS_PER_SECOND, c.DELIVERY_PREP_SECONDS, c.DELIVERY_FEE_FEN) == (5.0, 600, 500)
@@ -20,6 +23,25 @@ def test_fixed_travel_delivery_map_and_push_constants():
     assert c.WEATHER_FACTORS == {"sunny": 1.0, "cloudy": 1.0, "light_rain": 0.85, "heavy_rain": 0.7, "snow": 0.6}
     assert tuple(c.PUSH_HOURS_LOCAL) == tuple(range(8, 22))
     assert c.PUSH_SUMMARY_MAX_CHARS == 200
+
+
+def test_taste_rule_constants_match_the_rule_table():
+    """口味规则的十二个常数逐值等于交换引擎「吃腻与吃顺口」参数表：两个半衰期 129600 秒与 1814400 秒，四档 φ 与 α，
+    品质权重，商品行与商铺行系数，两条线，放松需要的两个定额；两张档位表恰以四档为键，三张表都只读。"""
+    assert (c.TASTE_FATIGUE_HALF_LIFE_SECONDS, c.TASTE_HABIT_HALF_LIFE_SECONDS) == (129600, 1814400)
+    assert dict(c.TASTE_FATIGUE_PER_PORTION) == {"none": 0.0, "low": 0.75, "medium": 1.4, "high": 2.2}
+    assert dict(c.TASTE_HABIT_PER_PORTION) == {"none": 0.0, "low": 0.15, "medium": 0.3, "high": 0.6}
+    assert dict(c.TASTE_QUALITY_WEIGHTS) == {"好": 1.0, "中": 0.5, "坏": -2.0}
+    assert c.TASTE_UNRATED_QUALITY == "中"
+    assert (c.TASTE_ITEM_COEFFICIENT, c.TASTE_STORE_COEFFICIENT) == (1.0, 0.5)
+    assert (c.TASTE_FATIGUE_LINE, c.TASTE_FAMILIAR_LINE) == (1.0, 1.0)
+    assert (c.PALATE_FATIGUE_RELAXATION, c.PALATE_FAMILIAR_RELAXATION) == (0.06, 0.05)
+    levels = set(get_args(ReliefLevel))
+    assert set(c.TASTE_FATIGUE_PER_PORTION) == levels == set(c.TASTE_HABIT_PER_PORTION)
+    for table, key in ((c.TASTE_FATIGUE_PER_PORTION, "medium"), (c.TASTE_HABIT_PER_PORTION, "high"),
+                       (c.TASTE_QUALITY_WEIGHTS, "坏")):
+        with pytest.raises(TypeError):
+            table[key] = 1.0
 
 
 def test_body_constant_rules_have_all_actual_actions_and_four_resources():

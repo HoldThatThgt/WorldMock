@@ -19,7 +19,7 @@ flowchart LR
 ```
 
 环境包根目录下允许的条目为严格闭集 `{"catalog", "personas", "config.toml"}`：根目录下存在旧式 `persona.toml` 或未知文件、或 `personas/` 下包含非 `.toml` 文件及子目录时均以 `ENVIRONMENT_STALE_FILE` 拒绝；出现符号链接时以 `ENVIRONMENT_IDENTITY_MISMATCH` 拒绝。
-`personas/*.toml` 的 `schema_version` 为严格整数 `3`，`config.toml` 的 `schema_version` 为严格整数 `5`；
+`personas/*.toml` 的 `schema_version` 为严格整数 `4`，`config.toml` 的 `schema_version` 为严格整数 `5`；
 写其他值的文件直接拒绝，没有读取旧格式的分支。所有声明文件都须采用 UTF-8 无 BOM、只用 LF。
 文件、编码、解析、类型、未知字段、范围与卡片文本超长的失败在创建世界和运行资产前拒绝。
 输入按原字节冻结 SHA-256（全员人物各自登记于 `persona_sha256s`），不规范化后计算。纯加载不请求生成模型、不创建资产。
@@ -34,7 +34,7 @@ flowchart LR
 
 | 字段 | 必填 | 规则 |
 | --- | --- | --- |
-| `schema_version` | 必填 | 严格整数 `3` |
+| `schema_version` | 必填 | 严格整数 `4` |
 | `agent_id`、`name` | 必填 | 全局唯一正严格整数身份与去除首尾空白后全局唯一的非空白姓名 |
 | `background_story` | 必填 | 非空文字；零点计划原样读它，引擎不从中抽取任何字段，不限最短长度 |
 | `health_habits`、`social_style` | 可省略 | 生活习惯与社交风格散文，零点计划原样读 |
@@ -51,7 +51,7 @@ flowchart LR
 | `situation` | 必填 | 表：`busy_this_week`、`cares_about` 各 1 到 60 个字符 |
 | `relationships` | 必填 | 数组，0 到 4 项；每项 `name_or_appellation`、`role` 各 1 到 12 个字符，`intimacy` 严格整数 0 到 30，`channels` 是 1 到 3 项非空白文字 |
 | `habits` | 必填 | 数组，0 到 5 项；每项 `trigger` 1 到 30 个字符，`response` 1 到 40 个字符，`time_window` 是时段 |
-| `tastes` | 必填 | 表：`content_genres` 至多 6 项，`food_preferences` 至多 6 项，`media` 至多 4 项，每项是非空白文字 |
+| `tastes` | 必填 | 表：`content_genres` 至多 6 项，`food_preferences` 至多 6 项，`media` 至多 4 项，每项是非空白文字；`repeat_fatigue`（重样厌倦度）与 `familiar_attachment`（熟店依恋度）必填，各取 `none`、`low`、`medium`、`high` 之一，没有缺省值。每一档对人物写成哪句话见[人物](06-agent.md)「人物身份与画像」，每一档的数值见[交换引擎](02-exchange-engine.md)「吃腻与吃顺口」 |
 | `body` | 必填 | `mass_kg`、`initial_energy_kcal`、`initial_sleep_debt_hours`；有限合法初值，能量不超过系统上限 |
 | `work_schedule` | 可省略 | `workplace` 为完整地点显示名，`weekly` 为班次，`exceptions` 为日期覆盖 |
 
@@ -64,7 +64,7 @@ flowchart LR
 数组可以为空的只有 `relationships`、`habits` 和 `tastes` 的三个数组，空数组也必须写出来。
 
 保留的检查只有表的格式和计算要用的：类型、必填、数值范围（睡眠中点、睡眠需要、社交需要增长是公式的定义域，
-亲密度是分档的定义域）、提示容量依赖的条数与字数上限和卡片文本的 600 汉字上限，以及时段的那一条。
+亲密度是分档的定义域）、两个口味档位的四档取值、提示容量依赖的条数与字数上限和卡片文本的 600 汉字上限，以及时段的那一条。
 年龄不进任何计算，只照写进人设层和卡片文本，所以只要求是严格整数，写多大由数据集负责。
 条数与字数上限各管一个字段，合起来仍可能超过 600 汉字，口味数组里的词也没有单独的字数上限；
 所以加载时用整张表构造一次卡片文本并数汉字，超过 600 就拒绝。这一步是纯计算，不调用模型，
@@ -80,7 +80,7 @@ flowchart LR
 | 缺少必填字段 | `<字段> is required`，例如 `identity.age is required` |
 | 未知字段 | `<字段> is not a persona field` |
 | 时段不合格 | `<字段>: must be two finite hours with start < end`，习惯的时段写成 `habits.0.time_window` |
-| 其余类型或取值错误 | `<字段>: <英文说明>`；`schema_version = 2` 得到 `schema_version: Input should be 3` |
+| 其余类型或取值错误 | `<字段>: <英文说明>`；`schema_version = 3` 得到 `schema_version: Input should be 4`，`tastes.repeat_fatigue = "mid"` 得到 `tastes.repeat_fatigue: Input should be 'none', 'low', 'medium' or 'high'` |
 | 初始能量超过系统上限 | `initial energy exceeds maximum energy` |
 | 卡片文本超过 600 汉字 | `persona card render exceeds budget: <汉字数> hanzi > 600 (input-side problem, not truncated)`，不带字段路径 |
 
@@ -248,6 +248,7 @@ flowchart TD
 | 到手商品的品质 | `goods-quality:{order_id}`，每份到店或外卖商品在首次真实收货时取一次流，用标准库的 `Random.gauss` 抽样。分档见[交换引擎](02-exchange-engine.md)「收货与费用」 |
 | 搜索时长 | `search-duration:{action_id}`，`action_id` 是开始这次 `search_world` 搜索的那条动作；一百八十至四百二十整数秒（`180` 至 `420`，两端都能取到），受理时抽一次，恢复和重放读活动上的值 |
 | 搜索默认下单 app 归属 | `search-app:{action_id}`；仅当开始时 `prefer` 为空或未匹配到开放下单 app（`data.app_id` 为 `None`）、且完成结算 `complete_searches` 返回的 `goods_rows` 中也不存在可下单 `selling_app_id` 众数时，从当前范围可用下单应用按 `app_id` 升序确定性抽取用于 `app_use` 归属；命中 `prefer` 或存在众数时不抽 |
+| 搜索候选次序 | `search-order:{action_id}:{goods_id}`。`action_id` 是开始这次 `search_world` 搜索的那条动作，个人助手查商品时是开始这次 `ask_assistant` 咨询的那条动作；`search_goods` 给每件通过筛选的候选商品取这条流的第一个 `random()`，怎样用它排序见[模拟引擎](04-simulation-engine.md)「出行、内容与搜索」 |
 | 个人助手时长 | `assistant-duration:{action_id}`，`action_id` 是开始这次 `ask_assistant` 咨询的那条动作；六十至二百四十整数秒（`60` 至 `240`，两端都能取到），受理时抽一次，恢复和重放读活动上的值；个人助手会话身份 `assistant-thread:{agent_id}:{app_id}:{now}:{seq}` 为确定性构造，不抽取随机流 |
 | 内容选择 | `{activity_id}:{draw_index}`，只用于内容 app：打开时 `draw_index` 为 0；一次 app 使用每自动接续一条加一，接下一集或另一部系列不抽，接一条没看过的独立内容时用加一后的键抽一次；在地点点名内容单元不抽随机数 |
 | 回调链 | `callback:{rule_id}:{anchor}:{step_index}`，步骤下标从零开始 |

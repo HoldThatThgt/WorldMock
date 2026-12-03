@@ -1,4 +1,5 @@
-"""配送费、备餐时间、快递费、零食与食品热量、放松缓解只在常量表里写一次：换掉表里的值，真实报价、运费与收货全部跟着变。"""
+"""配送费、备餐时间、快递费、零食与食品热量、放松缓解与口味规则只在常量表里写一次：换掉表里的值，真实报价、运费、
+收货与吃下一份全部跟着变。"""
 
 from __future__ import annotations
 
@@ -10,8 +11,11 @@ import pytest
 from tests.life.conftest import do_at, purchase, target_actions
 from tests.life.environment_inputs import meal_environment
 from tests.life.environment_runtime import act, events, finish_activity, reach, until_ended
+from worldmock.configuration.inputs.models import Tastes
 from worldmock.exchange_engine.definitions import constants
+from worldmock.simulation_engine.body.palate import PALATE_CAUSE, Portion, settle_portion
 from worldmock.simulation_engine.commerce.purchase.purchase_offers import quote_goods
+from worldmock.state.world.agent import AgentState, BodyState
 
 #: 夹具里公司到一心面馆的图上距离对应的配送行程秒数（1,617 米，每秒 5 米，向上取整）。
 RIDE_SECONDS = 324
@@ -70,6 +74,11 @@ def delivered_order(engine, label: str) -> dict:
     finish_activity(engine, ordered, label)
     return {"quote": quote, "note": note, "orders": orders, "started": started,
             "payments": business(engine, "purchase_payment")}
+
+
+def own_flows(row: dict) -> list[dict]:
+    """收货证据里这一份原有效果的分录：不含胃口那一笔（原因 palate:verdict）。"""
+    return [flow for flow in row["resource_flows"] if flow["cause"] != PALATE_CAUSE]
 
 
 def received(engine, *baskets: tuple[str, ...]) -> dict[str, dict]:
@@ -139,7 +148,7 @@ def test_unreplaced_receipts_keep_their_energy_and_relief(engine_factory):
         "meal": (600, 0.9), "snack": (200, 0.9), "drink": (0.1, None)}
     assert (rows["meal"]["applied"], rows["snack"]["applied"]) == (540.0, 180.0)
     assert rows["drink"]["applied"] == 0.1
-    assert [flow["amount"] for flow in rows["drink"]["resource_flows"]] == [0.1]
+    assert [flow["amount"] for flow in own_flows(rows["drink"])] == [0.1]
 
 
 def test_food_receipt_applied_is_the_registered_flow_amount(engine_factory):
@@ -157,7 +166,7 @@ def test_food_receipt_applied_is_the_registered_flow_amount(engine_factory):
         reach(engine, order.arrival_due_at())
         [row] = business(engine, "goods_received")
         assert row["applied"] == 540.0
-        assert row["applied"] == sum(flow["amount"] for flow in row["resource_flows"])
+        assert row["applied"] == sum(flow["amount"] for flow in own_flows(row))
         [settled] = [item for item in business(engine, "body_settlement")
                      if item["interval_end"] == order.arrival_due_at()]
         energy = settled["body_settlement"]["after"]["energy_kcal"]
@@ -170,7 +179,7 @@ def test_food_receipt_at_the_energy_cap_applies_nothing_and_registers_no_flow(en
     engine = engine_factory(mutate=at_store(2400.0))
     received(engine, ("饭团", "薯片"))
     first, later = business(engine, "goods_received")
-    assert first["applied"] > 0 and first["applied"] == sum(flow["amount"] for flow in first["resource_flows"])
+    assert first["applied"] > 0 and first["applied"] == sum(flow["amount"] for flow in own_flows(first))
     assert (later["applied"], later["resource_flows"]) == (0.0, [])
     assert type(later["applied"]) is float
 
@@ -205,5 +214,27 @@ def test_goods_relaxation_relief_follows_the_constant_table(engine_factory, monk
     replace_constant(monkeypatch, "GOODS_RELAXATION_RELIEF", 0.2)
     rows = received(engine, ("柠檬茶",))
     assert (rows["drink"]["provided"], rows["drink"]["applied"]) == (0.2, 0.2)
-    assert [(flow["resource"], flow["direction"], flow["amount"]) for flow in rows["drink"]["resource_flows"]] == [
+    assert [(flow["resource"], flow["direction"], flow["amount"]) for flow in own_flows(rows["drink"])] == [
         ("relaxation_need", "drain", 0.2)]
+
+
+def test_taste_rules_read_the_constant_table(monkeypatch):
+    """把 TASTE_FATIGUE_PER_PORTION 的 medium 换成 2.0、PALATE_FATIGUE_RELAXATION 换成 0.07：直接调用 settle_portion，
+    重样厌倦度中档的人吃下一份写下的厌倦存量是 2.0，同一秒第二份腻，应得与分录数额都是 0.07。"""
+    replace_constant(monkeypatch, "TASTE_FATIGUE_PER_PORTION",
+                     MappingProxyType({"none": 0.0, "low": 0.75, "medium": 2.0, "high": 2.2}))
+    replace_constant(monkeypatch, "PALATE_FATIGUE_RELAXATION", 0.07)
+    body = BodyState(energy_kcal=1200.0, sleep_pressure=0.2, sleep_deficit_hours=0.0, sleep_need_hours=8.0,
+                     chronotype_midsleep=3.5, social_need=0.3, relaxation_need=0.5, social_need_growth_per_hour=0.05)
+    agent = AgentState(agent_id=1, name="测试人物", location_id="store", balance_account_id="agent:1", body=body,
+                       body_settled_at=0, next_decision_at=0)
+    tastes = Tastes(content_genres=(), food_preferences=(), media=(), repeat_fatigue="medium",
+                    familiar_attachment="none")
+    portion, now = Portion(kind="goods", key="lemon-tea", store_id=None, quality=None), 1_767_268_800
+    fed, evidence, flows = settle_portion(agent, tastes, portion, now)
+    assert (evidence, flows) == (None, [])
+    assert fed.taste_table.goods["lemon-tea"].fatigue_stock == 2.0
+    _, evidence, flows = settle_portion(fed, tastes, portion, now)
+    assert (evidence["verdict"], evidence["provided"]) == ("fatigued", 0.07)
+    assert [(flow["cause"], flow["direction"], flow["amount"]) for flow in flows] == [
+        (PALATE_CAUSE, "source", pytest.approx(0.07, abs=1e-9))]

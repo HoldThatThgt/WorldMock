@@ -524,7 +524,7 @@ def _resume_base_payload(
     index = title_index(context.catalog)
     term = _activity_terminal_result(context.state, act, act.ended_at or context.state.current_time, index)
     return {
-        "result": public_result(term.model_dump(mode="json"), context.inputs, {}),
+        "result": public_result(term.model_dump(mode="json"), context.inputs),
         "boundary": _boundary_info(day_session, obs),
         "changes": layer_changes(day_session.last_observed_layers, obs),
     }

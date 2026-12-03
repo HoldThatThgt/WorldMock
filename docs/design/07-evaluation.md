@@ -112,7 +112,7 @@ flowchart LR
   都由认证核对（[记录引擎](05-recording-engine.md)「完整导出认证」）；认证失败时它抛出的 `IntegrityError` 原样上抛，工具不重复这些
   核对。认证之后只读 `manifest.json`、`events.jsonl`、`purchases.jsonl`、`quality.json` 与 `assets/<sha256>`；不读运行目录和人物
   工作区，除 `--output` 指定的报告外不写任何文件。
-- 只接收当前代码写出的导出：认证用当前代码重算质量报告（`quality.json` `schema_version = 13`，对应 `RUN_MANIFEST_SCHEMA_VERSION = 10` 与 `EXPORT_SCHEMA_VERSION = 11`）并与 `quality.json` 逐字节比较，旧代码写出的导出通不过认证，
+- 只接收当前代码写出的导出：认证用当前代码重算质量报告（`quality.json` `schema_version = 13`，对应 `RUN_MANIFEST_SCHEMA_VERSION = 10` 与 `EXPORT_SCHEMA_VERSION = 12`）并与 `quality.json` 逐字节比较，旧代码写出的导出通不过认证，
   工具不另查版本号。分层记忆提案的两次基线运行 V、B（质量版本 9、目录格式 5）因此不能作为输入。试点报告与 V、B 并列时只取提案
   第四章「试点指标」表与 P0 一条里写出数字的项：M2 0% 与 2 次，M3 21/134，M4 3/4，M5 0.4 次/天与 100% 为空，M6 取提案第二章
   写出的各层大小，M7 0.336，M8 $0.338，M12 5/18 与 B 0/17，措辞回声 V 60/406。提案表里 M1 写作「P0 测」，不在旧运行上计算：

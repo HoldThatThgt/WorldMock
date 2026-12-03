@@ -20,9 +20,11 @@ from worldmock.state.interaction.control_items import CONTROL_TOOLS
 from worldmock.exchange_engine.conditions.activity_rules import ACTIVITY_ACTIONS
 from worldmock.state.world.kinds import ActionStatus, ROUTE_NAMES
 from worldmock.state.planning.schedule import INTENT_KINDS
-from worldmock.configuration.persona.persona_text import INTIMACY_LEVELS
+from worldmock.configuration.persona.persona_text import (
+    FAMILIAR_ATTACHMENT_TEXTS, INTIMACY_LEVELS, REPEAT_FATIGUE_TEXTS)
 from worldmock.configuration.persona.work_schedule import DUTY_DAYS, DUTY_STATUSES, WEEKDAY_NAMES
 from worldmock.state.model.memory import MEMORY_CATEGORIES, MEMORY_DIGEST_TEXT_LIMITS
+from worldmock.state.observation.labels import PALATE_LIST_LIMIT, PALATE_ROW_PHRASES, PALATE_TAILS, palate_variants
 
 #: 带时区的 ISO 8601 时刻（秒精度）。
 _TIME = {"type": "string", "pattern": r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$"}
@@ -149,7 +151,11 @@ TOOL_LAYER_SCHEMA["$defs"] = {"compact": COMPACT_TOOL_LAYER_SCHEMA}
 _RHYTHM = _object({key: _NULLABLE_TEXT if key in ("leave_work", "arrive_home") else _TEXT
                    for key in ("wake", "leave_home", "lunch", "leave_work", "arrive_home", "dinner", "bedtime",
                                "sleep_midpoint", "sleep_need")})
-_TASTES = _object({key: {"type": "array", "items": _TEXT} for key in ("content_genres", "food_preferences", "media")})
+#: 人设层口味五键（键序即渲染顺序）：三个数组照搬卡片；两个档位各是所填那一档的一句话，不是档位名。
+_TASTES = _object({
+    **{key: {"type": "array", "items": _TEXT} for key in ("content_genres", "food_preferences", "media")},
+    "repeat_fatigue": {"enum": list(REPEAT_FATIGUE_TEXTS.values())},
+    "familiar_attachment": {"enum": list(FAMILIAR_ATTACHMENT_TEXTS.values())}})
 PERSONA_LAYER_SCHEMA: dict[str, Any] = {
     "$schema": "https://json-schema.org/draft/2020-12/schema", "title": "人设层",
     **_object({
@@ -252,11 +258,14 @@ _DUTY["then"] = {"properties": {"hours": {"type": "null"}, "place": {"type": "nu
 _DUTY["else"] = {"properties": {"hours": _TEXT, "place": _TEXT, "status": {"enum": list(DUTY_STATUSES)}}}
 #: 明天：下一个本地日的日期、星期名与那天是工作日还是休息日；没有工作安排时 day 为 null。
 _TOMORROW = _object({"date": _DATE, "weekday": {"enum": list(WEEKDAY_NAMES)}, "day": {"enum": [*DUTY_DAYS, None]}})
+#: 胃口：最近吃腻的与常吃顺口的名称清单，各至多 PALATE_LIST_LIMIT 个，可以为空。
+_PALATE_NAMES = {"type": "array", "maxItems": PALATE_LIST_LIMIT, "items": _TEXT}
 ENVIRONMENT_LAYER_SCHEMA: dict[str, Any] = {
     "$schema": "https://json-schema.org/draft/2020-12/schema", "title": "环境层",
     **_object({
         "layer": {"const": "环境层"}, "observed_at": _TIME,
         "body": _object({key: {"enum": list(levels)} for key, levels in BODY_LEVELS.items()}),
+        "palate": _object({"fatigued": _PALATE_NAMES, "familiar": _PALATE_NAMES}),
         "location": _object({"session_kind": {"enum": ["stay", "transit"]}, "name": _TEXT,
                              "travel_method": _TEXT}, optional=("travel_method",)),
         "weather": {"enum": ["晴", "多云", "小雨", "大雨", "雪"]},
@@ -282,13 +291,15 @@ _CONTENTS = {"type": "array", "minItems": 1, "maxItems": TITLE_LIST_LIMIT, "item
     "title": _TEXT, "summary": _SUMMARY, "duration": _TEXT, "finished": {"type": "boolean"}})}
 #: contents 多于 TITLE_LIST_LIMIT 行时没写出的行数，至少一行时才写。
 _CONTENTS_OMITTED = {"type": "string", "pattern": r"^还有 [1-9][0-9]* 条没列$"}
-#: 搜索回答的一条商品报价行：指向商铺时同时告知评分；可以下单时 reason 为 null，否则是非空原因。
+#: 搜索回答的一条商品报价行：指向商铺时同时告知评分；可以下单时 reason 为 null，否则是非空原因；
+#: 食品、零食、饮料与食材包的行可以在 product 之后带一个胃口短语 palate（七个写法之一）。
 _SEARCH_ROW = _reason_unless(_object({
-    "product": _TEXT, "route": {"enum": [*ROUTE_NAMES.values(), None]}, "store": _NULLABLE_TEXT,
+    "product": _TEXT, "palate": {"enum": list(palate_variants(PALATE_ROW_PHRASES))},
+    "route": {"enum": [*ROUTE_NAMES.values(), None]}, "store": _NULLABLE_TEXT,
     "rating": _STORE_RATING,
     "apps": {"type": "array", "uniqueItems": True, "items": _TEXT}, "price": _TEXT,
     "delivery_fee": _NULLABLE_TEXT, "expected_at": {**_TIME, "type": ["string", "null"]},
-    "now": {"enum": ["可以下单", "不可下单"]}, "reason": _NULLABLE_TEXT}, optional=("rating",)),
+    "now": {"enum": ["可以下单", "不可下单"]}, "reason": _NULLABLE_TEXT}, optional=("rating", "palate")),
     {"now": {"const": "可以下单"}})
 _SEARCH_ROW["allOf"] = [{"if": {"properties": {"store": _TEXT}}, "then": {"required": ["rating"]},
                          "else": {"not": {"required": ["rating"]}}}]
@@ -356,7 +367,8 @@ PROGRESS_LAYER_SCHEMA: dict[str, Any] = {
                                   "arguments": {"type": "object"}, "result": _RESULT}),
             _record("delivery", {"order": _TEXT, "status": {"enum": ["pending", "ready_for_pickup", "delivered"]},
                                  "message": _TEXT}),
-            _record("receipt", {"store": _TEXT, "product": _TEXT, "quality": {"enum": list(get_args(GoodsQuality))}}),
+            _record("receipt", {"store": _TEXT, "product": _TEXT, "quality": {"enum": list(get_args(GoodsQuality))},
+                                "palate": {"enum": list(palate_variants(PALATE_TAILS))}}, optional=("palate",)),
             _record("app_push", {"app": _TEXT, "title": _TEXT, "summary": _SUMMARY}),
             _record("callback_reminder", {"app": _TEXT, "text": _TEXT}),
             _record("balance_decreased", {"message": _TEXT}),

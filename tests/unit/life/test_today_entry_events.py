@@ -298,7 +298,7 @@ def test_settled_lines_ignore_system_events_and_world_records(inputs):
 def _closing(inputs, log, day=DAY):
     """某日结束之后求那天的全部条目，返回 build_closing_entry 给出的零点收尾条目（没有时为 None）。"""
     past_day_entries(inputs, log, 1, day, day_window(day, inputs.config.timezone).end)
-    return agent_events(log, 1, inputs.catalog.kit_states()).closings[day]
+    return agent_events(log, 1).closings[day]
 
 
 def _resting(log, activity_id, clock, label, title):
@@ -411,7 +411,7 @@ def test_silent_continue_activity_is_filtered_while_published_bound_advances(inp
     assert len(published.entries) == 1
     assert published.entries[0].wakeup_id == "d1"
     assert published.published == log.last_event_seq
-    cached = agent_events(log, 1, inputs.catalog.kit_states())
+    cached = agent_events(log, 1)
     assert cached.entries[("d2", DAY)] is None
     # 混入已结算事实时正常生成 TodayEntry
     log.add("environment_event", at("08:20"), {"kind": "delivery_arrival", "orders": [

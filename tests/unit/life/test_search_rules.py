@@ -156,7 +156,7 @@ def test_search_validation_and_complete_searches_attribute_app_and_release_slot(
     )
     assert with_omitted["omitted"] == "还有 2 件没列"
     pub = public_result({"occurred_at": done.ended_at, "status": "completed", "message": "ok",
-                         "data": {"activity": done.model_dump(mode="json")}}, engine.context.inputs, {})
+                         "data": {"activity": done.model_dump(mode="json")}}, engine.context.inputs)
     assert pub["details"]["search"] == projected
     assert "planned_end" in engine.context.state.agents[1].pending_wake_reasons
     # 空命中触发随机数流兜底归因 app_id；无下单 app 时返回 None

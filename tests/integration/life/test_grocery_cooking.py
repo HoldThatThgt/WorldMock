@@ -4,6 +4,10 @@ consume_on_start，起因是这次开始调用的受理结果；做完时照完�
 都经真实请求、引擎与 SQLite：样例环境副本 grocery_environment 登记状态 groceries，家多一件凭它、做完供一餐的「做饭」
 （docs/design/04-simulation-engine.md「出行、内容与查询」「回调事务」，05-recording-engine.md「事件与来源」）。
 副本里「测试休息」改成三小时，等外卖送到时人物就在做它。
+
+所用的食材包存在活动上：收到重置食材包状态的商品时人物的 kit_resets 记下它与收到时刻，开始做饭时抄一份进活动的 kit；
+用了收到的食材包的那顿记在那件食材包商品头上，家里原有的食材记在「做饭」自己头上
+（docs/design/04-simulation-engine.md「出行、内容与搜索」）。
 """
 
 from __future__ import annotations
@@ -25,7 +29,11 @@ from tests.life.conftest import (
     progress_calls,
     purchase,
     report_request,
+    sleep,
+    stub_day_session,
+    tool_of,
     travel,
+    use_app,
 )
 from tests.life.environment_inputs import (
     DINNER_EPISODES,
@@ -41,16 +49,26 @@ from tests.life.environment_runtime import (
     events,
     every_five_minutes,
     finish_activity,
+    observe_only,
     one_hour,
     reach,
     settle_decision,
     until_ended,
 )
 from tests.integration.runtime_fixtures import write_agent_workspace
+from worldmock.exchange_engine.definitions.constants import (
+    TASTE_FATIGUE_PER_PORTION,
+    TASTE_HABIT_PER_PORTION,
+    TASTE_QUALITY_WEIGHTS,
+)
 from worldmock.foundation.serialization import canonical_json
+from worldmock.foundation.time.readable import entry_clock, local_date, month_day_phrase
 from worldmock.recording_engine.storage.checkpoint import restore_branch, snapshot_directory
 from worldmock.simulation_engine.engine import LifeEngine
+from worldmock.simulation_engine.observation.memory import search as memory_search
 from worldmock.simulation_engine.scheduling.plans.day_plan_inputs import plan_inputs
+from worldmock.state.interaction.requests import SearchMemoryRequest
+from worldmock.state.world.activity import KitUse
 
 #: 「测试休息」在副本里的时长：足够等到外卖送到。
 LONG_REST = 3 * 3600
@@ -441,6 +459,9 @@ def test_a_branch_restored_mid_cook_uses_the_groceries_once_and_feeds_the_same(e
         assert energy_now(child) == energy_now(engine)
         assert groceries(child) == groceries(engine) == 0
         assert len(effects(child, "consume_on_start")) == len(effects(engine, "consume_on_start")) == 1
+        kits = [run.context.state.activities[started.activity_id].kit for run in (child, engine)]
+        assert kits[0] == kits[1] == KitUse(goods_id=None, received_at=None)
+        assert child.context.state.agents[1].kit_resets == engine.context.state.agents[1].kit_resets
     finally:
         child.close()
 
@@ -604,3 +625,244 @@ def test_the_kit_sentence_is_the_same_after_reopening_the_store(engine_factory, 
         assert _cooking_sentence(reopened) == _cooking_sentence(kept)
     finally:
         reopened.close()
+
+
+def tastes(repeat_fatigue="medium", familiar_attachment="medium"):
+    """运行配置：人物声明的重样厌倦度与熟店依恋度（新用例没写档位时两档都取中档）。"""
+    def mutate(persona, config):
+        persona["tastes"]["repeat_fatigue"] = repeat_fatigue
+        persona["tastes"]["familiar_attachment"] = familiar_attachment
+    return mutate
+
+
+def _two_days(persona, config):
+    """运行两个本地日，第二天还能再做一顿。"""
+    config["stop_time"] = config["start_time"] + timedelta(days=2)
+
+
+def _received(engine, goods_id):
+    """某件商品已提交的收货事件，按事件序号。"""
+    return [row for row in events(engine, "environment_event")
+            if row.data.get("kind") == "goods_received" and row.data["goods_id"] == goods_id]
+
+
+def _kit_of(engine, started):
+    """一次开始结果对应的活动此刻存着的所用食材包。"""
+    return engine.context.state.activities[started.activity_id].kit
+
+
+def _cooked_once(engine, label):
+    """开始「做饭」、做完并收尾；返回开始结果。"""
+    started = cook(engine, label)
+    until_ended(engine, started.activity_id)
+    conclude(engine, started.activity_id, f"{label}-end")
+    return started
+
+
+def _ending_line(engine, activity_id, label):
+    """此刻一次只读观察里，记忆层「今天」中这项「做饭」的结束行（按「做饭 起–止」认，时刻由 entry_clock 按条目日期写）。"""
+    activity = engine.context.state.activities[activity_id]
+    zone = engine.context.config.timezone
+    day = local_date(engine.context.state.current_time, zone)
+    head = f"做饭 {entry_clock(activity.started_at, day, zone)}–{entry_clock(activity.ended_at, day, zone)}"
+    today = observe_only(engine, label)["memory_layer"]["今天"]
+    (line,) = [line for item in today for line in item.get("核验", ()) if line.startswith(head)]
+    return line
+
+
+def _sleep_until(engine, moment: int) -> None:
+    """在家睡到 moment 以后再等人物空下来：其间有决策机会就收尾、播报，空闲时按剩下的分钟数睡（10 到 720 分钟）。"""
+    for counter in itertools.count():
+        now = engine.context.state.current_time
+        if now >= moment:
+            break
+        if not engine.scheduling_state().ready_agent_ids:
+            advance_next(engine)
+            continue
+        busy = [item for item in engine.context.state.activities.values()
+                if item.status == "active" or item.status != "paused" and item.concluded_at is None]
+        if busy:
+            settle_decision(engine, f"night-{counter}")
+            continue
+        _, slept = act(engine, f"night-{counter}", sleep(min(720, max(10, (moment - now) // 60))))
+        assert slept.status == "in_progress", slept.error_code
+    _until_free(engine)
+
+
+def test_receiving_kits_records_the_later_one(engine_factory, tmp_path):
+    """纸巾与扑克牌都重置 groceries：先收到纸巾、再收到扑克牌，人物的 kit_resets 只记后收到的扑克牌与它的收货时刻。"""
+    engine = grocery_engine(engine_factory, tmp_path, change=_tissue_by_takeaway, goods=("playing-cards", "tissue"))
+    receive(engine, "纸巾")
+    [tissue] = _received(engine, "tissue")
+    assert engine.context.state.agents[1].kit_resets == {
+        GROCERIES: KitUse(goods_id="tissue", received_at=tissue.occurred_at)}
+    receive(engine, "扑克牌")
+    [cards] = _received(engine, "playing-cards")
+    assert cards.occurred_at > tissue.occurred_at
+    assert engine.context.state.agents[1].kit_resets == {
+        GROCERIES: KitUse(goods_id="playing-cards", received_at=cards.occurred_at)}
+
+
+def test_starting_a_cook_stores_the_kit_on_the_activity(engine_factory, tmp_path):
+    """收到扑克牌后做饭：活动的 kit 等于人物的记录但不是同一个对象，开始结果快照里的 kit 相同；从没收到过食材包时是家里
+    原有的食材；状态没有重置商品（不是食材包状态）、「做饭」不凭状态、用内容 app 时都为 None。"""
+    engine = grocery_engine(engine_factory, tmp_path / "kit")
+    receive(engine, "扑克牌")
+    [cards] = _received(engine, "playing-cards")
+    started = cook(engine)
+    record = engine.context.state.agents[1].kit_resets[GROCERIES]
+    kit = _kit_of(engine, started)
+    assert kit == record == KitUse(goods_id="playing-cards", received_at=cards.occurred_at) and kit is not record
+    snapshot = accepted(engine, action_identity("cook")).data["data"]["activities"][0]
+    assert snapshot["activity_id"] == started.activity_id and KitUse.model_validate(snapshot["kit"]) == kit
+    home = grocery_engine(engine_factory, tmp_path / "home", initial=1)
+    assert _kit_of(home, cook(home)) == KitUse(goods_id=None, received_at=None)
+    assert home.context.state.agents[1].kit_resets == {}
+    unregistered = grocery_engine(engine_factory, tmp_path / "no-reset", initial=1, goods=())
+    assert _kit_of(unregistered, cook(unregistered)) is None
+    unbound = grocery_engine(engine_factory, tmp_path / "plain", change=_plain_cook)
+    assert _kit_of(unbound, cook(unbound)) is None
+    viewer = engine_factory()
+    _, watched = act(viewer, "watch", use_app("哔哩哔哩"))
+    assert watched.status == "in_progress", watched.error_code
+    assert _kit_of(viewer, watched) is None
+
+
+def test_a_kit_received_while_cooking_leaves_the_running_cook_alone(engine_factory, tmp_path):
+    """家里原有的食材开始做三小时的饭，同组点的扑克牌外卖在做饭期间送到：kit_resets 记下扑克牌，正在做的活动的 kit 仍是
+    家里原有的食材；终结结果那一行与零点计划的结束句都写「家里原有的食材」。"""
+    long_cook = lambda root: set_content(root, "cook", duration_seconds=LONG_REST)
+    engine = grocery_engine(engine_factory, tmp_path, change=long_cook, initial=1)
+    _, (cooking, bought) = act_group(engine, "cook", do_at("家", "做饭"), purchase("扑克牌"))
+    assert (cooking.status, bought.status) == ("in_progress", "in_progress"), (cooking.error_code, bought.error_code)
+    home = KitUse(goods_id=None, received_at=None)
+    assert _kit_of(engine, cooking) == home
+    orders = engine.context.state.activities[bought.activity_id].data["order_ids"]
+    reach(engine, max(engine.context.state.deliveries[key].arrival_due_at() for key in orders))
+    [cards] = _received(engine, "playing-cards")
+    assert engine.context.state.activities[cooking.activity_id].status == "active"
+    assert engine.context.state.agents[1].kit_resets == {
+        GROCERIES: KitUse(goods_id="playing-cards", received_at=cards.occurred_at)}
+    assert _kit_of(engine, cooking) == home
+    until_ended(engine, cooking.activity_id)
+    assert _kit_of(engine, cooking) == home
+    (row,) = _cook_details(engine, "done")["contents"]
+    assert row["summary"].endswith("用的是家里原有的食材。")
+    assert _cooking_sentence(engine).endswith("，用的是家里原有的食材")
+
+
+def test_a_series_keeps_its_kit_across_episodes(engine_factory, tmp_path):
+    """凭 groceries 的三集「做晚饭」在收到扑克牌后开始：三集做完 kit 一直不变，三条做完的 activity_progress 快照里的 kit
+    相同；终结结果三行的摘要都以「用的是1月5日收到的扑克牌。」结尾。"""
+    engine = grocery_engine(engine_factory, tmp_path, change=_consumed_dinner)
+    receive(engine, "扑克牌")
+    _, dinner = act(engine, "dinner", do_at("家", "做晚饭"))
+    assert dinner.status == "in_progress", dinner.error_code
+    kit = _kit_of(engine, dinner)
+    assert kit is not None and kit.goods_id == "playing-cards"
+    until_ended(engine, dinner.activity_id)
+    assert _kit_of(engine, dinner) == kit
+    rows = finished(engine, dinner.activity_id)
+    assert [KitUse.model_validate(row.data["activity"]["kit"]) for row in rows] == [kit] * 3
+    observed = engine.observations.build_wakeup_observation(engine.context.state.agents[1])[0]
+    (record,) = [row for row in progress_calls(observed, "start_main_activity") if row["arguments"]["detail"] == "做晚饭"]
+    summaries = [row["summary"] for row in record["result"]["details"]["contents"]]
+    assert len(summaries) == 3 and all(text.endswith("用的是1月5日收到的扑克牌。") for text in summaries), summaries
+
+
+def test_the_today_entry_names_the_kit_in_the_short_form(engine_factory, tmp_path):
+    """收到扑克牌、做饭做完并收尾：今天条目的结束行等于「做饭 起–止，用1月5日收到的扑克牌」，检索今天的记忆回答里有同一
+    行；从没收到过食材包时结束行以「，用家里原有的食材」结尾。"""
+    engine = grocery_engine(engine_factory, tmp_path / "kit")
+    receive(engine, "扑克牌")
+    started = _cooked_once(engine, "cook")
+    activity = engine.context.state.activities[started.activity_id]
+    zone = engine.context.config.timezone
+    day = local_date(engine.context.state.current_time, zone)
+    line = _ending_line(engine, started.activity_id, "kit")
+    assert line == (f"做饭 {entry_clock(activity.started_at, day, zone)}–{entry_clock(activity.ended_at, day, zone)}"
+                    "，用1月5日收到的扑克牌")
+    answer = memory_search.search_memory(engine.context, 1, SearchMemoryRequest(category="全部", time="今天",
+                                                                               keyword=None))
+    assert line in json.dumps(answer, ensure_ascii=False)
+    home = grocery_engine(engine_factory, tmp_path / "home", initial=1)
+    started = _cooked_once(home, "cook")
+    assert _ending_line(home, started.activity_id, "home").endswith("，用家里原有的食材")
+
+
+def test_the_immediate_reply_to_a_cooking_start_names_the_kit(engine_factory, tmp_path):
+    """收到扑克牌后在沙盒里开始做饭：当场回传的结果里内容摘要就带结果式食材包句。"""
+    engine = grocery_engine(engine_factory, tmp_path)
+    receive(engine, "扑克牌")
+    [wakeup] = engine.prepare_barrier((1,))
+    sandbox = engine.open_sandbox(wakeup)
+    request = do_at("家", "做饭")
+    dispatched = sandbox.dispatch_world_tool(tool_of(request), request, action_identity("cook"))
+    assert dispatched.tool_message_payload["result"]["details"]["content"]["summary"] == (
+        "用买来的食材做一顿饭，吃完收拾。用的是1月5日收到的扑克牌。")
+    engine.commit_barrier([sandbox.finish_wakeup(None, stub_day_session(wakeup))])
+
+
+def test_a_kit_meal_is_eaten_under_the_kit_goods(engine_factory, tmp_path):
+    """收到扑克牌后做饭做完：那一顿记在扑克牌的商品行（厌倦存量 φ、习惯存量 α·w("中")，时刻是做完那一秒），contents 里
+    没有「做饭」；从没收到过食材包（家里原有的食材）时记在 contents["cook"]。"""
+    one_portion = (TASTE_FATIGUE_PER_PORTION["medium"],
+                   TASTE_HABIT_PER_PORTION["medium"] * TASTE_QUALITY_WEIGHTS["中"])
+    engine = grocery_engine(engine_factory, tmp_path / "kit", tastes())
+    receive(engine, "扑克牌")
+    _cooked_once(engine, "cook")
+    [meal] = fed(engine)
+    table = engine.context.state.agents[1].taste_table
+    assert set(table.goods) == {"playing-cards"} and "cook" not in table.contents and table.stores == {}
+    row = table.goods["playing-cards"]
+    assert (row.fatigue_stock, row.habit_stock) == pytest.approx(one_portion, abs=1e-9)
+    assert row.last_eaten_at == meal.occurred_at
+    home = grocery_engine(engine_factory, tmp_path / "home", tastes(), initial=1)
+    _cooked_once(home, "cook")
+    table = home.context.state.agents[1].taste_table
+    assert set(table.contents) == {"cook"} and table.goods == {} and table.stores == {}
+    row = table.contents["cook"]
+    assert (row.fatigue_stock, row.habit_stock) == pytest.approx(one_portion, abs=1e-9)
+
+
+def _two_cooks(engine, first, second):
+    """先收到 first 做一顿饭，再收到 second 再做一顿；返回两顿做完那一秒登记的胃口结论证据。"""
+    for label, goods in (("first", first), ("second", second)):
+        receive(engine, goods)
+        _cooked_once(engine, label)
+    return [row.data["content"]["completion_effects"]["palate"] for row in fed(engine)]
+
+
+def test_rotating_kits_do_not_tire_but_the_same_kit_does(engine_factory, tmp_path):
+    """中档的人：收扑克牌做饭、再收纸巾做饭，两顿记在两件食材包商品头上，第二顿没有结论；另一台引擎收扑克牌做饭、再收
+    扑克牌做饭，第二顿结论为腻。"""
+    declared = {"change": _tissue_by_takeaway, "goods": ("playing-cards", "tissue")}
+    rotating = grocery_engine(engine_factory, tmp_path / "rotating", tastes(), **declared)
+    assert _two_cooks(rotating, "扑克牌", "纸巾") == [None, None]
+    assert set(rotating.context.state.agents[1].taste_table.goods) == {"playing-cards", "tissue"}
+    same = grocery_engine(engine_factory, tmp_path / "same", tastes(), **declared)
+    first, second = _two_cooks(same, "扑克牌", "扑克牌")
+    assert first is None and second["verdict"] == "fatigued"
+    assert set(same.context.state.agents[1].taste_table.goods) == {"playing-cards"}
+
+
+def test_the_palate_half_sentence_follows_the_kit_segment(engine_factory, tmp_path):
+    """重样厌倦度高的人连着两天用同一种食材包做饭（每天先收到一份扑克牌）：第一天的结束行只有〈食材段〉；第二天的结束行
+    是「做饭 HH:MM–HH:MM，用M月D日收到的扑克牌，连着吃有些腻了」，〈胃口段〉在〈食材段〉之后。"""
+    engine = grocery_engine(engine_factory, tmp_path, body(2400.0, tastes("high", "none"), _two_days))
+    zone = engine.context.config.timezone
+    lines = []
+    for label in ("monday", "tuesday"):
+        receive(engine, "扑克牌")
+        started = _cooked_once(engine, label)
+        activity = engine.context.state.activities[started.activity_id]
+        day = local_date(engine.context.state.current_time, zone)
+        span = f"{entry_clock(activity.started_at, day, zone)}–{entry_clock(activity.ended_at, day, zone)}"
+        kit = month_day_phrase(_received(engine, "playing-cards")[-1].occurred_at, zone)
+        lines.append((_ending_line(engine, started.activity_id, label), f"做饭 {span}，用{kit}收到的扑克牌"))
+        if label == "monday":
+            _sleep_until(engine, int(engine.context.config.start_time.timestamp()) + 86400)
+    (monday, monday_head), (tuesday, tuesday_head) = lines
+    assert monday_head.endswith("，用1月5日收到的扑克牌") and tuesday_head.endswith("，用1月6日收到的扑克牌")
+    assert monday == monday_head
+    assert tuesday == f"{tuesday_head}，连着吃有些腻了"

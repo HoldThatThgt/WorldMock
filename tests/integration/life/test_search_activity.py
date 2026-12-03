@@ -273,5 +273,5 @@ async def test_search_suspends_and_resumes_same_agent_loop_with_tool_result(engi
     assert public_result(
         {"occurred_at": done_act.ended_at, "status": "completed", "message": "ok",
          "data": {"activity": done_act.model_dump(mode="json")}},
-        frozen, {},
+        frozen,
     )["details"]["search"] == resumed.resume_result_payload["search"]

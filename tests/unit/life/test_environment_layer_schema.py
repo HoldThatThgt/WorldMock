@@ -1,4 +1,5 @@
-"""环境层 Schema 里上班安排的说明 note 与明天 tomorrow（docs/design/06-agent.md#agent-环境层-duty ）：都是封闭对象里的必填键。"""
+"""环境层 Schema 里上班安排的说明 note、明天 tomorrow（docs/design/06-agent.md#agent-环境层-duty ）与胃口 palate：
+都是封闭对象里的必填键。"""
 
 from __future__ import annotations
 
@@ -10,9 +11,10 @@ from worldmock.agents.prompt.prompt_schemas import BODY_LEVELS, validate_layer
 
 
 def _layer() -> dict:
-    """一份合格的环境层：工作日带 null 说明，明天是星期二上班。"""
+    """一份合格的环境层：胃口两张清单都空，工作日带 null 说明，明天是星期二上班。"""
     return {"layer": "环境层", "observed_at": "2026-01-05T08:00:00+08:00",
             "body": {key: levels[0] for key, levels in BODY_LEVELS.items()},
+            "palate": {"fatigued": [], "familiar": []},
             "location": {"session_kind": "stay", "name": "家"}, "weather": "晴",
             "duty": {"day": "工作日", "hours": "09:00–18:00", "place": "公司", "breaks": ["12:00–13:00"],
                      "note": None, "status": "未到上班时间"},
@@ -75,6 +77,53 @@ def _no_duty(layer):
     """没有工作安排：duty 为 null，明天 day 为 null。"""
     layer["duty"] = None
     layer["tomorrow"]["day"] = None
+
+
+def _without_palate(layer):
+    """环境层缺 palate。"""
+    del layer["palate"]
+
+
+def _extra_palate_key(layer):
+    """palate 多一个键。"""
+    layer["palate"]["disliked"] = []
+
+
+def _four_names(layer):
+    """fatigued 列了四个名称，超过上限三个。"""
+    layer["palate"]["fatigued"] = ["饭团", "柠檬茶", "薯片", "牛肉汤（中）微辣+烧饼2个套餐"]
+
+
+def _name_not_text(layer):
+    """familiar 的一项不是文字。"""
+    layer["palate"]["familiar"] = [3]
+
+
+def _blank_name(layer):
+    """fatigued 的一项是空串。"""
+    layer["palate"]["fatigued"] = [""]
+
+
+def _three_names_each(layer):
+    """两张清单各列三个名称，不同的行同名时照列。"""
+    layer["palate"] = {"fatigued": ["饭团", "饭团", "四季便利"], "familiar": ["柠檬茶", "吃饭", "程家小吃城"]}
+
+
+@pytest.mark.parametrize("change,accepted", [
+    (_without_palate, False), (_extra_palate_key, False), (_four_names, False), (_name_not_text, False),
+    (_blank_name, False), (_three_names_each, True),
+], ids=["without-palate", "extra-palate-key", "four-names", "name-not-text", "blank-name", "three-names-each"])
+def test_palate_is_required_closed_and_capped_at_three_names(change, accepted):
+    """palate 是环境层封闭 Schema 里的必填键，只有 fatigued、familiar 两张名称清单：缺 palate、palate 多一个键、
+    一张清单四项、清单项不是文字、清单项是空串，各自被拒绝；两张清单为空或各列三个名称（可以重名）都通过。"""
+    layer = copy.deepcopy(_layer())
+    validate_layer(layer)
+    change(layer)
+    if accepted:
+        validate_layer(layer)
+    else:
+        with pytest.raises(ValueError, match="^Prompt layer 环境层 violates its schema"):
+            validate_layer(layer)
 
 
 @pytest.mark.parametrize("change,accepted", [

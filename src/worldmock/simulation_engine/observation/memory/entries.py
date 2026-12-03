@@ -37,21 +37,19 @@ from worldmock.simulation_engine.observation.memory.categories import (
 from worldmock.simulation_engine.observation.memory.layout import PublishedEntry
 from worldmock.simulation_engine.observation.targets.object_labels import START_SUFFIX
 from worldmock.simulation_engine.observation.wording.settled_text import (
-    EMPTY_KIT_TRACK,
-    ActivityFacts,
-    KitTrack,
     activity_endings,
     app_progress,
     kit_phrase,
+    meal_palates,
     pause_intervals,
     receipt_fields,
+    receipt_palate,
     receipt_phrase,
-    track_kits,
 )
 from worldmock.state.interaction.actions import ASSISTANT_TOOL, SEARCH_TOOL, START_TOOLS
 from worldmock.state.interaction.control_items import CONTROL_TOOLS, control_items
 from worldmock.state.model.memory import MEMORY_CATEGORIES, MemoryCategory
-from worldmock.state.observation.labels import prompt_summary
+from worldmock.state.observation.labels import PALATE_TAILS, prompt_summary
 from worldmock.state.planning.errands import CANCELLED_KIND, COMPLETED_KIND, REGISTERED_KIND, UPDATED_KIND
 from worldmock.state.world.activity import ActivityState
 from worldmock.state.world.kinds import ActivityKind, ActivityStatus
@@ -124,8 +122,8 @@ class AgentEvents:
     day_bounds: dict[str, int] = field(default_factory=dict)
     #: 日期 → 零点收尾条目（没有时为 None）。
     closings: dict[str, "TodayEntry | None"] = field(default_factory=dict)
-    #: 食材包的增量推导（08 章）。
-    kits: KitTrack = EMPTY_KIT_TRACK
+    #: 活动身份 → 这项活动里各次做完供餐的事登记的胃口结论。
+    meal_palates: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 #: 存储对象 → 人物 → 已读事件与已建条目；换成恢复后的新存储对象时从头读取。
@@ -250,12 +248,9 @@ def _fail(message: str) -> IntegrityError:
     return IntegrityError(message)
 
 
-def agent_events(store: FootprintStore, agent_id: int, states: frozenset[str]) -> AgentEvents:
-    """@brief 按 after 增量读取本人事件：结束事件、部分观看、食材包、各动作的第一条结果与各活动的快照随读随记，
-    缓存与全量读取相同。
-
-    :param states: 冻结目录的食材包状态（catalog.kit_states()）；同一足迹库对象上各次调用传同一份。
-    """
+def agent_events(store: FootprintStore, agent_id: int) -> AgentEvents:
+    """@brief 按 after 增量读取本人事件：结束事件、部分观看、做完供餐的事的胃口结论、各动作的第一条结果与各活动的
+    快照随读随记，缓存与全量读取相同。"""
     cached = _CACHE.setdefault(store, {}).setdefault(agent_id, AgentEvents())
     last = store.last_event_seq
     if last > cached.last_seq:
@@ -268,7 +263,7 @@ def agent_events(store: FootprintStore, agent_id: int, states: frozenset[str]) -
         for activity_id, event in endings.items():
             cached.endings.setdefault(activity_id, event)
         cached.app_progress = app_progress(fresh["activity_progress"], cached.app_progress)
-        cached.kits = track_kits(fresh["environment_event"], fresh["action_result"], cached.kits, states)
+        cached.meal_palates = meal_palates(fresh["activity_progress"], cached.meal_palates)
         for event in fresh["action_result"]:
             cached.first_results.setdefault(event.action_id, event)
             for snapshot in _result_snapshots(event):
@@ -297,12 +292,6 @@ def successful_requests(cached: AgentEvents, tool: str) -> list[Event]:
     return [event for event in cached.events["action_requested"]
             if event.data.get("tool_name") == tool and event.action_id in latest
             and latest[event.action_id].data.get("status") == "completed"]
-
-
-def activity_facts(cached: AgentEvents) -> ActivityFacts:
-    """@brief 本人活动的事实：已恢复的暂停区间、结束事件、部分观看与所用食材包；记忆层、续接与次数统计共用。"""
-    return ActivityFacts(pause_intervals(cached.events["environment_event"]), cached.endings, cached.app_progress,
-                         cached.kits.uses)
 
 
 def _commit_runs(cached: AgentEvents, cutoff: int, timezone: str) -> list[tuple[tuple[str, str], list[Event]]]:
@@ -756,7 +745,7 @@ def _prefix(scope: _Scope, moment: int) -> str:
 
 
 def _ending_line(scope: _Scope, facts: _Facts, draft: _Draft) -> tuple[str, str, str, tuple[str, ...]]:
-    """@brief 结束行：标注、起止（含已恢复的暂停）、终局、标题段与食材段；完整行列全标题，去标题行没有标题段。"""
+    """@brief 结束行：标注、起止（含已恢复的暂停）、终局、标题段、食材段与胃口段；完整行列全标题，去标题行没有标题段。"""
     activity = facts.snapshots[draft.activities[0]]
     zone, day = scope.book.timezone, scope.day
     label = facts.labels[activity.activity_id]
@@ -766,11 +755,17 @@ def _ending_line(scope: _Scope, facts: _Facts, draft: _Draft) -> tuple[str, str,
     paused = "、".join(f"{entry_clock(begin, day, zone)}–{entry_clock(until, day, zone)}" for begin, until in pauses)
     head = (f"{label} {entry_clock(activity.started_at, day, zone)}–{entry_clock(activity.ended_at, day, zone)}"
             f"{f'（暂停 {paused}）' if paused else ''}{_outcome(activity)}")
-    kit = scope.cached.kits.uses.get(activity.activity_id)
-    tail = "" if kit is None else "，" + kit_phrase(kit, scope.book.catalog, zone, True)
+    tail = "" if activity.kit is None else "，" + kit_phrase(activity.kit, scope.book.catalog, zone, True)
+    tail += _meal_tail(scope, activity.activity_id)
     short, full = _title_segments(scope, activity)
     return (head + (f"，{short}" if short else "") + tail, head + (f"，{full}" if full else "") + tail,
             head + tail, ())
+
+
+def _meal_tail(scope: _Scope, activity_id: str) -> str:
+    """@brief 结束行的胃口段：这项活动各次做完供餐的事登记的结论按先后各写一个「，」加半句，相同的只写一次。"""
+    verdicts = dict.fromkeys(scope.cached.meal_palates.get(activity_id, ()))
+    return "".join(f"，{PALATE_TAILS[verdict]}" for verdict in verdicts)
 
 
 def _outcome(activity: ActivityState) -> str:
@@ -843,10 +838,11 @@ def _arrival_line(scope: _Scope, facts: _Facts, draft: _Draft) -> tuple[str, str
 
 
 def _receipt_line(scope: _Scope, facts: _Facts, draft: _Draft) -> tuple[str, str, str, tuple[str, ...]]:
-    """@brief 一条收货事件对应一份商品，商铺、商品与品质沿用进度层的公开事实。"""
+    """@brief 一条收货事件对应一份商品，商铺、商品、品质与胃口半句沿用进度层的公开事实。"""
     del facts
     event = draft.data
-    return _same(_prefix(scope, event.occurred_at) + receipt_phrase(receipt_fields(scope.book.catalog, event.data)))
+    fields = {**receipt_fields(scope.book.catalog, event.data), **receipt_palate(event.data)}
+    return _same(_prefix(scope, event.occurred_at) + receipt_phrase(fields))
 
 
 def _search_line(scope: _Scope, facts: _Facts, draft: _Draft) -> tuple[str, str, str, tuple[str, ...]]:

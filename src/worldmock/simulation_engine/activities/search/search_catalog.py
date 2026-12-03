@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from worldmock.configuration.inputs.environment import EnvironmentInputs
 from worldmock.exchange_engine.definitions.types import GOODS_CATEGORY_LABELS
 from worldmock.foundation.errors import BusinessRuleError
+from worldmock.foundation.randomness import random_stream
 from worldmock.foundation.time.readable import duration_phrase, interval_phrases, iso_time, money_phrase
 from worldmock.resource_engine.catalog.travel_methods import travel_method, travel_methods
 from worldmock.simulation_engine.actions import admission
@@ -180,7 +181,7 @@ def _resolve_store_filter(catalog, store_text: str | None, current_city: str) ->
 
 def _matching_goods_rows(inputs: EnvironmentInputs, state: WorldState,
                          task: SearchTaskSpec, filters: tuple) -> list[dict[str, Any]]:
-    """@brief 筛选并按可买性、单价和身份排序商品候选，附带可用报价概览。"""
+    """@brief 筛选商品候选并附带可用报价概览：可下单的在前，同一组内按本次搜索的随机键 search-order 打散。"""
     req, (app_ok, app_filter), (store_ok, store_filter) = filters
     if not app_ok or not store_ok:
         return []
@@ -207,8 +208,14 @@ def _matching_goods_rows(inputs: EnvironmentInputs, state: WorldState,
         row = project_goods_row(inputs, state, (task.agent_id, anchor_id), goods_id, scoped)
         if req.open_only and not row["available"]:
             continue
-        rows.append(((not row["available"], row["price_fen"], goods_id), row))
+        draw = _search_order_draw(state.random_state, task.action_id, goods_id)
+        rows.append(((not row["available"], draw, goods_id), row))
     return [row for _, row in sorted(rows, key=lambda item: item[0])]
+
+
+def _search_order_draw(random_state: str, action_id: str, goods_id: str) -> float:
+    """@brief 这次搜索里一件候选商品的打散值：随机键 search-order:{action_id}:{goods_id} 那条流的第一个 random()。"""
+    return random_stream(random_state, f"search-order:{action_id}:{goods_id}").random()
 
 
 def _matches_goods_category(goods, category: str | None) -> bool:

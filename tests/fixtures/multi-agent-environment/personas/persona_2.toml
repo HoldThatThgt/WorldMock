@@ -1,4 +1,4 @@
-schema_version = 3
+schema_version = 4
 agent_id = 2
 name = "陈默"
 background_story = "陈默是一名住在同一社区里的运营专员，平时习惯早睡早起，工作日在公司处理日常运营数据。他喜欢喝黑咖啡、吃清淡面食，偶尔去公园散步放松。消费习惯理性务实，对时间安排比较克制。"
@@ -52,6 +52,8 @@ time_window = [19.0, 20.0]
 content_genres = ["播客", "科技"]
 food_preferences = ["面食", "清炒时蔬"]
 media = ["播客", "图文"]
+repeat_fatigue = "none"
+familiar_attachment = "none"
 
 [body]
 mass_kg = 60.0

@@ -184,7 +184,7 @@ def test_barrier_dtos_and_resume_validation() -> None:
         "MAX_ASSISTANT_THREAD_TURNS", "SandboxOutcome", "SearchCommitReceipt", "SearchSessionOutcome",
         "SearchTaskSpec", "StateModel", "SuspendedLoopState", "ToolDispatchResult",
     }
-    assert WORLD_SCHEMA_VERSION == 19
+    assert WORLD_SCHEMA_VERSION == 20
     assert MAX_ASSISTANT_THREAD_TURNS == 12
     assert "presentation_state" not in WorldState.model_fields
     assert "pending_presentation" not in AgentWakeupInput.model_fields

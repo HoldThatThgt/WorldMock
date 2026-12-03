@@ -37,8 +37,8 @@ def real_export(engine_factory, tmp_path):
 def test_actual_purchase_content_and_current_artifacts_are_authenticated(real_export):
     manifest, activities = validate_export(real_export)
     events = artifact_rows(real_export, "events")
-    assert manifest["schema_version"] == 11
-    assert manifest["checkpoint"]["state"]["schema_version"] == 19
+    assert manifest["schema_version"] == 12
+    assert manifest["checkpoint"]["state"]["schema_version"] == 20
     assert {name: row["path"] for name, row in manifest["artifacts"].items()} == {
         "events": "events.jsonl", "activities": "activities.jsonl",
         "verified_experiences": "verified-experiences.jsonl", "purchases": "purchases.jsonl",
@@ -51,6 +51,8 @@ def test_actual_purchase_content_and_current_artifacts_are_authenticated(real_ex
     assert all(row["left_at"] is not None for row in stays[:-1])
     assert manifest["artifacts"]["location_stays"]["rows"] == len(stays)
     assert {row["activity_type"] for row in activities} >= {"purchase", "interact"}
+    # 活动行照搬整个活动状态：每一行都带所用的食材包 kit，这里没有做饭，都为 null。
+    assert all("kit" in row and row["kit"] is None for row in activities)
     receipts = [row for row in events if row["data"].get("kind") == "goods_received"]
     assert len(receipts) == 2 and all(row["agent_id"] == 1 and row["resource_changes"] == {} for row in receipts)
     # 购买尝试只认 start_side_activity 的 purchase 请求，一次请求一行：两份商品的一次购买是一行，用 app 的那次不算。
@@ -88,13 +90,13 @@ def test_actual_purchase_content_and_current_artifacts_are_authenticated(real_ex
     ("extra_artifact", "Export artifact set is invalid"),
 ])
 def test_retired_schema_is_rejected_before_consumption(real_export, version, reason):
-    """上一版导出清单（10）、上一版世界状态结构（18）、上一版运行清单（9），以及没有地点停留的五份工件集合，各自在读取前
+    """上一版导出清单（11）、上一版世界状态结构（19）、上一版运行清单（9），以及没有地点停留的五份工件集合，各自在读取前
     被拒绝，原因各是各的。"""
     manifest, _ = read_export(real_export)
     if version == "export":
-        manifest["schema_version"] = 10
+        manifest["schema_version"] = 11
     elif version == "world":
-        manifest["checkpoint"]["state"]["schema_version"] = 18
+        manifest["checkpoint"]["state"]["schema_version"] = 19
     elif version == "five_artifacts":
         del manifest["artifacts"]["location_stays"]
     elif version == "extra_artifact":
@@ -242,11 +244,11 @@ def test_one_order_over_two_delivery_groups_exports_with_a_single_payment(engine
         validate_export(tmp_path / "one-order")
 
 
-@pytest.mark.parametrize("rules_version", [5, 6, 7, 9, "8", True])
+@pytest.mark.parametrize("rules_version", [5, 6, 7, 8, 10, "9", True])
 def test_export_frozen_under_another_rules_version_is_rejected_before_consumption(real_export, rules_version):
     """@brief 冻结运行清单里的规则版本不是当前规则版本时，导出在读取工件之前被拒绝。"""
     manifest, _ = read_export(real_export)
-    assert manifest["frozen_run_manifest"]["environment_identity"]["rules_version"] == 8
+    assert manifest["frozen_run_manifest"]["environment_identity"]["rules_version"] == 9
     manifest["frozen_run_manifest"]["environment_identity"]["rules_version"] = rules_version
     (real_export / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(IntegrityError, match="^Export frozen run manifest or environment identity is invalid$"):

@@ -35,8 +35,9 @@ from worldmock.recording_engine.reports.quality import build_quality_report
 from worldmock.recording_engine.storage.store import FootprintStore
 
 #: 导出清单的结构号：工件是六份，含地点停留；活动种类含搜索与个人助手（assistant），app 使用含个人助手前台执行区间；
-#: 进行中的 interact 活动行带 played_count；模型响应与失败事件的 request 为 null；顶层带 lineage；结构号不符直接拒绝，不迁移。
-EXPORT_SCHEMA_VERSION = 11
+#: 进行中的 interact 活动行带 played_count；活动行带所用的食材包 kit；食品、零食与饮料的收货事件、收货行与完成效果证据
+#: 带胃口结论 palate；模型响应与失败事件的 request 为 null；顶层带 lineage；结构号不符直接拒绝，不迁移。
+EXPORT_SCHEMA_VERSION = 12
 #: 导出清单 artifacts 的键集。
 EXPORT_ARTIFACTS = frozenset({"events", "activities", "verified_experiences", "purchases", "app_usage",
                               "location_stays"})

@@ -85,7 +85,7 @@ flowchart TD
 | 4 | 通过 `asyncio.gather` 按每个 `AgentWakeupInput` 并发实例化 `LifeAgent`（按 `has_assistant` 传入动态工具开关，绑定 `AgentLoop` + `AgentSandbox` + `ModelRegistry.resolve("action", agent_id)`）并执行单次唤醒多回合循环（复用同日 `DaySessionState.messages` 前缀，达到 `compact_trigger_tokens` 时执行日内 Compaction），收集全部 `SandboxOutcome` |
 | 5 | 主线程调用 `LifeEngine.commit_barrier(outcomes)`：委托 `BarrierMerger` 按 `agent_id` 升序核验跨人物共享资源冲突，对 `committed_agent_ids` 单事务原子落盘 `AgentState.day_session` 与草稿、写入 `day_session_compacted` 事件与 `"DAY_SESSION_COMPACTED"` 日志并随后执行 `save_step` 更新 `MEMORY.md` 与 `memory_updated`；对 `search_world` 或 `ask_assistant` 挂起分支原子落盘 `SuspendedLoopState` 与 `DaySessionState`（不做 `save_step`）；对冲突人物整分支回滚保留唤醒前 `before.agents[id].day_session` 并重置 `next_decision_at = current_time`（不落盘草稿也不写 `MEMORY.md`），留待下一步同刻屏障重算 |
 | 6 | 若既无就绪人物、无到期搜索亦无到期个人助手（`TimeAdvanceCoordinator._require_ready_to_advance` 同时拦截未结清搜索与个人助手）且存在下一事件边界，调用 `LifeEngine.advance(tick, target)` 推进共享时钟 |
-| 7 | 步数加一；写一个共同检查点（封存全员工作区与最新 `WorldState` v19，含 `assistant_threads`、`day_session` 与 `suspended_loop`），随后在主时钟推进后补做零点日/月/年回顾与零点日计划；当跨过本地 `00:00` 边界并结清上述零点任务后，调用 `LifeEngine.decide_midnight_rhythm()` 将全员 `agent.day_session` 重置为 `None`（保留 `agent.assistant_threads`） |
+| 7 | 步数加一；写一个共同检查点（封存全员工作区与最新 `WorldState` v20，含 `assistant_threads`、`day_session` 与 `suspended_loop`），随后在主时钟推进后补做零点日/月/年回顾与零点日计划；当跨过本地 `00:00` 边界并结清上述零点任务后，调用 `LifeEngine.decide_midnight_rhythm()` 将全员 `agent.day_session` 重置为 `None`（保留 `agent.assistant_threads`） |
 
 搜索与个人助手完成在同刻即刻恢复唤醒（未被中途外部唤醒消费配对时沿用原挂起 `wakeup_id`），共享资源冲突回滚后不推进模拟时钟、在下一步屏障重算并随推进后的世界版本产生新 `wakeup_id`。
 

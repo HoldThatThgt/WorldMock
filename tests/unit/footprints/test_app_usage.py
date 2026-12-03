@@ -315,9 +315,12 @@ def test_push_expiry_rejects_forged_run_end_provenance(source_kind, visibility, 
 
 #: 完成效果证据的形状检查只有这一句英文错误。
 COMPLETION_ERROR = "Activity completion effects must use the current location completion contract"
-#: 一份合法的完成效果证据：补能与放松缓解声明了，社交缓解没有声明。
+#: 一份合法的完成效果证据：补能与放松缓解声明了，社交缓解没有声明，这一份没有胃口结论。
 _EFFECTS = {"food": {"tier": "meal", "provided": 600, "applied": 540.0, "efficiency": 0.9},
-            "relaxation_relief": {"tier": "medium", "provided": 0.3, "applied": 0.25}, "social_relief": None}
+            "relaxation_relief": {"tier": "medium", "provided": 0.3, "applied": 0.25}, "social_relief": None,
+            "palate": None}
+#: 一份腻着吃的胃口结论证据：放松需要加了整份定额。
+_FATIGUED = {"verdict": "fatigued", "provided": 0.06, "applied": 0.06}
 
 
 def _completed_here(effects, *, completed=True, app_id=None):
@@ -343,14 +346,14 @@ def _changed(path, value):
 
 #: 只声明了社交缓解、需要已为 0 的证据。
 _SOCIAL_ONLY = {"food": None, "relaxation_relief": None,
-                "social_relief": {"tier": "low", "provided": 0.1, "applied": 0.0}}
+                "social_relief": {"tier": "low", "provided": 0.1, "applied": 0.0}, "palate": None}
 
 
-@pytest.mark.parametrize("effects", [None, _EFFECTS, _SOCIAL_ONLY],
-                         ids=["no-settlement", "food-and-relaxation", "social-only"])
+@pytest.mark.parametrize("effects", [None, _EFFECTS, _SOCIAL_ONLY, {**_EFFECTS, "palate": _FATIGUED}],
+                         ids=["no-settlement", "food-and-relaxation", "social-only", "food-with-fatigued-palate"])
 def test_completion_effects_evidence_of_the_current_contract_passes(effects):
-    """@brief null，或恰含三个成员、只出现在做完的地点内容上、成员键与档位都合规的对象，都通过；null 也可以出现在没做完的
-    内容和 app 内容上。"""
+    """@brief null，或恰含四个成员、只出现在做完的地点内容上、成员键与档位都合规的对象，都通过；有补能时胃口结论可以是
+    合法证据；null 也可以出现在没做完的内容和 app 内容上。"""
     validate_app_event_source(_completed_here(effects))
     if effects is None:
         validate_app_event_source(_completed_here(None, completed=False))
@@ -370,10 +373,19 @@ def test_completion_effects_evidence_of_the_current_contract_passes(effects):
     pytest.param(_completed_here(_changed(("food", "tier"), "medium")), id="food-with-a-relief-tier"),
     pytest.param(_completed_here(_changed(("relaxation_relief", "tier"), "none")), id="relief-tier-none"),
     pytest.param(_completed_here(_changed(("social_relief",), 0.3)), id="member-not-an-object"),
+    pytest.param(_completed_here(_changed(("palate",), KeyError)), id="palate-key-missing"),
+    pytest.param(_completed_here({**_SOCIAL_ONLY, "palate": _FATIGUED}), id="palate-without-food"),
+    pytest.param(_completed_here(_changed(("palate",), {**_FATIGUED, "verdict": "store_fatigued"})),
+                 id="palate-store-fatigued"),
+    pytest.param(_completed_here(_changed(("palate",), {**_FATIGUED, "content_id": "c-rest"})),
+                 id="palate-extra-key"),
+    pytest.param(_completed_here(_changed(("palate",), {**_FATIGUED, "applied": 0.07})),
+                 id="palate-applied-above-provided"),
 ])
 def test_completion_effects_evidence_outside_the_contract_is_an_integrity_failure(row, caplog):
-    """@brief 不是 null 或对象、成员键不恰为三个、没做完或是 app 内容、成员证据的键不对、tier 不在该成员的档位表内：
-    都以同一句英文错误报运行故障，并先写错误日志。"""
+    """@brief 不是 null 或对象、成员键不恰为四个、没做完或是 app 内容、成员证据的键不对、tier 不在该成员的档位表内、
+    没有补能却有胃口结论、胃口结论的键不对或写了这家店腻了、实得大于定额：都以同一句英文错误报运行故障，
+    并先写错误日志。"""
     with pytest.raises(IntegrityError) as failure:
         validate_app_event_source(row)
     assert str(failure.value) == COMPLETION_ERROR and COMPLETION_ERROR in caplog.text

@@ -45,3 +45,16 @@ def test_a_series_is_a_food_state_when_any_episode_feeds(tmp_path):
     assert "pantry" in catalog.food_states()
     assert [catalog.contents[f"dinner-{episode}"].completion_effects is not None for episode in (1, 2, 3)] == [
         False, True, False]
+
+
+def test_kit_goods_are_the_reset_goods_of_kit_states(tmp_path):
+    """kit_goods() 恰是各食材包状态 reset_on_goods 的并：groceries（扑克牌）与 breakfast_kit（饭团、薯片）；detergent
+    凭它的内容不供餐，不是食材包状态，只被它重置的纸巾不在里面。"""
+    root = grocery_environment(tmp_path / "input")
+    catalog = _with(root, [{"state": "breakfast_kit", "initial": 0, "cap": 1, "reset_on_goods": ["chips", "rice-ball"]},
+                           {"state": "detergent", "initial": 0, "cap": 1, "reset_on_goods": ["tissue"]}],
+                    _location_row("breakfast", "做早餐", "home", "breakfast_kit", True),
+                    _location_row("laundry", "洗衣服", "home", "detergent", False))
+    assert catalog.kit_states() == {GROCERIES, "breakfast_kit"}
+    assert catalog.kit_goods() == {"playing-cards", "chips", "rice-ball"}
+    assert "tissue" not in catalog.kit_goods()

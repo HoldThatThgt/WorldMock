@@ -20,7 +20,7 @@ from tests.life.conftest import (
     report_request,
     stage_errands,
 )
-from tests.life.current_world import stage_moment
+from tests.life.current_world import stage_moment, stage_taste_table
 from tests.life.environment_inputs import catalog_rows, meal_environment, set_content, write_catalog_rows
 from tests.life.environment_runtime import (
     act,
@@ -30,14 +30,16 @@ from tests.life.environment_runtime import (
     observe_only,
     one_hour,
     reach,
+    settle_decision,
     until_ended,
 )
-from worldmock.exchange_engine.definitions.constants import GOODS_ENERGY_KCAL
+from worldmock.exchange_engine.definitions.constants import GOODS_ENERGY_KCAL, TASTE_FAMILIAR_LINE, TASTE_FATIGUE_LINE
+from worldmock.foundation.time.readable import entry_clock, local_date
 from worldmock.recording_engine.storage.checkpoint import restore_branch, snapshot_directory
 from worldmock.simulation_engine.body.body import food_intake
 from worldmock.simulation_engine.engine import LifeEngine
 from worldmock.state.planning.errands import ErrandState
-from worldmock.state.world.agent import BodyState
+from worldmock.state.world.agent import BodyState, TasteRow, TasteTable
 from worldmock.simulation_engine.commerce.purchase.purchase_offers import quote_goods
 from worldmock.simulation_engine.body.sleep import food_utilization_efficiency
 
@@ -134,7 +136,7 @@ def test_finishing_a_meal_unit_adds_one_food_in_that_second(engine_factory, tmp_
     before, intake = expected_food(engine, done.occurred_at)
     assert done.occurred_at == now + 600 and intake["applied"] > 0
     assert done.data["content"]["completion_effects"] == {
-        "food": {"tier": "meal", **intake}, "relaxation_relief": None, "social_relief": None}
+        "food": {"tier": "meal", **intake}, "relaxation_relief": None, "social_relief": None, "palate": None}
     assert energy_now(engine) == pytest.approx(before + intake["applied"])
     name = engine.context.state.activities[rest.activity_id].name
     eaten = energy_now(engine)
@@ -448,7 +450,7 @@ def test_a_branch_restored_mid_meal_settles_the_same_completion(engine_factory, 
 
 
 def test_the_evidence_sits_on_the_finishing_progress_event(engine_factory, tmp_path):
-    """证据在做完那条 activity_progress 上：completion_effects 恰三个成员键，food 恰四个键；resource_flows 第一条是能量
+    """证据在做完那条 activity_progress 上：completion_effects 恰四个成员键，food 恰四个键；resource_flows 第一条是能量
     进账、数额等于 applied；同一秒的共同身体结算不含这一餐，世界里的能量是它的结算后加上 applied；活动数据里没有与
     完成效果有关的键。"""
     engine = meal_engine(engine_factory, tmp_path, body(1000.0))
@@ -456,7 +458,7 @@ def test_the_evidence_sits_on_the_finishing_progress_event(engine_factory, tmp_p
     until_ended(engine, rest.activity_id)
     [done] = finished(engine, rest.activity_id)
     effects = done.data["content"]["completion_effects"]
-    assert set(effects) == {"food", "relaxation_relief", "social_relief"}
+    assert set(effects) == {"food", "relaxation_relief", "social_relief", "palate"}
     assert set(effects["food"]) == {"tier", "provided", "applied", "efficiency"}
     assert done.data["resource_flows"][0] == {"resource": "energy_kcal", "owner": "agent:1", "direction": "source",
                                               "amount": effects["food"]["applied"],
@@ -541,7 +543,7 @@ def test_a_relief_only_completion_lowers_the_needs_by_its_tiers(engine_factory, 
     relaxation, social = min(0.3, after["relaxation_need"]), min(0.1, after["social_need"])
     assert done.data["content"]["completion_effects"] == {
         "food": None, "relaxation_relief": {"tier": "medium", "provided": 0.3, "applied": relaxation},
-        "social_relief": {"tier": "low", "provided": 0.1, "applied": social}}
+        "social_relief": {"tier": "low", "provided": 0.1, "applied": social}, "palate": None}
     assert done.data["resource_flows"][:2] == [
         {"resource": "relaxation_need", "owner": "agent:1", "direction": "drain", "amount": relaxation,
          "cause": "content:completion"},
@@ -570,3 +572,129 @@ def test_relief_members_change_no_prompt_layer(engine_factory, tmp_path):
         midway = observe_only(engine, "midway")
         seen.append([{key: layer[key] for key in PROMPT_LAYERS} for layer in (observed, midway)])
     assert seen[0] == seen[1]
+
+
+def tastes(repeat_fatigue, familiar_attachment, *more):
+    """运行配置：人物声明的重样厌倦度与熟店依恋度，再叠加别的配置。"""
+    def mutate(persona, config):
+        persona["tastes"]["repeat_fatigue"] = repeat_fatigue
+        persona["tastes"]["familiar_attachment"] = familiar_attachment
+        for item in more:
+            item(persona, config)
+    return mutate
+
+
+def rest_and_conclude(engine, label, finish=True):
+    """点名「测试休息」，finish 时做到末端、否则做 5 分钟（要配每五分钟一次的决策机会），然后收尾；返回活动身份。"""
+    _, rest = act(engine, label, do_at("家", "测试休息"))
+    assert rest.status == "in_progress", rest.error_code
+    if finish:
+        until_ended(engine, rest.activity_id)
+    else:
+        assert advance_until_ready(engine)
+    name = engine.context.state.activities[rest.activity_id].name
+    _, concluded = act(engine, f"{label}-conclude", conclude_request(name), "conclude_activity")
+    assert concluded.status == "completed", concluded.error_code
+    return rest.activity_id
+
+
+def ending_lines(engine, label, unit, activity_ids):
+    """再过一次决策（收尾时才结束的活动，结束行记在收尾之后那次决策的条目里）之后，记忆层「今天」里这几项活动各自的
+    结束行，按「〈单元名〉 起–止」认。"""
+    assert advance_until_ready(engine)
+    settle_decision(engine, label)
+    today = observe_only(engine, label)["memory_layer"]["今天"]
+    lines = [line for item in today for line in item.get("核验", ())]
+    zone = engine.context.config.timezone
+    day = local_date(engine.context.state.current_time, zone)
+    found = []
+    for activity_id in activity_ids:
+        activity = engine.context.state.activities[activity_id]
+        head = f"{unit} {entry_clock(activity.started_at, day, zone)}–{entry_clock(activity.ended_at, day, zone)}"
+        (line,) = [line for line in lines if line.startswith(head)]
+        found.append(line)
+    return found
+
+
+def test_the_same_meal_twice_in_a_day_ends_with_the_tired_half_sentence(engine_factory, tmp_path):
+    """中档重样厌倦度的人当天做两遍「测试休息」（供一餐）：第二遍做完时那一行已腻，它的结束行以「，连着吃有些腻了」结尾，
+    第一遍的没有；第三遍做 5 分钟就结束，没有完成效果，结束行只有「，提前结束」，没有半句。"""
+    engine = meal_engine(engine_factory, tmp_path, tastes("medium", "medium", every_five_minutes))
+    activity_ids = [rest_and_conclude(engine, "first"), rest_and_conclude(engine, "second"),
+                    rest_and_conclude(engine, "third", finish=False)]
+    first, second, third = ending_lines(engine, "after", "测试休息", activity_ids)
+    assert "有些腻了" not in first and "老味道" not in first
+    assert second.endswith("，连着吃有些腻了") and second.count("有些腻了") == 1
+    assert third.endswith("，提前结束")
+
+
+def test_a_familiar_meal_ends_with_the_old_taste(engine_factory, tmp_path):
+    """熟店依恋度高、重样厌倦度无的人，口味表里「测试休息」那一行的习惯存量是顺口线的两倍（用 stage_taste_table 布置）：
+    做完它，结束行以「，还是吃惯的老味道」结尾。"""
+    engine = meal_engine(engine_factory, tmp_path, tastes("none", "high"))
+    now = engine.context.state.current_time
+    stage_taste_table(engine, TasteTable(contents={
+        "c-rest": TasteRow(fatigue_stock=0.0, habit_stock=2 * TASTE_FAMILIAR_LINE, last_eaten_at=now)}))
+    activity_id = rest_and_conclude(engine, "rest")
+    [meal] = fed(engine)
+    assert meal.data["content"]["completion_effects"]["palate"]["verdict"] == "familiar"
+    (line,) = ending_lines(engine, "after", "测试休息", [activity_id])
+    assert line.endswith("，还是吃惯的老味道")
+
+
+def test_a_series_ended_after_its_meal_episode_keeps_the_half_sentence(engine_factory, tmp_path):
+    """中档重样厌倦度的人，口味表里《吃晚饭》那一行的厌倦存量是腻线的两倍：点名「做晚饭」，《吃晚饭》做完时登记了腻，
+    之后在《洗碗收拾厨房》里提前结束，结束行仍以「，连着吃有些腻了」结尾。"""
+    engine = meal_engine(engine_factory, tmp_path, tastes("medium", "medium", every_five_minutes))
+    now = engine.context.state.current_time
+    stage_taste_table(engine, TasteTable(contents={
+        "dinner-2-eat": TasteRow(fatigue_stock=2 * TASTE_FATIGUE_LINE, habit_stock=0.0, last_eaten_at=now)}))
+    _, dinner = act(engine, "dinner", do_at("家", "做晚饭"))
+    assert dinner.status == "in_progress", dinner.error_code
+    reach(engine, engine.context.state.current_time + 3600)
+    activity = engine.context.state.activities[dinner.activity_id]
+    assert activity.data["content_id"] == "dinner-3-wash"
+    [meal] = fed(engine)
+    assert meal.data["content"]["completion_effects"]["palate"]["verdict"] == "fatigued"
+    _, concluded = act(engine, "end", conclude_request(activity.name), "conclude_activity")
+    assert concluded.status == "completed", concluded.error_code
+    assert engine.context.state.activities[dinner.activity_id].status == "cancelled"
+    (line,) = ending_lines(engine, "after", "做晚饭", [dinner.activity_id])
+    assert "，提前结束" in line and line.endswith("，连着吃有些腻了")
+
+
+#: 胃口结论对应的放松需要分录方向：腻加、顺口减。
+PALATE_DIRECTIONS = {"fatigued": "source", "familiar": "drain"}
+
+
+@pytest.mark.parametrize("wash_stocks,verdicts,tail", [
+    ((0.0, 2 * TASTE_FAMILIAR_LINE), ("fatigued", "familiar"), "，连着吃有些腻了，还是吃惯的老味道"),
+    ((2 * TASTE_FATIGUE_LINE, 0.0), ("fatigued", "fatigued"), "，连着吃有些腻了")],
+    ids=["tired-then-familiar", "tired-twice"])
+def test_two_meal_episodes_write_each_verdict_once_in_order(engine_factory, tmp_path, wash_stocks, verdicts, tail):
+    """把《洗碗收拾厨房》也写成供一餐的变体，中档重样厌倦度、高熟店依恋度的人，口味表里《吃晚饭》那一行的厌倦存量是
+    腻线的两倍，《洗碗收拾厨房》那一行按参数布置：点名「做晚饭」做到末端并收尾，两条带 food 的 activity_progress 各带
+    自己的结论与各自那一条 palate:verdict 分录；结束行的胃口段按先后各写一次，腻、顺口两样时依次两句半句，两次都腻时
+    「，连着吃有些腻了」只写一次。"""
+    change = lambda root: set_content(root, "dinner-3-wash", completion_effects={"food": "meal"})
+    engine = meal_engine(engine_factory, tmp_path, tastes("medium", "high"), change)
+    now = engine.context.state.current_time
+    stage_taste_table(engine, TasteTable(contents={
+        "dinner-2-eat": TasteRow(fatigue_stock=2 * TASTE_FATIGUE_LINE, habit_stock=0.0, last_eaten_at=now),
+        "dinner-3-wash": TasteRow(fatigue_stock=wash_stocks[0], habit_stock=wash_stocks[1], last_eaten_at=now)}))
+    _, dinner = act(engine, "dinner", do_at("家", "做晚饭"))
+    assert dinner.status == "in_progress", dinner.error_code
+    until_ended(engine, dinner.activity_id)
+    name = engine.context.state.activities[dinner.activity_id].name
+    _, concluded = act(engine, "dinner-conclude", conclude_request(name), "conclude_activity")
+    assert concluded.status == "completed", concluded.error_code
+    meals = fed(engine)
+    assert [row.data["content"]["content_id"] for row in meals] == ["dinner-2-eat", "dinner-3-wash"]
+    for meal, verdict in zip(meals, verdicts, strict=True):
+        palate = meal.data["content"]["completion_effects"]["palate"]
+        assert palate["verdict"] == verdict and palate["applied"] > 0
+        assert [flow for flow in meal.data["resource_flows"] if flow["cause"] == "palate:verdict"] == [
+            {"resource": "relaxation_need", "owner": "agent:1", "direction": PALATE_DIRECTIONS[verdict],
+             "amount": palate["applied"], "cause": "palate:verdict"}]
+    (line,) = ending_lines(engine, "after", "做晚饭", [dinner.activity_id])
+    assert line.endswith(tail) and line.count("，连着吃有些腻了") == 1

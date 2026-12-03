@@ -91,7 +91,7 @@ def _results(engine, action_id: str) -> list:
 
 def _projected(engine, event) -> dict:
     """一条 action_result 投影给人物的公开结果（这些用例里没有食材包）。"""
-    return public_result(event.data, engine.context.inputs, {})
+    return public_result(event.data, engine.context.inputs)
 
 
 #: 每种占槽位的活动的开始请求。

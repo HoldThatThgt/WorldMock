@@ -154,7 +154,8 @@ def _app_in_progress_carried(engine_factory) -> dict:
 
 
 def _answered_search(engine_factory) -> dict:
-    """做完的搜索：副本里零食加到 23 件，人在三杯咖啡搜「零食」并交卷包含可买与不可买各一项零食，查看进度层结构。"""
+    """做完的搜索：副本里零食加到 23 件，人在三杯咖啡搜「零食」并交卷包含可买与不可买各一项零食，查看进度层结构；
+    口味表为空，两行都带胃口短语「尚未尝过」。"""
     def at_cafe(persona, config):
         persona["initial_location"] = "三杯咖啡"
 
@@ -183,6 +184,7 @@ def _answered_search(engine_factory) -> dict:
     observed = _observe(engine)
     answer = progress_calls(observed, SEARCH_TOOL)[0]["result"]["details"]["search"]
     assert {row["now"] for row in answer["goods_rows"]} == {"可以下单", "不可下单"}
+    assert [row["palate"] for row in answer["goods_rows"]] == ["尚未尝过", "尚未尝过"]
     return observed
 
 

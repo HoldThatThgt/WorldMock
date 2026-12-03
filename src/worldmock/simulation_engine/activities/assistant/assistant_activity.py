@@ -27,10 +27,10 @@ from worldmock.simulation_engine.activities.lifecycle import activity_control, s
 from worldmock.simulation_engine.activities.lifecycle.activities import ActivityStartParams, start_activity
 from worldmock.simulation_engine.activities.search.search_activity import (
     SUBSESSION_EVIDENCE_TYPES,
+    answer_goods_rows,
     match_due_outcomes,
 )
 from worldmock.simulation_engine.activities.search.search_catalog import (
-    project_goods_row,
     project_place_row,
     validate_fact_ids,
 )
@@ -492,10 +492,9 @@ def _apply_one_assistant(
     outcome, reply_text, anchor_id = verified
     now = staged.current_time
     require_origin_action(staged, activity)
-    goods_rows = [
-        project_goods_row(context.inputs, staged, (activity.agent_id, anchor_id), gid, None)
-        for gid in outcome.referenced_goods_ids
-    ]
+    goods_rows = answer_goods_rows(
+        context.inputs, staged, (activity.agent_id, anchor_id), outcome.referenced_goods_ids, None,
+    )
     place_rows = [
         project_place_row(context.inputs, staged, (activity.agent_id, anchor_id), pid)
         for pid in outcome.referenced_place_ids

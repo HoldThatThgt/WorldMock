@@ -21,8 +21,9 @@ EMPTY = SimpleNamespace(contents={})
 
 
 def _tastes(media: list[str]) -> dict:
-    """只写媒介的口味表。"""
-    return {"content_genres": ["悬疑"], "food_preferences": [], "media": media}
+    """只换媒介的口味表：两个必填档位都写 none，它们不参与缺内容警告。"""
+    return {"content_genres": ["悬疑"], "food_preferences": [], "media": media,
+            "repeat_fatigue": "none", "familiar_attachment": "none"}
 
 
 def _habit(trigger: str, response: str) -> dict:

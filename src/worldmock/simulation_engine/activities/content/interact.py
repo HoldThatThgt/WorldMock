@@ -26,7 +26,8 @@ from worldmock.simulation_engine.activities.content.location_activities import (
     consume_callback_state,
     next_content,
 )
-from worldmock.state.world.activity import ActivityState
+from worldmock.simulation_engine.body.palate import Portion, settle_portion
+from worldmock.state.world.activity import ActivityState, KitUse
 from worldmock.state.world.kinds import ActivityStatus
 from worldmock.state.world.agent import ContentProgress
 from worldmock.state.world.world import WorldState
@@ -46,11 +47,12 @@ class InteractivityRuntime:
     def start(self, state: WorldState, pending, row,
               stay_location_id: str | None) -> tuple[WorldState, ActivityState, list[EventDraft]]:
         """@brief 整组已准入后开始一项 interact：内容 app 由引擎在合格内容里推荐一次并打开真实钉住推送，地点按人物
-        点名的单元开始。活动放进世界之后先在驿站取件，再为凭状态的单元把本人这个状态减 1。
+        点名的单元开始。活动放进世界之后先在驿站取件，再为凭状态的单元把本人这个状态减 1；凭的是食材包状态时，同时把
+        所用的食材包存进活动。
 
         :param row: 名称解析出的绑定行（内容 app，或带单元动作行 selected_action 的当前地点）。
         :param stay_location_id: 本轮请求生效之前的停留地点，内容前提按它筛选；与出发同组时是出发地，路上为 None。
-        :returns: （世界，活动，取件的收货草稿与减 1 的 consume_on_start 草稿）。
+        :returns: （世界，开始后世界里的这项活动（凭食材包状态时已存所用的食材包 kit），取件的收货草稿与减 1 的 consume_on_start 草稿）。
         """
         agent = state.agents[pending.agent_id]
         origin = _activity_origin(pending.action_id, pending.wakeup_id, pending.requested_event_id)
@@ -71,7 +73,7 @@ class InteractivityRuntime:
             changed, _ = open_app_push(changed, agent.agent_id, data["app_id"], data["content_id"])
         changed, activity, receipts = self._collect(changed, activity, row)
         changed, consumed = self._consume(changed, activity)
-        return changed, activity, [*receipts, *consumed]
+        return changed, changed.activities[activity.activity_id], [*receipts, *consumed]
 
     def _app_plan(self, state: WorldState, agent, request: ContentRequest) -> tuple[str, int, dict]:
         """@brief 内容 app 的活动名、计划时长与活动数据：在合格内容里抽取一次并从共享位置继续。"""
@@ -102,6 +104,7 @@ class InteractivityRuntime:
 
     def _consume(self, state: WorldState, activity: ActivityState) -> tuple[WorldState, list[EventDraft]]:
         """@brief 凭状态的地点内容开始时把本人这个回调状态减 1，写一条 consume_on_start 草稿；不凭状态的原样返回。
+        凭的是食材包状态时，同时把所用的食材包存进活动（_use_kit）。
 
         受理已保证减之前不小于 1，不钳位；减后小于 0 是运行故障。只在开始时调用：恢复暂停的活动、自动接续的下一条、
         提前结束与运行截止都不经过这里。回调效果的草稿构造时就要恰一个起因，所以先回链这次开始调用的请求事件，
@@ -114,6 +117,8 @@ class InteractivityRuntime:
             state, activity.agent_id, content.consumes_state,
             (activity.origin_request_event_id, content.content_id),
         )
+        if content.consumes_state in self.context.catalog.kit_states():
+            changed = _use_kit(changed, activity.activity_id, content.consumes_state)
         return changed, [draft]
 
     def advance(self, state: WorldState, activity: ActivityState, target: int) -> tuple[WorldState, dict | None]:
@@ -145,7 +150,9 @@ class InteractivityRuntime:
 
     def settle_completion(self, state: WorldState, activity: ActivityState,
                           evidence: dict | None) -> tuple[WorldState, dict | None, list[dict]]:
-        """@brief 刚做完的地点内容写了 completion_effects 时，在这一秒共同身体结算之后结算一次完成效果。
+        """@brief 刚做完的地点内容写了 completion_effects 时，在这一秒共同身体结算之后结算一次完成效果；写了 food 的内容
+        另吃下一份（_meal_portion 决定记在谁头上），胃口结论作为第四个成员 palate 写进 completion_effects，那一笔的分录
+        接在完成效果分录之后。
 
         读冻结目录里 evidence 指的那条内容（系列是刚做完的那一集，不是接下来那一集）；evidence 为空、completed 不为真
         或这条内容没有声明时原样返回。结算的身体写回人物，证据写进内容证据的 completion_effects，分录已由结算自己取走，
@@ -163,10 +170,17 @@ class InteractivityRuntime:
         agent = state.agents[activity.agent_id]
         body, settled, entries = settle_completion_effects(
             agent.body, effects, self.context.bodies[agent.agent_id], RELIEF_PER_HOUR)
-        changed = _put_agent(state, agent.model_copy(update={"body": body}, deep=True))
+        agent = agent.model_copy(update={"body": body}, deep=True)
         flows = [{"resource": entry.resource, "owner": f"agent:{agent.agent_id}", "direction": entry.direction,
                   "amount": entry.amount, "cause": entry.cause} for entry in entries]
-        return changed, {**evidence, "completion_effects": settled}, validate_resource_flows(flows)
+        palate = None
+        if effects.food is not None:
+            agent, palate, eaten = settle_portion(agent, self.context.persona_by_id[agent.agent_id].tastes,
+                                                  _meal_portion(activity, evidence["content_id"]),
+                                                  state.current_time)
+            flows.extend(eaten)
+        content = {**evidence, "completion_effects": {**settled, "palate": palate}}
+        return _put_agent(state, agent), content, validate_resource_flows(flows)
 
     def _complete_content(self, state: WorldState, activity: ActivityState, content, rounds: int) -> ActivityState:
         """@brief 一条放完：记进 played，再按接续顺序找下一条，接上时同一项活动继续，找不到时照旧停下等收尾。
@@ -247,3 +261,19 @@ def _content_data(content, app_id: str | None, position: float, pinned: str | No
         "pinned_by_push_id": pinned, "draw_index": 0, "played": [], "exertion": content.exertion,
         "relaxation_relief_per_hour": RELIEF_PER_HOUR[content.relaxation_relief],
         "social_relief_per_hour": RELIEF_PER_HOUR[content.social_relief]}
+
+def _use_kit(state: WorldState, activity_id: str, kit_state: str) -> WorldState:
+    """@brief 开始凭食材包状态的事：把本人这个状态最近一次被商品重置的记录抄一份存进活动；从没被重置过时存家里原有的食材。"""
+    activity = state.activities[activity_id]
+    record = state.agents[activity.agent_id].kit_resets.get(kit_state)
+    kit = KitUse(goods_id=None, received_at=None) if record is None else record.model_copy()
+    used = activity.model_copy(update={"kit": kit})
+    return state.model_copy(update={"activities": {**state.activities, activity_id: used}}, deep=True)
+
+def _meal_portion(activity: ActivityState, content_id: str) -> Portion:
+    """@brief 做完供餐的事吃下的一份：活动存着收到的食材包时记在那件食材包商品头上，否则记在刚做完的这条内容头上；
+    没有卖出商铺，没有品质（按中计）。"""
+    kit = activity.kit
+    if kit is not None and kit.goods_id is not None:
+        return Portion(kind="goods", key=kit.goods_id, store_id=None, quality=None)
+    return Portion(kind="contents", key=content_id, store_id=None, quality=None)

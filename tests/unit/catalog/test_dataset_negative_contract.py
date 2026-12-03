@@ -222,6 +222,7 @@ def test_manifest_reader_rejects_noncanonical_or_nonobject_document(directory, p
     ({"rules_version": 5}, "RULES_VERSION_MISMATCH"),
     ({"rules_version": 6}, "RULES_VERSION_MISMATCH"),
     ({"rules_version": 7}, "RULES_VERSION_MISMATCH"),
+    ({"rules_version": 8}, "RULES_VERSION_MISMATCH"),
     ({"files": ()}, "ENVIRONMENT_FILE_UNLISTED"),
 ])
 def test_manifest_validator_checks_version_and_complete_file_table(directory, change, code):

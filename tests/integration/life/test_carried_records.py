@@ -185,7 +185,7 @@ def test_paused_activity_concluded_elsewhere_leaves_the_progress_layer(engine_fa
     assert ended.status == "completed", ended.error_code
     assert not _rest(observe_only(engine, "ended"))
     (terminal,) = [row for row in events(engine, "action_result") if row.action_id == rest.action_id][1:]
-    result = public_result(terminal.data, engine.context.inputs, {})
+    result = public_result(terminal.data, engine.context.inputs)
     assert (result["status"], result["message"]) == ("cancelled", "Activity cancelled")
     assert result["details"] == {"contents": [
         {"title": "测试休息", "summary": "测试休息的测试用合成摘要。", "duration": "约 15 分钟", "finished": False}]}
@@ -248,7 +248,7 @@ def test_departure_and_purchase_records_are_carried_while_they_hold_a_slot(engin
     (purchased,) = progress_calls(observed, SIDE_TOOL)
     assert departure["arguments"]["action"] == "travel" and departure["result"]["status"] == "in_progress"
     terminal = [row for row in events(engine, "action_result") if row.action_id == bought.action_id][-1]
-    assert purchased["result"] == public_result(terminal.data, engine.context.inputs, {})
+    assert purchased["result"] == public_result(terminal.data, engine.context.inputs)
     assert purchased["result"]["status"] == "completed" and "paid" in purchased["result"]["details"]["purchases"][0]
     (order,) = [item for item in engine.context.state.deliveries.values() if item.goods_id == "online-notebook"]
     assert [row["order"] for row in observed["todo_layer"]["orders"]] == [

@@ -87,21 +87,24 @@ SHA-256，存储的正文是它的 zlib 流（见「冻结输入、检查点与�
 唤醒原因写在共同身体结算、`decision_started` 和观察里，取值是[模拟引擎](04-simulation-engine.md)唤醒表里的名称。
 每次睡醒的原因列表同时含 `planned_end` 与 `session_open`，质量报告和行为评估按原因名的计数各加一。
 
-共同身体结算写成 `body_settlement`，带「结算前」`before`、「结算后」`after` 和这一笔的分录 `resource_flows`。对能量、睡眠不足、放松需要、社交需要四项，「结算后」等于「结算前」加上本记录该项的全部 `source` 分录、减去全部 `drain` 分录。这条记录上只有两类分录：共同结算的分录，和这次推进的不适脉冲。不适脉冲对着共同结算之后的身体计算，世界里加的是分录登记的同一个数额。同一秒的收货（到店购买完成、即时电子收货、外卖送达、驿站取件）和地点内容的完成效果不进这条记录，只记在各自的事件上。`goods_received` 的 `applied` 等于该事件登记的分录数额之和，不用前后两个数相减；没有分录时是 `0.0`。业务拒绝带来的放松脉冲，分录记在这组拒绝的第一条 `action_result` 事件正文顶层的 `resource_flows` 上，`action_rejected` 不带；没有施加脉冲时不写这个键。
+共同身体结算写成 `body_settlement`，带「结算前」`before`、「结算后」`after` 和这一笔的分录 `resource_flows`。对能量、睡眠不足、放松需要、社交需要四项，「结算后」等于「结算前」加上本记录该项的全部 `source` 分录、减去全部 `drain` 分录。这条记录上只有两类分录：共同结算的分录，和这次推进的不适脉冲。不适脉冲对着共同结算之后的身体计算，数额取三者中最小的一个：超出两小时的计费小时数乘[交换引擎](02-exchange-engine.md)「放松与社交需要」的每小时增量、1 减「结算后」的放松需要、1 减此刻世界里这位人物的放松需要（同一秒先结算的吃腻那一笔可能已使世界里的值高于「结算后」）；世界里加的是分录登记的同一个数额。同一秒的收货（到店购买完成、即时电子收货、外卖送达、驿站取件）、地点内容的完成效果，以及随它们结算的胃口那一笔都不进这条记录，只记在各自的事件上。`goods_received` 的 `applied` 等于这一份原有效果（食品与零食的补能、饮料与商品的缓解）登记的分录数额之和，不含胃口那一笔，不用前后两个数相减；没有这类分录时是 `0.0`。业务拒绝带来的放松脉冲，分录记在这组拒绝的第一条 `action_result` 事件正文顶层的 `resource_flows` 上，`action_rejected` 不带；没有施加脉冲时不写这个键。
+
+收到食品、零食或饮料时，`goods_received` 的 `data` 在原有字段上恒带胃口结论 `palate`，四种履约都带；商品类的收货不带这个键。值为 null（这一份没有胃口结论，没有那一笔），或恰为 `{verdict, provided, applied}`：`verdict` 是 `fatigued`（这件东西腻了）、`store_fatigued`（卖它的这家店腻了，只在到店与外卖上出现）、`familiar`（吃顺口了）之一；`provided` 是这一笔的定额，`applied` 是到 1 或到 0 为止后实际改变的量，可以为 0；方向由结论定，判定与数额见[交换引擎](02-exchange-engine.md)「吃腻与吃顺口」，本文不复写数值。`applied` 不为 0 时写一条分录：资源 `relaxation_need`，`owner` 为 `agent:{agent_id}`，`fatigued` 与 `store_fatigued` 是 `source`、`familiar` 是 `drain`，数额等于 `applied`，`cause` 为 `palate:verdict`，排在这一份原有效果的分录之后；为 0 时不写分录。结论与分录只在结算那一刻写一次；重复处理已收货的记录不再写。这一笔从不写在 `action_result` 上，所以不会被当作业务拒绝的放松脉冲。
 
 地点内容的完成效果（`completion_effects`，见[资源引擎](03-resource-engine.md)「app、内容与候选呈现」）证据记在这条内容做完的那条 `activity_progress` 上，不新增事件种类：
 内容证据 `data.content` 的字段闭集含 `completion_effects`。这次推进没有做完内容、做完的内容没写 `completion_effects` 或是 app 内容时，它为 null；
-做完了一条写了 `completion_effects` 的地点内容时，它是恰含 `food`、`relaxation_relief`、`social_relief` 三个键的对象，没有声明的成员为 null。
+做完了一条写了 `completion_effects` 的地点内容时，它是恰含 `food`、`relaxation_relief`、`social_relief`、`palate` 四个键的对象，没有声明的成员为 null，`food` 为 null 时 `palate` 也为 null。
 
 | 成员 | 证据 |
 | --- | --- |
 | `food` | `{tier, provided, applied, efficiency}`：`tier` 是档位名；`provided` 是档位的热量（整数）；`applied` 是这一笔实际登记的补能数额，到上限时为 0；`efficiency` 是这一笔用的食品利用率 |
 | `relaxation_relief`、`social_relief` | `{tier, provided, applied}`：`provided` 是档位的量；`applied` 是实际减少的量，需要已为 0 时为 0 |
+| `palate` | 与 `goods_received` 的 `palate` 同形：null，或 `{verdict, provided, applied}`；供餐的事没有商铺，`verdict` 只取 `fatigued` 或 `familiar` |
 
-`applied` 一律取登记的分录数额，不用结算前后的值相减。每个实得不为 0 的成员一条分录，按 `food`、`relaxation_relief`、`social_relief` 的次序排在这条事件 `resource_flows` 的最前：
-`food` 是 `energy_kcal` 的 `source`，`cause` 为 `settle:shared:energy_kcal`；两项缓解是 `relaxation_need`、`social_need` 的 `drain`，`cause` 为 `content:completion`。
+`applied` 一律取登记的分录数额，不用结算前后的值相减。每个实得不为 0 的成员一条分录，按 `food`、`relaxation_relief`、`social_relief`、`palate` 的次序排在这条事件 `resource_flows` 的最前：
+`food` 是 `energy_kcal` 的 `source`，`cause` 为 `settle:shared:energy_kcal`；两项缓解是 `relaxation_need`、`social_need` 的 `drain`，`cause` 为 `content:completion`；`palate` 是 `relaxation_need` 的 `source`（`fatigued`）或 `drain`（`familiar`），`cause` 为 `palate:verdict`。
 下面任何一条不成立都是运行故障，先写英文错误日志，再抛 `IntegrityError("Activity completion effects must use the current location completion contract")`：
-值为 null 或对象；为对象时键恰为三个成员、`data.content.completed` 为真、`data.content.app_id` 为 null；每个非空成员的键恰如上表、`tier` 在该成员的档位表内。
+值为 null 或对象；为对象时键恰为四个成员、`data.content.completed` 为真、`data.content.app_id` 为 null；`food`、`relaxation_relief`、`social_relief` 中每个非空成员的键恰如上表、`tier` 在该成员的档位表内；`food` 为 null 时 `palate` 为 null；`palate` 不为 null 时键恰为 `verdict`、`provided`、`applied`，`verdict` 是 `fatigued` 或 `familiar`，两个数是有限数（不收布尔），`provided` 为正，`applied` 不小于 0、不大于 `provided`。
 
 `memory_updated` 登记人物工作区已落盘的记忆，所有登记用同一组键，恰为十一个：`operation`、`created_episode_ids`、`merged_episode_ids`、
 `episodes`、`memory_before_sha256`、`memory_sha256`、`episodes_sha256`、`observation_event_id`、`verified_event_ids`、`trigger` 与 `wakeup_id`（替换旧 `decision_id`）。
@@ -241,7 +244,7 @@ app_touch、payment_notification 和 order_notification 是系统点事实，不
 
 购买投影保存实际订单商品、门店、平台、付款 app、数量、价格与履约事实。人物写的 `prefer` 原文只在 `action_requested` 事件的请求里，购买工件不为它加字段。
 付款、到站与收货分开；收到的经历只能来自已提交的本人真实收货事件。地点内容的完成效果（含 `food` 补的能量）不是收货，不进购买投影，也不是「收到」这种已核验经历。
-到店与外卖每条 `goods_received` 事件在原有字段上记录实际卖出商铺 `store_id` 与该份商品的 `quality`（好、中、坏）。导出的购买事实中，每条 `receipt` 收货行与 `verified-experiences.jsonl` 中的 `received` 经历行沿用来源事件的这两个字段。即时电子收货（`instant`）与快递取件（`station_pickup`）只写订单基础收货字段，既不写 `store_id` 也不写 `quality`。核验按 `order_id` 对应已履约订单，检查商铺一致、品质合法、来源事件一致，每份只有一条收货。
+到店与外卖每条 `goods_received` 事件在原有字段上记录实际卖出商铺 `store_id` 与该份商品的 `quality`（好、中、坏）。导出的购买事实中，每条 `receipt` 收货行与 `verified-experiences.jsonl` 中的 `received` 经历行沿用来源事件的这两个字段。即时电子收货（`instant`）与快递取件（`station_pickup`）既不写 `store_id` 也不写 `quality`；食品、零食与饮料的这两种收货照样带胃口结论 `palate`（见「事件与来源」）。核验按 `order_id` 对应已履约订单，检查商铺一致、品质合法、来源事件一致，每份只有一条收货。食品、零食与饮料的收货另带胃口结论 `palate`（见「事件与来源」），`receipt` 收货行沿用来源事件的 `palate`，`received` 经历行不带。核验另查：`palate` 恰出现在这三类的收货事件与收货行上、行与事件的值相等、形状合法、`store_fatigued` 只出现在到店与外卖上；不按分录重算、不复核定额。任一条不成立先写英文错误日志，再报 `Goods receipt palate disagrees with its order or source`。
 有延误的外卖在一趟配送的 `delivery_arrival` 事件顶层记录天气总延长 `weather_delay_seconds` 和实际比下单预计晚的 `late_by_seconds`。这两项是已经发生的秒数。该趟「订单已送达」通知用同一到达事实解释延误一次。外卖的购买与在途订单事件快照只公开下单预计；快递到站沿用原有正文。
 对象的显示名一律取自这次运行冻结的环境目录，不从观察记录里取；日时间线的写法见「显示写法与检查工具」。
 
@@ -620,7 +623,7 @@ flowchart LR
 冻结清单的文件表必须包含全部必需文件、且不含必需与可选文件名以外的路径，目录摘要按文件表里的全部文件重算。
 清单保存原始字节摘要（含多人物 `persona_sha256s`）、五项环境身份、多模型档 `ModelIdentity` 元数据与非密模型参数。凭据正文不进入清单、事件或报告。
 
-检查点绑定准确事件前缀、共同世界（含 `AgentState.assistant_threads` 个人助手会话历史、`AgentState.suspended_loop` 无栈挂起载荷与 `AgentState.day_session` 日会话状态，`WORLD_SCHEMA_VERSION = 19`）和全体人物工作区素材。
+检查点绑定准确事件前缀、共同世界（含 `AgentState.assistant_threads` 个人助手会话历史、`AgentState.suspended_loop` 无栈挂起载荷与 `AgentState.day_session` 日会话状态，`WORLD_SCHEMA_VERSION = 20`）和全体人物工作区素材。
 运行宿主的每一步之后写一个共同检查点，只推进不唤醒的步也写（见[运行装配与决策循环](10-runtime.md)「时钟屏障与并发唤醒循环」）；检查点不更新、不删除，每一步都能恢复，恢复从失败的那一秒继续；反事实分支干预清空全部人物 `suspended_loop` 与 `day_session`（保留检查点前已提交的 `assistant_threads`）。
 检查点表的一行是 `(checkpoint_id, body, record_sha256)`：`body` 是 zlib 流（RFC 1950，压缩级别 1，头两字节 `78 01`），
 解压后恰为检查点载荷的规范 JSON 字节；`record_sha256` 是这些未压缩字节的 SHA-256。检查点记录、恢复分支写出的
@@ -655,7 +658,7 @@ gzip 头部固定为 `1f 8b 08 00 00 00 00 00 00 ff`：修改时刻为 0、不�
 ## 完整导出认证
 
 导出固定事件截止、摘要素材、活动、app 使用、购买、已核验经历、地点停留、日时间线及质量报告。
-导出清单的结构号 `EXPORT_SCHEMA_VERSION` 是 11（`activities.jsonl` 新增 `assistant` 活动终态快照，`app-usage.jsonl` 纳入个人助手前台执行区间）。`artifacts` 的键恰为 `events`、`activities`、`verified_experiences`、`purchases`、`app_usage`、`location_stays`，
+导出清单的结构号 `EXPORT_SCHEMA_VERSION` 是 12（`purchases.jsonl` 的食品、零食与饮料收货行带胃口结论 `palate`；`activities.jsonl` 的活动带所用的食材包 `kit`，搜索与个人助手答案的商品行带胃口结论 `palate`）。`artifacts` 的键恰为 `events`、`activities`、`verified_experiences`、`purchases`、`app_usage`、`location_stays`，
 每个值是 `{path, rows, sha256}`，`location_stays` 的 `path` 是 `location-stays.jsonl`；
 结构号不符报 `Export manifest is not a committed supported version`，键集不符报 `Export artifact set is invalid`。
 app 的开关、订单通知和地点停留只进事件与这些工件，不进质量报告。
@@ -758,7 +761,7 @@ app 的开关、订单通知和地点停留只进事件与这些工件，不进�
 
 ## 运行比对
 
-两次运行是否给了人物同样的经历按记录比对。字段分类只在这里定义，`scripts/compare_runs.py` 照此实现（支持 `WORLD_SCHEMA_VERSION = 19`、`RUN_MANIFEST_SCHEMA_VERSION = 10`、`EXPORT_SCHEMA_VERSION = 11` 与 `quality.json` v13，移除已退场 `presentation_state` 与商品轮转检查）：
+两次运行是否给了人物同样的经历按记录比对。字段分类只在这里定义，`scripts/compare_runs.py` 照此实现（支持 `WORLD_SCHEMA_VERSION = 20`、`RUN_MANIFEST_SCHEMA_VERSION = 10`、`EXPORT_SCHEMA_VERSION = 12` 与 `quality.json` v13，移除已退场 `presentation_state` 与商品轮转检查）：
 
 质量报告的 `day_plan_metrics.<代码摘要>.external_constraints` 下，`source_event_ids`、
 `other_rejections.source_event_ids` 与 `missing_evidence_event_ids` 由报告生成器按随机事件身份排序。
@@ -784,4 +787,4 @@ app 的开关、订单通知和地点停留只进事件与这些工件，不进�
   不把头一侧的原始事件身份放入基一侧再查询，也不规范化已剪掉的历史条目；动作条目的其他字段和必留键检查保持不变。
   此顺序用于恢复点、日终、全部检查点、终态与导出清单中的检查点；原始输入里的 `<event:序号>` 仍不是合法事件身份。
 
-模型证据是录音应答运行的录音带：`model_request.data.request` 与 `model_response.data.response` 完整保存提供商原文，含推理，不得裁剪；`scripts/recorded_response_run.py` 兼容 `RunConfig` v5、`RUN_MANIFEST_SCHEMA_VERSION = 10`、`WORLD_SCHEMA_VERSION = 19`、`extra_body.prompt_cache_key`、日会话连续 `messages` 以及 `search_session`、`assistant_session` 子会话请求的逐字节比较。
+模型证据是录音应答运行的录音带：`model_request.data.request` 与 `model_response.data.response` 完整保存提供商原文，含推理，不得裁剪；`scripts/recorded_response_run.py` 兼容 `RunConfig` v5、`RUN_MANIFEST_SCHEMA_VERSION = 10`、`WORLD_SCHEMA_VERSION = 20`、`extra_body.prompt_cache_key`、日会话连续 `messages` 以及 `search_session`、`assistant_session` 子会话请求的逐字节比较。

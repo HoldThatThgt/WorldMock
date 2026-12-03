@@ -819,3 +819,43 @@ def test_assistant_context_view_queries_transit_anchoring_and_secondary_fact_gua
         referenced_goods_ids=["instant-pass", "b-cake"],
         referenced_place_ids=["b-store"],
     ))["valid"] is True
+
+
+def test_assistant_goods_query_orders_candidates_by_the_ask_assistant_action(engine_factory, tmp_path):
+    """个人助手的 search_goods 与搜索同一次序：可下单的在前，同一组内按随机键 search-order:{action_id}:{goods_id}
+    打散，action_id 是受理这次 ask_assistant 的那条动作（docs/design/04-simulation-engine.md「个人助手」）。"""
+    env_dir = _assistant_env(tmp_path)
+    goods = catalog_rows(env_dir, "merchant-catalog.jsonl")
+    goods.extend({"category": "snack", "goods_id": f"order-snack-{index:02d}", "name": f"打散零食{index:02d}",
+                  "price_fen": 300 + 10 * index, "store_kinds": ["restaurant" if index % 2 else "convenience_store"]}
+                 for index in range(30))
+    write_catalog_rows(env_dir, "merchant-catalog.jsonl", sorted(goods, key=lambda row: row["goods_id"]))
+    engine = engine_factory(
+        environment_root=env_dir,
+        mutate=lambda _p, cfg: cfg.__setitem__("reconsideration_interval_seconds", 30),
+    )
+    stage_day_plan(engine)
+    _, aid, _ = _start_assistant_suspended(engine, "order", _ask("Claude", "推荐几样零食"))
+    while not engine.due_assistants():
+        if engine.scheduling_state().ready_agent_ids:
+            [wk] = engine.prepare_barrier()
+            sb = engine.open_sandbox(wk)
+            sb.dispatch_world_tool("continue_activity", {"reason": None}, f"{wk.wakeup_id}:cont")
+            engine.commit_barrier([sb.finish_wakeup(None, stub_day_session(wk))])
+            continue
+        advance_next(engine)
+    [(spec, view)] = engine.due_assistants()
+    assert spec.action_id == aid
+    items = view.search_goods({
+        "keywords": ["打散零食"], "category": None, "app": None, "store": None,
+        "max_price_yuan": None, "open_only": False, "limit": 50, "offset": 0,
+    })["items"]
+    assert len(items) == 30
+    assert {row["goods_id"] for row in items} == {f"order-snack-{index:02d}" for index in range(30)}
+    random_state = engine.context.state.random_state
+
+    def designed(row):
+        draw = random_stream(random_state, f"search-order:{aid}:{row['goods_id']}").random()
+        return (not row["available"], draw, row["goods_id"])
+
+    assert [row["goods_id"] for row in items] == [row["goods_id"] for row in sorted(items, key=designed)]
