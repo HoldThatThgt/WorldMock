@@ -165,7 +165,7 @@ def test_purchase_fact_names_the_ordering_app_but_not_the_payment_app_or_account
     assert "买了" in sentence and "12.34 元" in sentence
     assert "饿了么" not in sentence and "eleme" not in sentence and "支付宝" not in sentence
     result = public_result({"occurred_at": 150, "status": "completed", "message": "Purchased",
-        "data": {"orders": [order], "resource_changes": {"account:agent:1": -1234}}}, inputs, {})
+        "data": {"orders": [order], "resource_changes": {"account:agent:1": -1234}}}, inputs)
     (row,) = result["details"]["purchases"]
     assert list(row) == ["product", "quantity", "channel", "destination", "expected_at", "store", "rating", "paid"]
     assert (row["channel"], row["store"], row["rating"]) == ("饿了么", "三杯咖啡", 4.5)
@@ -173,7 +173,7 @@ def test_purchase_fact_names_the_ordering_app_but_not_the_payment_app_or_account
         assert hidden not in str(result), hidden
     local = {**order, "app_id": None, "store_id": "store", "fulfillment": "pickup", "destination_id": "store"}
     assert public_result({"occurred_at": 150, "status": "completed", "message": "Purchased",
-        "data": {"orders": [local]}}, inputs, {})["details"]["purchases"][0]["channel"] == "到店"
+        "data": {"orders": [local]}}, inputs)["details"]["purchases"][0]["channel"] == "到店"
     assert "到店" not in purchase_sentence(ctx, local)
 
 
@@ -181,7 +181,7 @@ def test_unpaid_order_is_a_quote_without_a_payment_claim(inputs):
     goods_id = next(iter(inputs.catalog.goods))
     result = public_result({"occurred_at": 100, "status": "in_progress", "message": "Accepted", "data": {
         "orders": [{"goods_id": goods_id, "quantity": 1, "paid_at": None, "total_price_fen": 100,
-                    "destination_id": "home", "expected_at": 200, "store_id": "noodle-1", "app_id": "meituan"}]}}, inputs, {})
+                    "destination_id": "home", "expected_at": 200, "store_id": "noodle-1", "app_id": "meituan"}]}}, inputs)
     assert "price" in result["details"]["purchases"][0]
     assert "paid" not in result["details"]["purchases"][0]
     assert result["details"]["purchases"][0]["channel"] == "美团"
@@ -202,12 +202,12 @@ def test_parcel_collected_at_the_station_is_carried_as_evidence_but_not_reported
         record = {"occurred_at": "1970-01-01T08:01:40+08:00", "type": "tool_call", "tool": "start_side_activity"}
         return record_lines(layer_context(inputs), record, [SimpleNamespace(event_type="action_result", data=result)])
 
-    assert "purchases" not in public_result(started(collected), inputs, {})["details"]
+    assert "purchases" not in public_result(started(collected), inputs)["details"]
     assert lines(started(collected)) == []
-    mixed = public_result(started(bought, collected), inputs, {})["details"]["purchases"]
+    mixed = public_result(started(bought, collected), inputs)["details"]["purchases"]
     assert [row["product"] for row in mixed] == ["纸巾"]
     in_transit = {**collected, "status": "pending"}
-    transit = public_result(started(in_transit), inputs, {})["details"]["purchases"]
+    transit = public_result(started(in_transit), inputs)["details"]["purchases"]
     assert [row["product"] for row in transit] == ["平台笔记本"]
     (sentence,) = lines(started(in_transit))
     assert "买了平台笔记本" in sentence and "快递驿站" in sentence
@@ -330,7 +330,7 @@ def test_an_ended_activity_without_its_terminal_result_is_an_integrity_fault(cap
 
 
 def test_the_session_record_path_is_deleted():
-    """按段取记录的旧路径与控制请求参数投影已删除；进度层的入口只收已发布界与食材包，浓缩只剩折叠。"""
+    """按段取记录的旧路径与控制请求参数投影已删除；进度层的入口只收已发布界，浓缩只剩折叠。"""
     import inspect
 
     for name in ("records_after", "_session_records", "_tool_records", "_session_calls", "_carried_calls",
@@ -338,8 +338,8 @@ def test_the_session_record_path_is_deleted():
         assert not hasattr(progress_layer, name), name
     assert not hasattr(control_items, "control_request") and not hasattr(control_items, "_MEMORY_KEYS")
     assert list(inspect.signature(record_lines).parameters) == ["context", "record", "sources"]
-    assert list(inspect.signature(progress_view).parameters) == ["context", "store", "published", "kits"]
-    assert list(inspect.signature(tool_call_record).parameters) == ["context", "request", "result", "kits"]
+    assert list(inspect.signature(progress_view).parameters) == ["context", "store", "published"]
+    assert list(inspect.signature(tool_call_record).parameters) == ["context", "request", "result"]
     assert "self_note" not in inspect.getsource(prompt_capacity._condensation_steps)
     record = {"occurred_at": "2026-01-05T08:00:00+08:00", "type": "tool_call", "tool": "start_main_activity",
               "arguments": {}, "result": {}, "self_note": "写下的进展。"}

@@ -56,7 +56,8 @@ def test_frozen_persona_identity_reaches_the_native_agent_prompt_as_the_persona_
     from worldmock.agents.prompt.life_persona import persona_layer
     from worldmock.agents.prompt.life_prompt import life_user_layers, system_message
     from worldmock.configuration.persona.persona_card import persona_card
-    from worldmock.configuration.persona.persona_text import render_card
+    from worldmock.configuration.persona.persona_text import (
+        FAMILIAR_ATTACHMENT_TEXTS, REPEAT_FATIGUE_TEXTS, render_card)
 
     frozen = inputs()
     persona_cfg = frozen.persona_by_id[1]
@@ -77,7 +78,13 @@ def test_frozen_persona_identity_reaches_the_native_agent_prompt_as_the_persona_
     assert "你不是AI助手" not in system and person.name not in system
     assert profile["persona_card"] == render_card(card)
     assert render_card(card) not in user and card.situation.busy_this_week not in user
-    assert persona["tastes"] == card.tastes.model_dump(mode="json")
+    tastes = card.tastes.model_dump(mode="json")
+    assert list(persona["tastes"]) == ["content_genres", "food_preferences", "media", "repeat_fatigue",
+                                       "familiar_attachment"]
+    assert {key: persona["tastes"][key] for key in ("content_genres", "food_preferences", "media")} == {
+        key: tastes[key] for key in ("content_genres", "food_preferences", "media")}
+    assert (persona["tastes"]["repeat_fatigue"], persona["tastes"]["familiar_attachment"]) == (
+        REPEAT_FATIGUE_TEXTS[tastes["repeat_fatigue"]], FAMILIAR_ATTACHMENT_TEXTS[tastes["familiar_attachment"]])
     for stale in ('"profile"', '"trait_source_kind"', '"persona_card"', '"persona_card_struct"', '"situation"',
                   '"taste_weights"', '"attention_prior"', '"background_story"'):
         assert stale not in user
@@ -116,15 +123,24 @@ def test_deleted_template_fields_stay_out_of_documents(field):
 
 
 def test_initial_agent_state_and_profile_do_not_keep_numeric_tastes():
-    """@brief 真实初态与工作区输入均无口味权重；严格模型也拒绝重新注入旧字段。"""
+    """@brief 真实初态与工作区输入均无口味权重；严格模型也拒绝重新注入旧字段。初始人物的口味表三类行都是空的、
+    没有记下任何食材包；两个口味档位只在人设表与运行档案里（档位名，不是数值），不进世界。"""
     from worldmock.state.world.agent import AgentState
-    from worldmock.simulation_engine.world.world_setup import _initial_agent
+    from worldmock.simulation_engine.world.world_setup import _initial_agent, _initial_state
 
     frozen = inputs()
     state = _initial_agent(frozen, frozen.persona_by_id[1], int(frozen.config.start_time.timestamp()))
     profile = current_profile()
     assert "taste_weights" not in state.model_dump(mode="json") and "taste_weights" not in profile
     assert "attention_prior" not in json.dumps(profile)
+    assert (state.taste_table.goods, state.taste_table.contents, state.taste_table.stores) == ({}, {}, {})
+    assert state.kit_resets == {}
+    world = json.dumps(_initial_state(frozen, "persona-tastes").model_dump(mode="json"), ensure_ascii=False)
+    assert '"repeat_fatigue"' not in world and '"familiar_attachment"' not in world
+    levels = {"repeat_fatigue": frozen.persona_by_id[1].tastes.repeat_fatigue,
+              "familiar_attachment": frozen.persona_by_id[1].tastes.familiar_attachment}
+    assert {key: profile["tastes"][key] for key in levels} == levels
+    assert {key: profile["persona_card_struct"]["tastes"][key] for key in levels} == levels
     with pytest.raises(ValidationError, match="taste_weights"):
         AgentState.model_validate({**state.model_dump(mode="python"), "taste_weights": {"content": 1.0}})
 
@@ -197,7 +213,10 @@ async def test_new_run_makes_no_model_request_for_the_persona_and_shows_the_tabl
                                  "living_arrangement": "与伴侣合租两居室"}
     assert [row["response"] for row in layer["habits"]] == ["公园慢跑半小时", "读几页小说"]
     assert layer["tastes"] == {"content_genres": ["悬疑", "纪录片"], "food_preferences": ["川菜", "面食"],
-                               "media": ["长视频", "短视频"]}
+                               "media": ["长视频", "短视频"], "repeat_fatigue": "天天吃也不腻",
+                               "familiar_attachment": "吃多少回都不算常吃的"}
+    assert list(layer["tastes"]) == ["content_genres", "food_preferences", "media", "repeat_fatigue",
+                                     "familiar_attachment"]
     assert run["manifest"]["persona_habit_responses"] == {"1": ["公园慢跑半小时", "读几页小说"]}
     assert "world_dynamics" not in run["manifest"] and run["manifest"]["input_warnings"] == []
     requests = [event for event in run["events"] if event.event_type == "model_request"]
@@ -356,9 +375,10 @@ async def test_a_table_whose_card_text_exceeds_the_budget_is_refused_before_a_ru
     from worldmock.runtime.lifecycle.runner import RunRequest, run_world
     from worldmock.configuration.inputs.validation import validate_environment
 
-    long_tastes = {"content_genres": ["纪" * 300, "录" * 300], "food_preferences": ["川菜"], "media": ["长视频"]}
+    long_tastes = {"content_genres": ["纪" * 300, "录" * 300], "food_preferences": ["川菜"], "media": ["长视频"],
+                   "repeat_fatigue": "none", "familiar_attachment": "none"}
     root = _declared_environment(tmp_path, tastes=long_tastes)
-    reason = "persona card render exceeds budget: 751 hanzi > 600 (input-side problem, not truncated)"
+    reason = "persona card render exceeds budget: 772 hanzi > 600 (input-side problem, not truncated)"
     with pytest.raises(EnvironmentInputError) as caught:
         _loaded(root)
     assert (caught.value.path, caught.value.code, caught.value.reason) == (

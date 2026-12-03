@@ -141,7 +141,7 @@ def SearchTaskSpec_with_budget(task, budget: int):
 
 @pytest.mark.asyncio
 async def test_search_details_projection_unfinished_and_completed_shapes(engine_factory) -> None:
-    """未完成搜索投影出状态「没有查完」，完成搜索投影出范围、应用、商品报价与地点交通选项。"""
+    """未完成搜索投影出状态「没有查完」，完成搜索投影出范围、应用、商品报价（商品名之后是胃口短语）与地点交通选项。"""
     engine = engine_factory()
     stage_day_plan(engine)
     await decide(engine, "proj", [
@@ -166,6 +166,8 @@ async def test_search_details_projection_unfinished_and_completed_shapes(engine_
     assert details["scope"] == SCOPED and details["app"] == "美团"
     assert details["summary"] == "美团可下单牛肉面。"
     assert details["goods_rows"][0]["product"] == "牛肉面" and details["goods_rows"][0]["price"] == "28 元"
+    assert list(details["goods_rows"][0])[:3] == ["product", "palate", "route"]
+    assert details["goods_rows"][0]["palate"] == "尚未尝过"
     assert details["place_rows"][0]["name"] == "一心面馆" and details["place_rows"][0]["travel_options"]
     assert isinstance(details["place_rows"][0]["today_hours"], list)
     assert ALL_ROUTES != SCOPED

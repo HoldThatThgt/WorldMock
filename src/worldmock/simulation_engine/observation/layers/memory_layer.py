@@ -14,7 +14,6 @@ from worldmock.simulation_engine.observation.memory.categories import memory_boo
 from worldmock.simulation_engine.observation.memory.days import day_digests, published_today, recent_block
 from worldmock.simulation_engine.observation.memory.entries import (
     PROGRESS_PREFIX,
-    activity_facts,
     agent_events,
     note_labels,
     published_entry,
@@ -30,17 +29,15 @@ from worldmock.simulation_engine.observation.memory.layout import (
     fold_items,
 )
 from worldmock.simulation_engine.observation.targets.tool_layer import LayerContext
-from worldmock.simulation_engine.observation.wording.settled_text import ActivityFacts
 from worldmock.state.interaction.control_items import control_items
 from worldmock.state.world.activity import ActivityState
 
 
 @dataclass(frozen=True, slots=True)
 class MemoryView:
-    """@brief 记忆层、真实活动证据、仍可回看的活动名称与已发布界。"""
+    """@brief 记忆层、仍可回看的活动名称与已发布界。"""
 
     layer: dict
-    facts: ActivityFacts
     note_labels: dict[str, tuple[str, ...]]
     #: 已发布界 P = max(C_last, B_today)（【E5】）。
     published: int
@@ -61,7 +58,7 @@ _FOLDS: WeakKeyDictionary[FootprintStore, dict[int, _TodayCache]] = WeakKeyDicti
 
 
 def memory_view(context: LayerContext, store: FootprintStore) -> MemoryView:
-    """@brief 这次观察的记忆层（可查、近三天、今天）、本人真实活动的事实、回看标注与已发布界。"""
+    """@brief 这次观察的记忆层（可查、近三天、今天）、回看标注与已发布界。"""
     book = memory_book(store, context.inputs, context.agent_id)
     today = local_date(context.state.current_time, context.config.timezone)
     digests = day_digests(store, context.agent_id, store.last_event_seq)
@@ -71,9 +68,8 @@ def memory_view(context: LayerContext, store: FootprintStore) -> MemoryView:
                                 store.last_event_seq)
     entries = tuple(published_entry(entry) for entry in published.entries)
     layer = assemble_layer(earliest, recent, _today(context, store, entries, earliest, recent))
-    facts = activity_facts(agent_events(store, context.agent_id, context.catalog.kit_states()))
     labels = note_labels(published.entries, layer["今天"], context.names["activities"])
-    return MemoryView(layer=layer, facts=facts, note_labels=labels, published=published.published)
+    return MemoryView(layer=layer, note_labels=labels, published=published.published)
 
 
 def _today(context: LayerContext, store: FootprintStore, entries: Sequence[PublishedEntry],
@@ -99,7 +95,7 @@ def persona_views(context: LayerContext, store: FootprintStore) -> dict:
     """@brief 收尾写下的关系看法与偏好，作为观察私有证据（不进任何提示层，供宿主求已知人物并随观察存储与导出）：
     成功的 conclude_activity 写下的看法与偏好（经 control_items 读出的带 subject 的 relationship 与 preference 记忆，
     由现行请求的 views 派生），同一对象按事件顺序取最后一条（事件照旧只追加，两条都保留，裁决 #33）。"""
-    cached = agent_events(store, context.agent_id, context.catalog.kit_states())
+    cached = agent_events(store, context.agent_id)
     relationships: dict[str, str] = {}
     preferences: dict[str, dict] = {}
     for request in successful_requests(cached, "conclude_activity"):

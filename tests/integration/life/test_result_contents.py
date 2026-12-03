@@ -116,7 +116,7 @@ def test_ended_activity_lists_finished_items_then_the_unfinished_one(engine_fact
     _, ended = act(engine, "stop", conclude_request(name), "conclude_activity")
     assert ended.status == "completed", ended.error_code
     (terminal,) = _second_results(engine, dinner.action_id)
-    result = public_result(terminal.data, engine.context.inputs, {})
+    result = public_result(terminal.data, engine.context.inputs)
     assert (result["status"], result["message"]) == ("cancelled", "Activity cancelled")
     assert result["details"] == {"contents": [_row("备菜", "约 20 分钟", True), _row("吃饭", "约 25 分钟", False)]}
     assert not _named_records(observe_only(engine, "ended"), "工作日晚饭")
@@ -139,7 +139,7 @@ def test_series_ended_at_an_episode_boundary_lists_only_finished_episodes(engine
     _, ended = act(engine, "stop", conclude_request(activity.name), "conclude_activity")
     assert ended.status == "completed", ended.error_code
     (terminal,) = _second_results(engine, dinner.action_id)
-    assert public_result(terminal.data, engine.context.inputs, {})["details"] == {
+    assert public_result(terminal.data, engine.context.inputs)["details"] == {
         "contents": [_row("备菜", "约 20 分钟", True)]}
     assert not _named_records(observe_only(engine, "ended"), "工作日晚饭")
     progress = engine.context.state.agents[1].content_progress
@@ -160,7 +160,7 @@ def test_paused_then_ended_activity_lists_what_was_done_before_the_pause(engine_
     _, ended = act(engine, "stop", conclude_request(name), "conclude_activity")
     assert ended.status == "completed", ended.error_code
     (terminal,) = _second_results(engine, rest.action_id)
-    result = public_result(terminal.data, engine.context.inputs, {})
+    result = public_result(terminal.data, engine.context.inputs)
     assert result["status"] == "cancelled"
     assert result["details"] == {"contents": [_row("测试休息", "约 15 分钟", False)]}
     assert not _named_records(observe_only(engine, "ended"), "测试休息")
@@ -182,7 +182,7 @@ def test_activity_cut_off_at_run_end_lists_what_was_done(engine_factory):
     assert work.status == "in_progress", work.error_code
     run_to_end(engine)
     (terminal,) = _second_results(engine, work.action_id)
-    result = public_result(terminal.data, engine.context.inputs, {})
+    result = public_result(terminal.data, engine.context.inputs)
     assert (result["status"], result["message"]) == ("cancelled", "Activity truncated at experiment end")
     assert result["details"] == {"contents": [_row("季度销售数据整理", "约 9 小时", False)]}
 
@@ -195,5 +195,5 @@ def test_terminal_result_event_carries_no_contents_of_its_own(engine_factory):
     until_ended(engine, used.activity_id)
     (terminal,) = _second_results(engine, used.action_id)
     assert set(terminal.data["data"]) == {"activity", "orders"} and "contents" not in terminal.data
-    details = public_result(terminal.data, engine.context.inputs, {})["details"]
+    details = public_result(terminal.data, engine.context.inputs)["details"]
     assert details == {"contents": [_row("测试慢跑", "约 20 分钟", True)]}

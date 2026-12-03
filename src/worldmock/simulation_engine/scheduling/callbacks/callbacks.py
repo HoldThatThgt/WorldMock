@@ -23,6 +23,8 @@ from worldmock.recording_engine.events.callback_contract import (
     StateResetResult,
     TransferResult,
 )
+from worldmock.state.world.activity import KitUse
+from worldmock.state.world.agent import AgentState
 from worldmock.state.world.kinds import ActivityKind
 from worldmock.state.world.world import WorldState, active_activities
 from worldmock.foundation.randomness import random_stream
@@ -258,15 +260,18 @@ def _interval_dates(start: int, end: int, timezone: str) -> list[str]:
 
 
 def reset_on_receipt(state: WorldState, catalog, receipt: EventDraft) -> CallbackOutcome:
-    """@brief 真实收货按重置或累加声明更新匹配状态：reset 置满上限，gain 逐次加一并钳位至上限。"""
+    """@brief 真实收货按重置或累加声明更新匹配状态：reset 置满上限，gain 逐次加一并钳位至上限；重置的是食材包状态时，
+    在人物状态里记下这件商品与收到时刻。"""
     goods_id = receipt.data["goods_id"]
     agent, drafts = state.agents[receipt.agent_id], []
+    kits = catalog.kit_states()
     cause = CallbackCause("event", "goods_received", agent.agent_id, receipt.event_id, receipt.event_id)
     for name, declaration in sorted(catalog.callback_states.items()):
         before = agent.callback_states[name]
         if goods_id in declaration.reset_on_goods:
             after = declaration.cap
             payload = StateResetResult(state=name, goods_id=goods_id, before=before, after=after)
+            agent = _record_kit(agent, kits, name, KitUse(goods_id=goods_id, received_at=receipt.occurred_at))
         elif goods_id in declaration.gain_on_goods:
             after = min(declaration.cap, before + 1)
             payload = StateGainResult(state=name, goods_id=goods_id, before=before, after=after)
@@ -276,6 +281,13 @@ def reset_on_receipt(state: WorldState, catalog, receipt: EventDraft) -> Callbac
         state = _put_agent(state, agent)
         drafts.append(_draft(state, cause, payload.model_dump(mode="json")))
     return CallbackOutcome(state, drafts)
+
+
+def _record_kit(agent: AgentState, kits: frozenset[str], name: str, kit: KitUse) -> AgentState:
+    """@brief 食材包状态被商品重置时记下这件商品与收到时刻，后收到的顶掉先收到的；别的状态原样返回。"""
+    if name not in kits:
+        return agent
+    return agent.model_copy(update={"kit_resets": {**agent.kit_resets, name: kit}})
 
 
 def compare_callback_states(before: WorldState, state: WorldState, catalog, drafts: list[EventDraft],

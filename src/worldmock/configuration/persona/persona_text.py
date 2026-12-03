@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from types import MappingProxyType
+
 from worldmock.configuration.inputs.models import Relationship
 from worldmock.configuration.persona.persona_card import (
     PERSONA_CARD_HANZI_BUDGET,
@@ -38,6 +40,7 @@ def render_card(card: PersonaCard) -> str:
         _rhythm_line(card),
         _habit_line(card),
         _taste_line(card),
+        _repeat_line(card),
         f"压力时{card.coping}。",
     ]
     text = "\n".join(lines)
@@ -148,3 +151,26 @@ def _taste_line(card: PersonaCard) -> str:
     if card.tastes.media:
         parts.append(f"常用{'、'.join(card.tastes.media)}")
     return f"口味：{'；'.join(parts)}。" if parts else "口味：无特别偏好。"
+
+
+#: 重样厌倦度四档各自的一句话（人设层 tastes.repeat_fatigue 与卡片文本共用；docs/design/06-agent.md「人物身份与画像」）。
+REPEAT_FATIGUE_TEXTS = MappingProxyType({
+    "none": "天天吃也不腻",
+    "low": "连吃两天，只在吃完当晚不想再吃同款；连吃四天，第五天中午还腻，歇一天就好",
+    "medium": "吃完当天晚上不想再吃同款；连吃两天，第三天还腻，歇一天就好",
+    "high": "吃一顿，第二天还腻；连吃两天，后面两天都腻",
+})
+#: 熟店依恋度四档各自的一句话（人设层 tastes.familiar_attachment 与卡片文本共用）。
+FAMILIAR_ATTACHMENT_TEXTS = MappingProxyType({
+    "none": "吃多少回都不算常吃的",
+    "low": "一两天吃一回、每回品质都好，吃上八九回才算常吃；一周只吃一回养不成",
+    "medium": "每回品质都好，吃上四回算常吃；连吃十天后停下，大约还记一个月",
+    "high": "品质好的吃上两回就认准；连吃十天后停下，大约还记五十天",
+})
+
+
+def _repeat_line(card: PersonaCard) -> str:
+    """@brief 同一样东西行：口味的两个档位各写成所填那一档的一句话，接在口味行之后，计入 600 汉字。"""
+    tastes = card.tastes
+    return (f"同一样东西：{REPEAT_FATIGUE_TEXTS[tastes.repeat_fatigue]}。"
+            f"{FAMILIAR_ATTACHMENT_TEXTS[tastes.familiar_attachment]}。")

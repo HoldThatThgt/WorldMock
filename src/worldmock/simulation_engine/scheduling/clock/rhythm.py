@@ -103,19 +103,22 @@ def _discomfort_clock(agent, levels: dict[str, str], now: int, interval_start: i
 def _apply_discomfort_pulse(agent, record: EventDraft, hours: float, target: int):
     """@brief 把不适脉冲施加到共同结算后的身体并写回这条身体结算记录。
 
-    数额对着记录「结算后」的放松需要 S 算：min(1.0, S + 0.10 × 小时数) − S；为 0 时不记分录、身体不变。否则记录的
-    「结算后」写 S 加这个数额、分录追加到记录上，世界里这位人物此刻的放松需要（已含同一秒收货的缓解）加分录登记的同一个数额。
+    数额对着记录「结算后」的放松需要 S 与世界里此刻的放松需要 W（已含同一秒的收货、完成效果与胃口那一笔）中较大的
+    那个算：min(1.0, max(S, W) + 0.10 × 小时数) − max(S, W)；为 0 时不记分录、身体不变。否则记录的「结算后」写 S 加这个
+    数额、分录追加到记录上，世界里这位人物此刻的放松需要加分录登记的同一个数额；两边都不超过 1。
     """
     if not hours:
         return agent
     after = record.data["body_settlement"]["after"]
-    pulsed = apply_discomfort_pulse(agent.body.model_copy(update={"relaxation_need": after["relaxation_need"]}), hours)
+    base = max(after["relaxation_need"], agent.body.relaxation_need)
+    apply_discomfort_pulse(agent.body.model_copy(update={"relaxation_need": base}), hours)
     flows = _resource_flows_data(agent.agent_id, target)
     if not flows:
         return agent
-    after["relaxation_need"] = pulsed.relaxation_need
+    added = sum(flow["amount"] for flow in flows)
+    after["relaxation_need"] += added
     record.data["resource_flows"].extend(flows)
-    relieved = agent.body.relaxation_need + sum(flow["amount"] for flow in flows)
+    relieved = agent.body.relaxation_need + added
     return agent.model_copy(update={"body": agent.body.model_copy(update={"relaxation_need": relieved})}, deep=True)
 
 def _wake_snapshot(context, state: WorldState, agent, boundary: RhythmBoundary) -> WakeSnapshot:

@@ -95,7 +95,7 @@ def of_kind(events, kind):
 
 def test_day_with_every_phone_record_exports_six_artifacts_and_certifies(phone_export):
     manifest, events = phone_export["manifest"], phone_export["events"]
-    assert manifest["schema_version"] == 11 and manifest["experiment_completed"] is True
+    assert manifest["schema_version"] == 12 and manifest["experiment_completed"] is True
     assert set(manifest["artifacts"]) == {"events", "activities", "verified_experiences", "purchases", "app_usage",
                                           "location_stays"}
     directory, ids = phone_export["directory"], phone_export["activities"]

@@ -161,11 +161,11 @@ def test_assistant_tools_and_sha256_fingerprints_react_to_changes(monkeypatch) -
 
 
 def test_life_prompt_and_layer_schemas_support_dynamic_assistant_surface() -> None:
-    """@brief 主决策在无/有个人助手两种模式下准确切换第 23 条系统规则、工具集、指纹及工具层与进度层 Schema。"""
+    """@brief 主决策在无/有个人助手两种模式下准确切换第 24 条系统规则、工具集、指纹及工具层与进度层 Schema。"""
     layer_off = life_system_layer(False)
     layer_on = life_system_layer(True)
-    assert len(layer_off["rules"]) == 22 and ASSISTANT_SYSTEM_RULE not in layer_off["rules"]
-    assert len(layer_on["rules"]) == 23 and layer_on["rules"] == [*LIFE_SYSTEM_LAYER["rules"], ASSISTANT_SYSTEM_RULE]
+    assert len(layer_off["rules"]) == 23 and ASSISTANT_SYSTEM_RULE not in layer_off["rules"]
+    assert len(layer_on["rules"]) == 24 and layer_on["rules"] == [*LIFE_SYSTEM_LAYER["rules"], ASSISTANT_SYSTEM_RULE]
     validate_layer(layer_off)
     validate_layer(layer_on)
     assert life_prompt_sha256(False) != life_prompt_sha256(True)

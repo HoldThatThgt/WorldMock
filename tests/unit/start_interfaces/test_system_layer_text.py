@@ -1,4 +1,4 @@
-"""系统层恰二十二条，逐字、按序钉住；记忆规则与搜索规则的现行文字按组核对；旧文字与已删除的机制不再出现；用途句恰十一个键；唤醒表每一行都有系统层的措辞说出；规则引用的记忆层键都在 Schema 里；提示指纹只绑定生活系统层与七层 Schema，随文字改变；核对系统层正文与工具指纹。"""
+"""系统层恰二十三条，逐字、按序钉住；记忆规则与搜索规则的现行文字按组核对；旧文字与已删除的机制不再出现；用途句恰十一个键；唤醒表每一行都有系统层的措辞说出；规则引用的记忆层键都在 Schema 里；提示指纹只绑定生活系统层与七层 Schema，随文字改变；核对系统层正文与工具指纹。"""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from worldmock.agents.prompt.prompt_schemas import LAYER_SCHEMAS, MEMORY_LAYER_S
 from worldmock.state.interaction.requests import QUERY_MODELS, AskAssistantRequest
 from worldmock.state.planning.schedule import WAKE_TRIGGERS
 
-#: 系统层二十二条的逐字定稿，次序即下标。
+#: 系统层二十三条的逐字定稿，次序即下标。
 _RULES = (
     ("人设层写你的身份、作息与习惯；记忆层写已经过去的事；待办层写暂停活动、个人事务、在途订单和今日计划；"
      "工具层用 gate 声明全局门禁（槽位占用、睡眠、在途与待收尾活动）并列出核心常驻对象、动作、固有条件与代价；"
@@ -124,15 +124,22 @@ _RULES = (
     ("正文可以留空；写了就作为这次唤醒的自述，在本轮提交成功后从下一次唤醒起记在记忆层「今天」里。"
      "同一本地日内沿同一连续日会话追加交互：每次以边界工具结束唤醒后，"
      "下一次唤醒或搜索恢复时环境推进与层变化会直接作为对应工具调用的返回结果回传；跨过本地零点后重置为新日会话。"),
+    ("环境层的 palate 是你此刻的胃口：fatigued 列最近吃腻了的，familiar 列常吃、已经吃顺口的；"
+     "列的可以是商品、店，也可以是在地点做完能解饿的那件事，喝的也算，两张清单都可以是空的。"
+     "搜索结果和个人助手给的商品行上可能有一个 palate 短语，收货那一条和做完一顿饭的那一行末尾可能接半句，"
+     "说连着吃（喝）有些腻了或还是吃（喝）惯的老味道。"
+     "这些和饿、困一样是身体感觉，按人设层 tastes 里 repeat_fatigue 与 familiar_attachment 写的两句和你最近吃过的东西给出；"
+     "吃不吃、换不换、怎么评价这家店，仍由你自己定。"),
 )
 
-#: 记忆与日会话核心条目的 len 与 UTF-8 编码 SHA-256。
+#: 记忆与日会话核心条目、讲胃口的第二十三条的 len 与 UTF-8 编码 SHA-256。
 _NEW_RULE_DIGESTS = {
     0: (189, "8fcc06fbaa72695cdee07b6f1837fd532bd63e9e38730fbe6309ae7fcf290ce7"),
     1: (796, "c3536a962d627d2c76c064c5cd1bd517a9f2589d476a8dd5faa1e0d6bfc853aa"),
     2: (170, "c1b35ffa989aca497c9b1083f0d008a1386dd1b9220bf3fcb846e973ca813023"),
     15: (141, "c9536d64fe6dc081e4a33d4ff9844c88c0914d23b70cd39faf79c305b316e923"),
     21: (131, "4c197d20aa4ef911c9bedf65f9c520d3e53d366084cae0bfca7ead9afec6793d"),
+    22: (282, "2ce7333b7daa6d255a17e39c9c2f43ba3557e880f385276b32ae29ca0bb276dd"),
 }
 
 #: 唤醒表每一行由系统层哪一条（下标）的哪段措辞说出；唤醒表增删行或改名时，这里与措辞一起改。
@@ -172,10 +179,10 @@ def _property_keys(node) -> set[str]:
     return keys | {key for value in node.values() for key in _property_keys(value)}
 
 
-def test_system_layer_is_the_twenty_two_rules_verbatim_in_order():
-    """二十二条整表相等、互不相同；layer 与 role 不变；整层通过系统层 Schema。"""
+def test_system_layer_is_the_twenty_three_rules_verbatim_in_order():
+    """二十三条整表相等、互不相同；layer 与 role 不变；整层通过系统层 Schema。"""
     assert LIFE_SYSTEM_LAYER["rules"] == list(_RULES)
-    assert len(_RULES) == 22 and len(set(_RULES)) == 22
+    assert len(_RULES) == 23 and len(set(_RULES)) == 23
     assert LIFE_SYSTEM_LAYER["layer"] == "系统层"
     assert LIFE_SYSTEM_LAYER["role"] == "你是模拟世界中的一个人物，依据人设层选择下一步行动；世界的时间、状态与结算由环境负责。"
     validate_layer(LIFE_SYSTEM_LAYER)
@@ -193,7 +200,20 @@ def test_action_rules_and_the_whole_list_match_their_digests():
     """行动规则与整表摘要与现行定稿一致。"""
     rules = LIFE_SYSTEM_LAYER["rules"]
     assert _digest([*rules[3:15], *rules[16:21]]) == "b13452eac7c75c64779b49b11ef0b3a15726d78ee0f270f67ad32ca03c1adc7a"
-    assert _digest(rules) == "7db369d314d5ad1c3b97c74babf2ece66c15ea8a9e6f73d3ede9f626bad55b97"
+    assert _digest(rules) == "4f242438fd01e1a0a6488d3e454774bb0d7e1ea2c2220c162a43e03eb3ee26a9"
+
+
+def test_the_palate_rule_is_appended_last_without_numbers_or_retired_words():
+    """讲胃口的第二十三条追加在原有二十二条之后（原下标都不动，个人助手规则顺延为第二十四条）；它点名环境层 palate 的
+    两张清单与人设层 tastes 的两个键，不含任何数字，也不含已删除机制的说法。"""
+    rules = LIFE_SYSTEM_LAYER["rules"]
+    palate_rule = rules[22]
+    assert rules[-1] == palate_rule and life_system_layer(True)["rules"][22:] == [palate_rule, ASSISTANT_SYSTEM_RULE]
+    for name in ("palate", "fatigued", "familiar", "tastes", "repeat_fatigue", "familiar_attachment"):
+        assert name in palate_rule, name
+    assert re.search(r"\d", palate_rule) is None
+    for retired in _RETIRED_MECHANISMS:
+        assert retired not in palate_rule, retired
 
 
 def test_wake_sentence_names_every_wake_trigger():
@@ -245,24 +265,24 @@ def test_prompt_fingerprint_is_recomputable_and_follows_the_sleep_rule(monkeypat
 
 
 def test_prompt_fingerprint_binds_only_the_life_system_layer_and_the_layer_schemas():
-    """提示指纹是只含 life 与 layer_schemas 两个键的模板的摘要，并按是否有个人助手区分 22 条与 23 条系统层。"""
+    """提示指纹是只含 life 与 layer_schemas 两个键的模板的摘要，并按是否有个人助手区分 23 条与 24 条系统层。"""
     assert life_system_layer(False) == LIFE_SYSTEM_LAYER
     with_assistant = life_system_layer(True)
-    assert with_assistant["rules"] == [*_RULES, ASSISTANT_SYSTEM_RULE] and len(with_assistant["rules"]) == 23
+    assert with_assistant["rules"] == [*_RULES, ASSISTANT_SYSTEM_RULE] and len(with_assistant["rules"]) == 24
     validate_layer(with_assistant)
     template = {"life": LIFE_SYSTEM_LAYER, "layer_schemas": LAYER_SCHEMAS}
     encoded = json.dumps(template, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
     assert life_prompt_sha256() == hashlib.sha256(encoded).hexdigest()
-    assert life_prompt_sha256() == "3c5cba6fb09d48f27d5e3d3e274c8e15a876b2d94b02bd1abd07155511421a2d"
-    assert life_prompt_sha256(True) == "e690c30e2579ff72e10930713afb9a4e0cce3084624417f16e751c9d8c326ae9"
+    assert life_prompt_sha256() == "5cf9cf428fdfcd32d23ec2bac44a20b5edfe605bec202174fcaef1d51fba7266"
+    assert life_prompt_sha256(True) == "f4b74b0a334378ee115e3134595bb380934ba4f3a882d2f78b16c3f4640b51a8"
 
 
 def test_the_life_system_layer_bytes_and_the_tool_fingerprint_are_unchanged():
     """生活决策无助手默认模式的 system 消息正文摘要与 11 工具指纹不变，启用助手模式产出独立摘要与 12 工具指纹。"""
     content = system_message()["content"]
     assert hashlib.sha256(content.encode()).hexdigest() == (
-        "f2ce4f2a0b6f22b12820d204bec1b71451470bcb0093bddd0df3b6df15b2ac45")
+        "a8c3d6358de556fa7cf900b56089cbe3b4a608d71725e7e3078f9c243c8fb5b0")
     assert hashlib.sha256(system_message(True)["content"].encode()).hexdigest() == (
-        "8835c84258254f7ab8f834e3bfd31c8a2717d3b49f8fb0ab675a57843ab54710")
+        "14782c17295c3bc01459a03e0474bfa802f9d6f1130da0defd5e17c349665129")
     assert life_tool_schema_sha256() == "2be1732fa26a3b8bc17cb1593b3aa2d8abe6b085742c5e305f415b46b80cb8eb"
     assert life_tool_schema_sha256(True) == "e5c728962b4ea4929f6740365e971b52adf1f9ca8b9910fc4c8ef040417e6003"

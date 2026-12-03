@@ -122,6 +122,12 @@ LIFE_SYSTEM_LAYER: dict[str, Any] = {
         "正文可以留空；写了就作为这次唤醒的自述，在本轮提交成功后从下一次唤醒起记在记忆层「今天」里。"
         "同一本地日内沿同一连续日会话追加交互：每次以边界工具结束唤醒后，"
         "下一次唤醒或搜索恢复时环境推进与层变化会直接作为对应工具调用的返回结果回传；跨过本地零点后重置为新日会话。",
+        "环境层的 palate 是你此刻的胃口：fatigued 列最近吃腻了的，familiar 列常吃、已经吃顺口的；"
+        "列的可以是商品、店，也可以是在地点做完能解饿的那件事，喝的也算，两张清单都可以是空的。"
+        "搜索结果和个人助手给的商品行上可能有一个 palate 短语，收货那一条和做完一顿饭的那一行末尾可能接半句，"
+        "说连着吃（喝）有些腻了或还是吃（喝）惯的老味道。"
+        "这些和饿、困一样是身体感觉，按人设层 tastes 里 repeat_fatigue 与 familiar_attachment 写的两句和你最近吃过的东西给出；"
+        "吃不吃、换不换、怎么评价这家店，仍由你自己定。",
     ],
 }
 
@@ -158,7 +164,7 @@ _OBSERVATION_LAYER_KEYS = (("memory_layer", "记忆层"), ("todo_layer", "待办
 
 
 def life_system_layer(has_assistant: bool = False) -> dict[str, Any]:
-    """@brief 按个人助手启用状态返回 22 条或追加个人助手规则后的 23 条生活系统层。"""
+    """@brief 按个人助手启用状态返回 23 条或追加个人助手规则后的 24 条生活系统层。"""
     if not has_assistant:
         return {**LIFE_SYSTEM_LAYER, "rules": list(LIFE_SYSTEM_LAYER["rules"])}
     return {**LIFE_SYSTEM_LAYER, "rules": [*LIFE_SYSTEM_LAYER["rules"], ASSISTANT_SYSTEM_RULE]}

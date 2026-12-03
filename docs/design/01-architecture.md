@@ -145,7 +145,7 @@ flowchart LR
     R --> F["记录引擎保存新分支的实际足迹"]
 ```
 
-检查点包含共同边界上的世界状态（含个人助手会话历史 `AgentState.assistant_threads`、无栈挂起载荷 `AgentState.suspended_loop` 与日会话状态 `AgentState.day_session`，结构版本 `WORLD_SCHEMA_VERSION = 19`）、全体数字人工作区及恢复所需材料。
+检查点包含共同边界上的世界状态（含个人助手会话历史 `AgentState.assistant_threads`、无栈挂起载荷 `AgentState.suspended_loop` 与日会话状态 `AgentState.day_session`，结构版本 `WORLD_SCHEMA_VERSION = 20`）、全体数字人工作区及恢复所需材料。
 记录引擎负责核验和提供这些材料，模拟引擎负责恢复外部运行实例、施加已声明的干预（反事实干预会清空全员 `suspended_loop` 与 `day_session`，保留检查点前已提交的 `assistant_threads`）并继续执行。
 假设文本和实际重新模拟得到的结果分别标明来源，新分支结果不改写原分支经历。
 完整规则见[记录引擎](05-recording-engine.md)与[模拟引擎](04-simulation-engine.md)。

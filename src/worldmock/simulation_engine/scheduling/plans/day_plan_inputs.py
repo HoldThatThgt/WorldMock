@@ -18,7 +18,6 @@ from worldmock.configuration.persona import work_schedule
 from worldmock.state.interaction.control_items import control_items
 from worldmock.simulation_engine.scheduling.plans.day_planning import SELF_REPORT_NOTE, plan_date
 from worldmock.simulation_engine.observation.wording.settled_text import (
-    EMPTY_KIT_TRACK,
     ActivityFacts,
     activity_endings,
     app_progress,
@@ -27,7 +26,6 @@ from worldmock.simulation_engine.observation.wording.settled_text import (
     pause_intervals,
     record_lines,
     tool_record,
-    track_kits,
 )
 
 @dataclass(frozen=True, slots=True)
@@ -161,7 +159,7 @@ def _result_sentences(
     context: Any, observations: Any, agent_id: int, history: _AgentHistory, window: DayWindow
 ) -> tuple[list[str], list[str]]:
     """@brief 本人已结算的公开动作结果与送达，写成 settled 句（与记忆层同一共享句式，不含身份）：下单、
-    送达，以及在回顾时段内结束的活动（按结束事件，起止含已恢复的暂停区间，开始时用掉食材包状态的带完整式食材包句）；
+    送达，以及在回顾时段内结束的活动（按结束事件，起止含已恢复的暂停区间，存着所用的食材包的带完整式食材包句）；
     失败的请求与其余工具不写。
     事件取自本次计划共用的一次读取。"""
     context = observations._layer_context(context.state.agents[agent_id], [])
@@ -188,8 +186,7 @@ def _result_sentences(
             )
     progress = history.progress
     endings = activity_endings([*progress, *environment, *outcomes])
-    facts = ActivityFacts(pause_intervals(environment), endings, app_progress(progress, {}),
-                          track_kits(environment, outcomes, EMPTY_KIT_TRACK, context.catalog.kit_states()).uses)
+    facts = ActivityFacts(pause_intervals(environment), endings, app_progress(progress, {}))
     rows.extend(
         (event.event_seq, text, event.event_id)
         for event, text in ending_lines(context, facts, lambda event: window.contains(event.occurred_at))

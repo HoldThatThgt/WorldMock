@@ -4,12 +4,12 @@
 受理时的第一条带 planned 与开始的那条内容 content（购买另带报价）；活动终结时的第二条带做过的内容 contents、
 付款后的订单或到达。contents 至多 TITLE_LIST_LIMIT 行，多出的行写成计数 contents_omitted「还有 N 条没列」；完整的
 放过列表留在结果事件的活动快照里。明细在投影时由结果事件里的活动快照和冻结目录算出，事件本身不带这些键。
-凭食材包状态的内容行，摘要后接所用食材包（docs/design/04-simulation-engine.md「出行、内容与查询」）。
+存着所用食材包的 interact 活动（快照的 kit 不为空），内容行摘要后接所用食材包（docs/design/04-simulation-engine.md
+「出行、内容与搜索」）。
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from typing import Any
 
 from worldmock.configuration.inputs.environment import EnvironmentInputs
@@ -18,24 +18,22 @@ from worldmock.recording_engine.projections.commerce.action_orders import placed
 from worldmock.simulation_engine.observation.layers.assistant_projection import assistant_details
 from worldmock.simulation_engine.observation.layers.search_projection import search_details
 from worldmock.foundation.time.readable import duration_phrase, iso_time, money_phrase, portion_phrase
-from worldmock.simulation_engine.observation.wording.settled_text import KitUse, kit_phrase
+from worldmock.simulation_engine.observation.wording.settled_text import kit_phrase
+from worldmock.state.world.activity import KitUse
 
 #: 以下载荷已经由各所属行为构造为人物可见名称与文字。
 _PASSTHROUGH_DETAILS = ("recall", "reason", "next_step", "fix", "items", "outcome", "resolved", "notes",
                         "errands")
 
 
-def public_result(result: dict[str, Any], inputs: EnvironmentInputs, kits: Mapping[str, KitUse]) -> dict[str, Any]:
-    """@brief 只给本次结果、实际公开明细和运行时区的时刻。
-
-    :param kits: 活动身份 → 所用食材包（同一次观察的 ActivityFacts.kits）；没有食材包的调用方传 {}。
-    """
+def public_result(result: dict[str, Any], inputs: EnvironmentInputs) -> dict[str, Any]:
+    """@brief 只给本次结果、实际公开明细和运行时区的时刻；所用的食材包从结果里的活动快照读。"""
     return {"occurred_at": iso_time(result["occurred_at"], inputs.config.timezone), "status": result["status"],
             "error_code": result.get("error_code"), "message": result["message"],
-            "details": _details(result, inputs, kits)}
+            "details": _details(result, inputs)}
 
 
-def _details(result: dict[str, Any], inputs: EnvironmentInputs, kits: Mapping[str, KitUse]) -> dict[str, Any]:
+def _details(result: dict[str, Any], inputs: EnvironmentInputs) -> dict[str, Any]:
     """@brief 这条动作下的订单、计划时长、做过的内容与到达由实际快照派生，系统足迹和在驿站领取的包裹不进入购买明细。
 
     进行中的第一条结果写 planned 与 content；终态（completed、cancelled、failed）结果里 interact 活动的快照写 contents
@@ -49,9 +47,9 @@ def _details(result: dict[str, Any], inputs: EnvironmentInputs, kits: Mapping[st
     if result["status"] == "in_progress":
         details["planned"] = [{"name": item["name"], "duration": duration_phrase(item["planned_duration_seconds"])}
                               for item in _activity_rows(payload)]
-        details.update(_interact_details(_activity_rows(payload), inputs, kits))
+        details.update(_interact_details(_activity_rows(payload), inputs))
     if result["status"] in ("completed", "cancelled", "failed"):
-        details.update(_done_contents(_activity_rows(payload), inputs, kits))
+        details.update(_done_contents(_activity_rows(payload), inputs))
     if payload.get("resumed"):
         details["planned"] = [{"name": item["name"], "duration": duration_phrase(item["planned_duration_seconds"])}
                               for item in payload["resumed"]]
@@ -68,8 +66,8 @@ def _details(result: dict[str, Any], inputs: EnvironmentInputs, kits: Mapping[st
     return details
 
 
-def _interact_details(activities: list[dict], inputs: EnvironmentInputs, kits: Mapping[str, KitUse]) -> dict:
-    """@brief 开始结果展示实际开始的那条内容；凭这项活动所用食材包状态的内容，摘要后接结果式食材包句。"""
+def _interact_details(activities: list[dict], inputs: EnvironmentInputs) -> dict:
+    """@brief 开始结果展示实际开始的那条内容；快照存着所用食材包时，摘要后接结果式食材包句。"""
     activity = next((row for row in activities if row.get("kind") == "interact"), None)
     if activity is None:
         return {}
@@ -77,25 +75,25 @@ def _interact_details(activities: list[dict], inputs: EnvironmentInputs, kits: M
     app = None if data["app_id"] is None else catalog.apps[data["app_id"]].name
     content = catalog.contents[data["content_id"]]
     return {"content": {"app": app, "title": content.title,
-                        "summary": _summary(content, kits.get(activity["activity_id"]), inputs),
+                        "summary": _summary(content, _snapshot_kit(activity), inputs),
                         "duration": duration_phrase(content.duration_seconds),
                         "pushed": data["pinned_by_push_id"] is not None}}
 
 
-def _done_contents(activities: list[dict], inputs: EnvironmentInputs, kits: Mapping[str, KitUse]) -> dict[str, Any]:
+def _done_contents(activities: list[dict], inputs: EnvironmentInputs) -> dict[str, Any]:
     """@brief 终态结果里这项 interact 活动放过或做过的内容：{}、{"contents": [...]}，或再带 contents_omitted。
 
     全部行按做的先后各一行 {title, summary, duration, finished}：先是快照 played 的各项（做到末尾，finished 为真）；
     快照状态不是 completed 且当前这条在这项活动里确有推进（media_position_seconds 大于 start_position_seconds）时再加
     当前这条，finished 为假。duration 是这条内容登记的全长。只写前 TITLE_LIST_LIMIT 行，没写出的行不查目录；有没写出的
     行时另写 contents_omitted「还有 N 条没列」，N 是全部行数减去写出的行数。没有 interact 活动或一行都没有时为空字典；
-    每一项 interact 活动都有内容。凭这项活动所用食材包状态的行，summary 后接结果式食材包句（_summary）。
+    每一项 interact 活动都有内容。快照存着所用食材包时，各行 summary 后接结果式食材包句（_summary）。
     """
     activity = next((row for row in activities if row.get("kind") == "interact"), None)
     if activity is None:
         return {}
     data, contents = activity["data"], inputs.catalog.contents
-    kit = kits.get(activity["activity_id"])
+    kit = _snapshot_kit(activity)
     done = [(item["content_id"], True) for item in data["played"]]
     if activity["status"] != "completed" and activity["media_position_seconds"] > data["start_position_seconds"]:
         done.append((data["content_id"], False))
@@ -108,9 +106,14 @@ def _done_contents(activities: list[dict], inputs: EnvironmentInputs, kits: Mapp
     return {"contents": rows} if omitted == 0 else {"contents": rows, "contents_omitted": f"还有 {omitted} 条没列"}
 
 
+def _snapshot_kit(activity: dict) -> KitUse | None:
+    """@brief 结果里活动快照存着的所用食材包；没有存时为 None。"""
+    return None if activity["kit"] is None else KitUse.model_validate(activity["kit"])
+
+
 def _summary(content: Any, kit: KitUse | None, inputs: EnvironmentInputs) -> str:
-    """@brief 结果明细里一行内容的摘要：这项活动用过食材包、且这条内容凭的就是那个状态时，目录摘要后接结果式食材包句。"""
-    if kit is None or content.consumes_state != kit.state:
+    """@brief 结果明细里一行内容的摘要：这项活动存着所用食材包时，目录摘要后接结果式食材包句。"""
+    if kit is None:
         return content.summary
     return content.summary + kit_phrase(kit, inputs.catalog, inputs.config.timezone, False) + "。"
 

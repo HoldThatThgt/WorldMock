@@ -441,7 +441,7 @@ class AgentSandbox:
     def _dispatch_result(self, tool_name: str, result: ActionResult, changes: dict[str, Any],
                          memories: tuple[dict[str, Any], ...]) -> ToolDispatchResult:
         """@brief 将单条动作受理结果封装为供循环层消费的 ToolDispatchResult，严禁将 activity_id 混入工具消息载荷。"""
-        pub = public_result(result.model_dump(mode="json"), self._context.inputs, {})
+        pub = public_result(result.model_dump(mode="json"), self._context.inputs)
         suspended = tool_name in (SEARCH_TOOL, ASSISTANT_TOOL)
         terminal = tool_name in BOUNDARY_TOOLS
         payload: dict[str, Any] = {"ok": True, "result": pub, "changes": changes, "events": []}
@@ -472,7 +472,7 @@ class AgentSandbox:
             self._drafts.extend((rej_draft, res_draft))
             if first_result is None:
                 first_result = res_draft
-            last_payload = public_result(result.model_dump(mode="json"), self._context.inputs, {})
+            last_payload = public_result(result.model_dump(mode="json"), self._context.inputs)
         if flows and first_result is not None:
             first_result.data[RESOURCE_FLOWS_FIELD] = flows
         return ToolDispatchResult(

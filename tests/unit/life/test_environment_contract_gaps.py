@@ -121,6 +121,42 @@ def test_relief_at_interval_end_still_bills_the_preceding_actual_discomfort(inpu
     assert result.agents[1].discomfort_pulse_hours == 0.0
 
 
+@pytest.mark.parametrize(("settled", "world", "pulse", "settled_after", "world_after"), [
+    pytest.param(0.98, 1.0, None, 0.98, 1.0, id="tired-portion-already-at-one"),
+    pytest.param(0.95, 0.99, 0.01, 0.96, 1.0, id="tired-portion-leaves-a-little-room"),
+    pytest.param(0.95, 0.85, 0.025, 0.975, 0.875, id="drink-relieved-in-the-same-second"),
+])
+def test_discomfort_pulse_never_lifts_the_world_above_one(inputs, settled, world, pulse, settled_after, world_after):
+    """同一秒先落进世界的放松需要改动可以让世界值 W 大于身体结算记录「结算后」的 S（吃腻那一笔是加）：脉冲数额按
+    max(S, W) 求，记录与世界加同一个数额，两边都不超过 1；W 不大于 S 时与只看 S 相同。构造同
+    test_relief_at_interval_end_still_bills_the_preceding_actual_discomfort：不适已持续三小时、已计费 1.0 小时、推进
+    900 秒，这一段脉冲整份是 0.025。"""
+    state = _initial_state(inputs, "discomfort")
+    now = state.current_time
+    person = state.agents[1]
+    person.body = person.body.model_copy(update={"energy_kcal": 0.0, "sleep_pressure": 0.0})
+    person.discomfort_started_at = now - 3 * 3600
+    person.discomfort_pulse_hours = 1.0
+    staged = state.model_copy(deep=True)
+    staged.current_time += 900
+    staged.agents[1].body.energy_kcal = 1800.0
+    staged.agents[1].body.relaxation_need = world
+    context = SimpleNamespace(state=state, persona_by_id=inputs.persona_by_id, config=inputs.config,
+                              bodies={1: engine_body(inputs)})
+    body = {**staged.agents[1].body.model_dump(mode="json"), "relaxation_need": settled}
+    record = EventDraft(event_type="environment_event", occurred_at=staged.current_time, agent_id=1,
+                        data={"kind": "body_settlement", "interval_start": now, "interval_end": staged.current_time,
+                              "activity_ids": [], "resource_flows": [],
+                              "body_settlement": {"before": dict(body), "after": dict(body)}})
+    result = settle_engine_rhythm(context, staged, RhythmBoundary(staged.current_time, 900, {}, [record]))
+    flows = [(flow["cause"], flow["direction"], flow["amount"]) for flow in record.data["resource_flows"]]
+    assert flows == ([] if pulse is None else [("relaxation:event", "source", pytest.approx(pulse, abs=1e-9))])
+    assert record.data["body_settlement"]["after"]["relaxation_need"] == pytest.approx(settled_after, abs=1e-9)
+    assert result.agents[1].body.relaxation_need == pytest.approx(world_after, abs=1e-9)
+    assert result.agents[1].body.relaxation_need <= 1.0
+    assert record.data["body_settlement"]["after"]["relaxation_need"] <= 1.0
+
+
 def engine_body(inputs):
     from worldmock.simulation_engine.body.body_config import assemble_body_config
 

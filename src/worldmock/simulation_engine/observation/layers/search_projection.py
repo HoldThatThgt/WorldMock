@@ -7,6 +7,7 @@ from typing import Any
 
 from worldmock.configuration.inputs.environment import EnvironmentInputs
 from worldmock.foundation.time.readable import money_phrase
+from worldmock.state.observation.labels import PALATE_ROW_PHRASES, palate_words
 from worldmock.state.world.kinds import ROUTE_NAMES
 
 SCOPED = "只列经这个 app 能买的"
@@ -44,15 +45,14 @@ def search_details(snapshot: Mapping[str, Any], inputs: EnvironmentInputs) -> di
 
 
 def public_goods_row(row: Mapping[str, Any]) -> dict[str, Any]:
-    """@brief 投影单件搜索或助手推荐商品的路线、商铺评分、费用、期望时刻与可买原因，不含内部身份。"""
+    """@brief 投影单件搜索或助手推荐商品的胃口短语、路线、商铺评分、费用、期望时刻与可买原因，不含内部身份。"""
     store = row.get("store")
     available = bool(row.get("available"))
     fee_fen = row.get("delivery_fee_fen")
-    item: dict[str, Any] = {
-        "product": row["name"],
-        "route": ROUTE_NAMES.get(row.get("fulfillment")),
-        "store": store,
-    }
+    item: dict[str, Any] = {"product": row["name"]}
+    if row["palate"] is not None:
+        item["palate"] = palate_words(PALATE_ROW_PHRASES[row["palate"]], row["category"])
+    item.update({"route": ROUTE_NAMES.get(row.get("fulfillment")), "store": store})
     if store is not None:
         item["rating"] = row["rating"]
     item.update({

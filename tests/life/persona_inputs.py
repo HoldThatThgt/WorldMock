@@ -16,8 +16,8 @@ REQUIRED_PERSONA_FIELDS = (
     "situation", "situation.busy_this_week", "situation.cares_about", "relationships",
     "relationships.0.name_or_appellation", "relationships.0.role", "relationships.0.intimacy",
     "relationships.0.channels", "habits", "habits.0.trigger", "habits.0.response", "habits.0.time_window",
-    "tastes", "tastes.content_genres", "tastes.food_preferences", "tastes.media", "body", "body.mass_kg",
-    "body.initial_energy_kcal", "body.initial_sleep_debt_hours",
+    "tastes", "tastes.content_genres", "tastes.food_preferences", "tastes.media", "tastes.repeat_fatigue",
+    "tastes.familiar_attachment", "body", "body.mass_kg", "body.initial_energy_kcal", "body.initial_sleep_debt_hours",
 )
 
 

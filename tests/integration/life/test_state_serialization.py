@@ -13,8 +13,8 @@ from worldmock.foundation.serialization import canonical_json
 from worldmock.recording_engine.storage.store import FootprintStore
 from worldmock.state.planning.errands import ErrandState
 from worldmock.state.world.world import WORLD_SCHEMA_VERSION, WorldState
-from worldmock.state.world.activity import ActivityState
-from worldmock.state.world.agent import AgentState, BodyState
+from worldmock.state.world.activity import ActivityState, KitUse
+from worldmock.state.world.agent import AgentState, BodyState, TasteRow, TasteTable
 
 
 def _world_state() -> WorldState:
@@ -162,25 +162,92 @@ def test_readonly_commit_is_identical_across_python_hash_seeds(tmp_path: Path) -
     assert _set_arrays(json.loads(first_payload)) == _set_arrays(state)
 
 
-def test_world_state_schema_is_eighteen_and_the_previous_version_is_refused() -> None:
-    """世界状态结构版本是 19；结构号 18 及更旧的世界状态由严格字面量拒绝，不迁移、不读取。"""
+def test_world_state_schema_is_twenty_and_the_previous_version_is_refused() -> None:
+    """世界状态结构版本是 20；结构号 19 及更旧的世界状态由严格字面量拒绝，不迁移、不读取。"""
     import pytest
     from pydantic import ValidationError
 
-    assert WORLD_SCHEMA_VERSION == 19
+    assert WORLD_SCHEMA_VERSION == 20
     payload = _world_state().model_dump(mode="json")
     payload["weather_by_date"] = {"2026-01-05": {"test-city": "sunny"}}
     payload["agents"]["1"]["lodging_stays"] = {"hotel-1": 1767672000}
     validated = WorldState.model_validate(payload)
-    assert validated.schema_version == 19
+    assert validated.schema_version == 20
     assert validated.weather_by_date == {"2026-01-05": {"test-city": "sunny"}}
     assert validated.agents[1].lodging_stays == {"hotel-1": 1767672000}
-    for retired in (18, 17, 16, "19", None):
+    for retired in (19, 18, 17, "20", None):
         with pytest.raises(ValidationError, match="schema_version"):
             WorldState.model_validate({**payload, "schema_version": retired})
     missing = {key: value for key, value in payload.items() if key != "schema_version"}
     with pytest.raises(ValidationError, match="schema_version"):
         WorldState.model_validate(missing)
+
+
+def _tasted_world() -> WorldState:
+    """人物的口味表三类行各一（存量是非整齐浮点）、食材包重置记录一条；两项 interact 活动所用的食材包一为收到的商品、
+    一为家里原有的食材。"""
+    state = _world_state()
+    table = TasteTable(
+        goods={"beef-noodles": TasteRow(fatigue_stock=0.1 + 0.2, habit_stock=1.4 * 2 ** (-1 / 3),
+                                        last_eaten_at=5)},
+        contents={"home-breakfast": TasteRow(fatigue_stock=2.2 * 2 ** (-2 / 3), habit_stock=0.15, last_eaten_at=3)},
+        stores={"noodle-1": TasteRow(fatigue_stock=0.7, habit_stock=0.1 + 0.05, last_eaten_at=5)})
+    state.agents[1] = state.agents[1].model_copy(update={
+        "taste_table": table, "kit_resets": {"groceries": KitUse(goods_id="playing-cards", received_at=2)}})
+    payload = state.model_dump(mode="json")
+    received = {**payload["activities"][0], "activity_id": "activity-kit",
+                "kit": {"goods_id": "playing-cards", "received_at": 2}}
+    at_home = {**payload["activities"][0], "activity_id": "activity-home", "status": "paused",
+               "kit": {"goods_id": None, "received_at": None}}
+    return WorldState.model_validate({**payload, "activities": [received, at_home]})
+
+
+def test_taste_table_and_kit_records_round_trip_through_json_with_a_byte_stable_encoding(tmp_path: Path) -> None:
+    """口味表、食材包重置记录与活动所用的食材包随世界状态往返（docs/design/09-io-formats.md「世界、人物与活动」）：
+    经规范 JSON 与 WorldState.model_validate 往返后模型相等、第二次转储与第一次逐字节相同，浮点存量逐位相同；经存储
+    提交与重开后也相同。"""
+    state = _tasted_world()
+    payload = state.model_dump(mode="json")
+    assert payload["agents"]["1"]["taste_table"]["goods"]["beef-noodles"]["fatigue_stock"] == 0.30000000000000004
+    assert payload["agents"]["1"]["kit_resets"] == {"groceries": {"goods_id": "playing-cards", "received_at": 2}}
+    assert [row["kit"] for row in payload["activities"]] == [
+        {"goods_id": "playing-cards", "received_at": 2}, {"goods_id": None, "received_at": None}]
+    encoded = canonical_json(payload)
+    restored = WorldState.model_validate(json.loads(encoded))
+    assert restored == state
+    assert canonical_json(restored.model_dump(mode="json")) == encoded
+    restored_row = restored.agents[1].taste_table.goods["beef-noodles"]
+    assert restored_row.fatigue_stock.hex() == (0.1 + 0.2).hex()
+    assert restored.activities["activity-kit"].kit == KitUse(goods_id="playing-cards", received_at=2)
+    assert restored.activities["activity-home"].kit == KitUse(goods_id=None, received_at=None)
+    store = FootprintStore.create(tmp_path / "run", {"run_id": "run-1", "agent_ids": [1]}, payload)
+    store.close()
+    reopened = FootprintStore(tmp_path / "run")
+    try:
+        assert canonical_json(WorldState.model_validate(reopened.state).model_dump(mode="json")) == encoded
+    finally:
+        reopened.close()
+
+
+def test_taste_table_refuses_impossible_rows() -> None:
+    """口味表的存量为负或非有限、时刻为负、行或表带未知字段时，WorldState.model_validate 拒绝。"""
+    import pytest
+    from pydantic import ValidationError
+
+    payload = _tasted_world().model_dump(mode="json")
+    assert WorldState.model_validate(payload).agents[1].taste_table.goods
+    for kind, change in (("goods", {"fatigue_stock": -0.1}), ("contents", {"habit_stock": float("nan")}),
+                         ("stores", {"last_eaten_at": -1}), ("goods", {"eaten_by": "agent:1"})):
+        broken = json.loads(json.dumps(payload))
+        rows = broken["agents"]["1"]["taste_table"][kind]
+        key = next(iter(rows))
+        rows[key] = {**rows[key], **change}
+        with pytest.raises(ValidationError):
+            WorldState.model_validate(broken)
+    broken = json.loads(json.dumps(payload))
+    broken["agents"]["1"]["taste_table"]["apps"] = {}
+    with pytest.raises(ValidationError):
+        WorldState.model_validate(broken)
 
 
 def test_day_session_round_trips_through_world_state_and_store(tmp_path: Path) -> None:

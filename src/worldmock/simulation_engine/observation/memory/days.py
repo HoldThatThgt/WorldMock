@@ -15,11 +15,11 @@ from zoneinfo import ZoneInfo
 
 from worldmock.configuration.inputs.environment import EnvironmentInputs
 from worldmock.configuration.persona.work_schedule import DAY_REST, DAY_WORK, WEEKDAY_NAMES, shift_on
+from worldmock.exchange_engine.definitions.types import FOOD_GOODS_CATEGORIES
 from worldmock.foundation.errors import IntegrityError
 from worldmock.foundation.time.readable import local_date
 from worldmock.recording_engine.storage.store import FootprintStore
 from worldmock.simulation_engine.observation.memory.categories import (
-    FOOD_GOODS_CATEGORIES,
     activity_category,
     memory_book,
     purchase_goods,
@@ -29,7 +29,6 @@ from worldmock.simulation_engine.observation.memory.entries import (
     AgentEvents,
     TodayEntry,
     WakeupCommit,
-    activity_facts,
     agent_events,
     build_closing_entry,
     build_entry,
@@ -172,7 +171,7 @@ def published_today(inputs: EnvironmentInputs, store: FootprintStore, agent_id: 
     P = max(C ≤ cutoff 的最后一次唤醒的 C，B_today)。
     """
     book = memory_book(store, inputs, agent_id)
-    cached = agent_events(store, agent_id, inputs.catalog.kit_states())
+    cached = agent_events(store, agent_id)
     today = local_date(moment, inputs.config.timezone)
     bound = _bound(store, cached, today, inputs.config.timezone, moment)
     commits = [commit for commit in wakeup_commits(store, cached, cutoff, book.timezone) if commit.commit <= cutoff]
@@ -192,7 +191,7 @@ def past_day_entries(inputs: EnvironmentInputs, store: FootprintStore, agent_id:
     if now < day_window(following, zone).start:
         logging.error("Day entries requested before the day ended")
         raise IntegrityError("Day entries requested before the day ended")
-    cached = agent_events(store, agent_id, inputs.catalog.kit_states())
+    cached = agent_events(store, agent_id)
     bound = _bound(store, cached, day, zone, now)
     upper = _bound(store, cached, following, zone, now)
     own = [commit for commit in wakeup_commits(store, cached, upper, zone) if commit.local_date == day]
@@ -231,26 +230,25 @@ def _wakeup_entries(store: FootprintStore, cached: AgentEvents, commits: list[Wa
 def count_lines(context: LayerContext, first_day: str, last_day: str) -> dict[str, tuple[str, ...]]:
     """@brief 月、年回顾的次数统计：闭区间 [first_day, last_day] 内（按归日）各类的「〈名称〉 N 次」行，键是中文类别名。
 
-    饮食类是本人收到的 meal、snack、drink 商品各计一次，以及区间内结束、用了收到的食材包的本人活动所用的食材包各计一次
-    （食材包按做饭计，收货不另计）；工作类、生活类是区间内结束、终态为完成或人物收尾、判给这一类的本人活动按短名各计一次
-    （失败的与运行截止截断的不计）。活动的快照取最后一份，类别按快照与开始结果推导，不读世界状态。
+    饮食类是本人收到的 meal、snack、drink 商品各计一次，以及区间内结束、活动里存着的所用食材包是收到的商品时按那件
+    商品各计一次（食材包按做饭计，收货不另计）；工作类、生活类是区间内结束、终态为完成或人物收尾、判给这一类的本人活动
+    按短名各计一次（失败的与运行截止截断的不计）。活动的快照取最后一份，所用食材包与类别按快照与开始结果推导，不读世界
+    状态。
     """
     store, zone, catalog = context.engine.store, context.config.timezone, context.catalog
-    cached = agent_events(store, context.agent_id, catalog.kit_states())
+    cached = agent_events(store, context.agent_id)
     book = memory_book(store, context.inputs, context.agent_id)
     tallies: dict[str, dict[str, list[int]]] = {category: {} for category in MEMORY_CATEGORIES}
     for event in cached.events["environment_event"]:
         if (event.data.get("kind") == "goods_received" and event.data["category"] in FOOD_GOODS_CATEGORIES
                 and first_day <= local_date(event.occurred_at, zone) <= last_day):
             _tally(tallies[_FOOD], catalog.goods[event.data["goods_id"]].name, event.event_seq)
-    kits = activity_facts(cached).kits
     for activity_id, ending in cached.endings.items():
         if not first_day <= local_date(ending.occurred_at, zone) <= last_day:
             continue
-        use = kits.get(activity_id)
-        if use is not None and use.goods_id is not None:
-            _tally(tallies[_FOOD], catalog.goods[use.goods_id].name, ending.event_seq)
         activity = cached.snapshots[activity_id][-1][1]
+        if activity.kit is not None and activity.kit.goods_id is not None:
+            _tally(tallies[_FOOD], catalog.goods[activity.kit.goods_id].name, ending.event_seq)
         if activity.status not in _COUNTED_STATUSES:
             continue
         start = cached.first_results[activity.origin_action_id]

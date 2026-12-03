@@ -2,7 +2,7 @@
 
 
 from __future__ import annotations
-from worldmock.foundation.models import StrictModel
+from worldmock.foundation.models import FrozenModel, StrictModel
 from typing import Any, Literal
 from pydantic import Field, field_serializer, field_validator, model_validator
 from worldmock.state.planning.errands import ErrandState
@@ -11,6 +11,7 @@ from worldmock.state.planning.schedule import DayPlan
 from worldmock.state.decisions.assistant_thread import AssistantThreadState
 from worldmock.state.decisions.day_session import DaySessionState
 from worldmock.state.decisions.suspended import SuspendedLoopState
+from worldmock.state.world.activity import KitUse
 from worldmock.state.world.kinds import SessionKind, SessionStatus
 from worldmock.state.logging import _LOGGER
 
@@ -44,6 +45,29 @@ class ContentProgress(StrictModel):
     position_seconds: float = Field(ge=0)
     completed_rounds: int = Field(ge=0)
     last_consumed_at: int = Field(ge=0)
+
+
+class TasteRow(FrozenModel):
+    """@brief 口味表的一行：上次进食那一秒吃下之后的厌倦存量与习惯存量，以及上次进食时刻。"""
+
+    #: 厌倦存量（上次进食那一秒吃下之后）。
+    fatigue_stock: float = Field(ge=0, allow_inf_nan=False)
+    #: 习惯存量（上次进食那一秒吃下之后），不低于 0。
+    habit_stock: float = Field(ge=0, allow_inf_nan=False)
+    #: 上次进食时刻（UTC 纪元秒）。
+    last_eaten_at: int = Field(ge=0)
+
+
+class TasteTable(FrozenModel):
+    """@brief 口味表：吃过的每样商品、做过的每件没用食材包的供餐的事、买过吃食的每家店各一行；
+    行只增不删，没有行就是尚未尝过（docs/design/02-exchange-engine.md「吃腻与吃顺口」）。"""
+
+    #: 商品行：键是商品身份（收到的食品、零食、饮料，以及做饭用掉的食材包）。
+    goods: dict[str, TasteRow] = Field(default_factory=dict)
+    #: 供餐的事那一行：键是做完的那条地点内容的身份（系列是供餐的那一集）。
+    contents: dict[str, TasteRow] = Field(default_factory=dict)
+    #: 商铺行：键是实际卖出商铺的地点身份（到店与外卖）。
+    stores: dict[str, TasteRow] = Field(default_factory=dict)
 
 
 
@@ -162,6 +186,10 @@ class AgentState(StrictModel):
     navigation_foreground: NavigationForeground | None = None
     #: 商业住宿地点当前有效退房纪元秒（location_id -> checkout_epoch）。
     lodging_stays: dict[str, int] = Field(default_factory=dict)
+    #: 各食材包状态最近一次被商品重置：食材包状态名 -> 那件商品与收到时刻；从没被商品重置过的状态没有条目。
+    kit_resets: dict[str, KitUse] = Field(default_factory=dict)
+    #: 口味表（docs/design/09-io-formats.md「世界、人物与活动」）。
+    taste_table: TasteTable = Field(default_factory=TasteTable)
 
     @field_validator("lodging_stays", mode="before")
     @classmethod
@@ -205,6 +233,14 @@ class AgentState(StrictModel):
                     thread.app_id,
                 )
                 raise ValueError("assistant_threads key must match thread.app_id")
+        return self
+
+    @model_validator(mode="after")
+    def validate_kit_resets(self) -> "AgentState":
+        """@brief 食材包重置记录只记被商品重置的状态：每一条都写着那件商品与收到时刻。"""
+        if any(kit.goods_id is None for kit in self.kit_resets.values()):
+            _LOGGER.error("Agent %d kit_resets entry has no resetting goods", self.agent_id)
+            raise ValueError("kit_resets entries must name the resetting goods")
         return self
 
     @field_serializer("plan_submitted_dates", "callback_once_keys", when_used="json")

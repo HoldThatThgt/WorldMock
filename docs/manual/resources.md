@@ -37,7 +37,7 @@ flowchart LR
 | JSONL 结构 | 每行恰是一个完整 JSON 对象；禁止空行、纯空白行、跨行 JSON 或 `NaN`、`Infinity` |
 | 主键与引用数组 | 行与行按主键升序无重复；`app_ids`、`city_ids`、`location_kinds`、`store_kinds`、`travel_method_ids`、`reset_on_goods`、`gain_on_goods` 等数组按 ASCII 字符串升序无重复 |
 | 省略优于 `null` | 除了 `Location.branch_label`、`Content.series`、`SummarySource.url`、`SummarySource.notice` 四个明确允许 `null` 的字段外，不声明某项可选功能就直接省略该键（或按字段要求填布尔值或空数组）；写 `null` 会触发 `ENVIRONMENT_KIND_INVALID` |
-| 规则与格式版本 | `manifest.json` 的 `format_version` 与 `rules_version` 均写 `8` |
+| 规则与格式版本 | `manifest.json` 的 `format_version` 写 `8`，`rules_version` 写 `9` |
 
 字段完整定义与加载校验顺序见[资源引擎](../design/03-resource-engine.md)。
 
@@ -470,7 +470,7 @@ flowchart LR
     {"path": "travel-method.jsonl", "sha256": "ef3ed0fd547b63c2a668f04a513dd8c4c734266384aca3063413e05e49ce397c", "size_bytes": 415}
   ],
   "format_version": 8,
-  "rules_version": 8
+  "rules_version": 9
 }
 ```
 
@@ -492,7 +492,7 @@ worldmock validate --environment D:/datasets/my-world
 
 | 报错或警告码 | 说明哪里出了问题 | 怎么改 |
 | --- | --- | --- |
-| `RULES_VERSION_MISMATCH` | 清单的 `rules_version` 不是 `8` | 把 `manifest.json` 的 `format_version` 和 `rules_version` 都改成 `8`，按当前格式修正目录并刷新清单 |
+| `RULES_VERSION_MISMATCH` | 清单的 `rules_version` 不是 `9` | 把 `manifest.json` 的 `rules_version` 改成 `9`（`format_version` 仍写 `8`），按当前格式修正目录并刷新清单 |
 | `ENVIRONMENT_STALE_FILE` | 环境根目录（如残留旧式 `persona.toml`）、`personas/` 子目录或 `catalog/` 里出现了约定以外的文件、目录或链接 | 删除详情路径里指出的多余文件、`persona.toml` 或非 `.toml` 杂项 |
 | `ENVIRONMENT_FILE_UNLISTED` | `manifest.json` 漏记了必需文件，或目录里多放了可选文件却没进清单 | 运行 `refresh_manifest_identity` 重新写入清单文件表 |
 | `ENVIRONMENT_IDENTITY_MISMATCH` | 实际文件字节大小或 SHA-256 与清单不一致，或存在符号链接 | 确认没有链接后重新运行 `refresh_manifest_identity` |

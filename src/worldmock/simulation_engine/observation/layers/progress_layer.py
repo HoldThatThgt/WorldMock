@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -36,7 +35,7 @@ from worldmock.simulation_engine.observation.layers.result_projection import pub
 from worldmock.simulation_engine.observation.memory.days import day_bound
 from worldmock.simulation_engine.observation.memory.entries import AgentEvents, agent_events, wakeup_commits
 from worldmock.recording_engine.projections.activities.session_bounds import session_lower
-from worldmock.simulation_engine.observation.wording.settled_text import KitUse, receipt_fields, record_lines
+from worldmock.simulation_engine.observation.wording.settled_text import receipt_fields, receipt_palate, record_lines
 from worldmock.simulation_engine.observation.targets.tool_layer import LayerContext
 
 #: 订单仍在途的状态（相关记录受保护）。
@@ -85,20 +84,18 @@ def session_bound(store: FootprintStore, state: WorldState, agent_id: int) -> tu
     return session.started_at, session_lower(store, state, session)
 
 
-def progress_view(context: LayerContext, store: FootprintStore, published: int,
-                  kits: Mapping[str, KitUse]) -> ProgressView:
+def progress_view(context: LayerContext, store: FootprintStore, published: int) -> ProgressView:
     """@brief 进度层 JSON 与私有浓缩元数据及真实来源事件身份。
 
     :param published: 已发布界 P_k（memory_view 求出）：送达、到站与办成只写序号大于它的。
-    :param kits: 同一次观察的 ActivityFacts.kits：带入记录的结果投影（public_result）写食材包句。
     """
     stay = session_bound(store, context.state, context.agent_id)
-    cached = agent_events(store, context.agent_id, context.catalog.kit_states())
+    cached = agent_events(store, context.agent_id)
     previous = _previous_decision(store, cached, context.agent_id, context.config.timezone)
     now, zone = context.state.current_time, context.config.timezone
     day = day_bound(store, local_date(now, zone), zone, now)
     notice_after = max(0 if previous is None else previous.observation_seq, day)
-    records = sorted([*_carried_records(context, store, stay, kits),
+    records = sorted([*_carried_records(context, store, stay),
                       *_world_records(context, store, (published, notice_after)),
                       *_plan_reminders(context, None if previous is None else previous.decided_at)],
                      key=lambda item: item.key)
@@ -111,13 +108,13 @@ def progress_view(context: LayerContext, store: FootprintStore, published: int,
                         event_ids=list(dict.fromkeys(event.event_id for item in records for event in item.sources)))
 
 
-def tool_call_record(context: LayerContext, request: Event, result: Event, kits: Mapping[str, KitUse]) -> dict:
-    """@brief tool_call 记录：请求时刻、工具、请求原文与 result；result 是给定结果的公开投影，kits 是同一次观察的
-    ActivityFacts.kits。"""
+def tool_call_record(context: LayerContext, request: Event, result: Event) -> dict:
+    """@brief tool_call 记录：请求时刻、工具、请求原文与 result；result 是给定结果的公开投影（所用食材包读结果里的活动
+    快照）。"""
     data = request.data
     return {"occurred_at": iso_time(request.occurred_at, context.config.timezone), "type": "tool_call",
             "tool": data["tool_name"], "arguments": data["request"],
-            "result": public_result(result.data, context.inputs, kits)}
+            "result": public_result(result.data, context.inputs)}
 
 
 def _previous_decision(store: FootprintStore, cached: AgentEvents, agent_id: int,
@@ -141,10 +138,9 @@ def _event_key(occurred_at: int, sources: list[Event]) -> tuple:
     return (occurred_at, 1, 0, 0, min(event.event_seq for event in sources))
 
 
-def _carried_records(context: LayerContext, store: FootprintStore, stay: tuple[int, int],
-                     kits: Mapping[str, KitUse]) -> list[_Record]:
-    """@brief 全部带入记录：每项带入活动一条；kits 交给结果投影。"""
-    return [_carried_record(context, store, activity, kits) for activity in _carried_activities(context, store, stay)]
+def _carried_records(context: LayerContext, store: FootprintStore, stay: tuple[int, int]) -> list[_Record]:
+    """@brief 全部带入记录：每项带入活动一条。"""
+    return [_carried_record(context, store, activity) for activity in _carried_activities(context, store, stay)]
 
 
 def _carried_activities(context: LayerContext, store: FootprintStore, stay: tuple[int, int]) -> list[ActivityState]:
@@ -166,14 +162,13 @@ def _finished_searches(context: LayerContext, store: FootprintStore, stay: tuple
             > lower]
 
 
-def _carried_record(context: LayerContext, store: FootprintStore, activity: ActivityState,
-                    kits: Mapping[str, KitUse]) -> _Record:
+def _carried_record(context: LayerContext, store: FootprintStore, activity: ActivityState) -> _Record:
     """@brief 一项带入活动的 tool_call 记录：请求与第一条结果按事件身份读出，结果取最新的一条（结束了就是终态结果）。"""
     request = store.read_event(activity.origin_request_event_id)
     own = [store.read_event(activity.data["accepted_event_id"])]
     if activity.ended_at is not None:
         own.append(_terminal_result(store, activity, own[0]))
-    return _call_record(tool_call_record(context, request, own[-1], kits), request, own)
+    return _call_record(tool_call_record(context, request, own[-1]), request, own)
 
 
 def _terminal_result(store: FootprintStore, activity: ActivityState, first: Event) -> Event:
@@ -226,7 +221,7 @@ def _world_records(context: LayerContext, store: FootprintStore, bounds: tuple[i
                 records.append(_errand_record(context, event))
             elif "quality" in event.data:
                 record = {"occurred_at": iso_time(event.occurred_at, context.config.timezone), "type": "receipt",
-                          **receipt_fields(context.catalog, event.data)}
+                          **receipt_fields(context.catalog, event.data), **receipt_palate(event.data)}
                 records.append(_Record(record, (event,), _event_key(event.occurred_at, [event]),
                                        (event.data["order_id"],)))
         elif kind in NOTICE_EVENT_KINDS and event.event_seq > notices_after:

@@ -48,7 +48,7 @@ def _search_places_req(keywords, *, kind=None, open_only=False, limit=50, offset
 
 
 def _tail_catalog_environment(tmp_path):
-    """构造超过 100 项商品的环境副本，目标商品按单价排序落在第 100 名之后（远超 20）。"""
+    """构造超过 100 项商品的环境副本：115 件常规饮品加一件长尾限定洛神花茶。"""
     root = copy_environment(tmp_path / "tail-catalog")
     rows = catalog_rows(root, "merchant-catalog.jsonl")
     for idx in range(1, 116):
@@ -81,21 +81,20 @@ def _closed_cafe_environment(tmp_path, folder: str = "closed-cafe"):
     return root
 
 
-def test_tail_recall_over_hundred_goods_and_place_filtering(engine_factory, tmp_path):
-    """超过 100 项商品时目标排在后 20 名之外：分页可翻遍全部目录，关键词加报价核对精准召回，地点按距离与营业筛选。"""
+def test_paging_recalls_every_goods_over_hundred_and_place_filtering(engine_factory, tmp_path):
+    """超过 100 项商品时按 limit 50 翻三页：各页并起来恰好是全部候选、没有重复；关键词加单价上限精准召回，地点按距离与营业筛选。断言与候选次序无关。"""
     root = _tail_catalog_environment(tmp_path)
     engine = engine_factory(environment_root=root)
     _, started = act(engine, "tail", search_world("找洛神花茶"))
     assert started.status == "in_progress", started.error_code
     advance_next(engine)
     [(task, catalog)] = engine.due_searches()
-    all_page1 = catalog.search_goods(_search_goods_req(["常规", "花茶"], limit=50, offset=0))
-    all_page2 = catalog.search_goods(_search_goods_req(["常规", "花茶"], limit=50, offset=50))
-    all_page3 = catalog.search_goods(_search_goods_req(["常规", "花茶"], limit=50, offset=100))
-    assert all_page1["total"] > 100
-    assert all(row["goods_id"] != "tail-hibiscus-tea" for row in all_page1["items"][:20])
-    combined_ids = [row["goods_id"] for page in (all_page1, all_page2, all_page3) for row in page["items"]]
-    assert combined_ids.index("tail-hibiscus-tea") >= 100
+    pages = [catalog.search_goods(_search_goods_req(["常规", "花茶"], limit=50, offset=offset)) for offset in (0, 50, 100)]
+    combined_ids = [row["goods_id"] for page in pages for row in page["items"]]
+    assert pages[0]["total"] > 100
+    assert len(combined_ids) == len(set(combined_ids)) == pages[0]["total"]
+    assert {f"filler-{idx:03d}" for idx in range(1, 116)} | {"tail-hibiscus-tea"} <= set(combined_ids)
+    assert pages[2]["has_more"] is False
 
     targeted = catalog.search_goods(_search_goods_req(["洛神花茶"], max_price_yuan=90.0, open_only=True))
     assert [row["goods_id"] for row in targeted["items"]] == ["tail-hibiscus-tea"]
@@ -293,7 +292,7 @@ def test_app_use_attribution_covers_prefer_lock_majority_tie_break_and_empty_dra
     ) == expected_app
     pub = public_result({"occurred_at": unavail_done.ended_at, "status": "completed", "message": "ok",
                          "data": {"activity": unavail_done.model_dump(mode="json")}},
-                        unavailable_engine.context.inputs, {})
+                        unavailable_engine.context.inputs)
     assert pub["details"]["search"] == unavail_proj
 
 

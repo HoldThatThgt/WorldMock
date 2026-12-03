@@ -89,19 +89,19 @@ def _fixed_context_window(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_hidden_mode_preserves_zero_intrusion_across_prompt_tools_identity_and_digest(engine_factory) -> None:
-    """@brief 未配置个人助手的环境保持 11 工具、22 条系统规则、无 assistant_apps、双阶段模型身份与原版日回顾提示词。"""
+    """@brief 未配置个人助手的环境保持 11 工具、23 条系统规则、无 assistant_apps、双阶段模型身份与原版日回顾提示词。"""
     frozen = inputs(ENVIRONMENT_ROOT)
     assert frozen.catalog.assistant_app_ids == ()
 
-    # 系统层 22 条规则、不含 ask_assistant 规则句，且隐藏模式指纹恒定。
+    # 系统层 23 条规则、不含 ask_assistant 规则句，且隐藏模式指纹恒定。
     sys_msg = system_message(False)
     assert sys_msg == system_message()
     assert sys_msg["content"] == render_layer_json(LIFE_SYSTEM_LAYER)
     rules = json.loads(sys_msg["content"])["rules"]
-    assert len(rules) == 22
+    assert len(rules) == 23
     assert ASSISTANT_SYSTEM_RULE not in rules
     assert ASSISTANT_TOOL not in sys_msg["content"]
-    assert life_prompt_sha256(False) == "3c5cba6fb09d48f27d5e3d3e274c8e15a876b2d94b02bd1abd07155511421a2d"
+    assert life_prompt_sha256(False) == "5cf9cf428fdfcd32d23ec2bac44a20b5edfe605bec202174fcaef1d51fba7266"
 
     # 模型身份只含 action 与 search 两个阶段指纹，不含 assistant。
     mi = model_identity(frozen.config, frozen.model_metadata)
@@ -194,7 +194,7 @@ def test_enabled_mode_model_identity_and_three_tier_assistant_routing(tmp_path: 
 async def test_enabled_mode_callable_index_subsession_resume_progress_carryover_and_memory(
     engine_factory, monkeypatch,
 ) -> None:
-    """@brief 验证 12 工具与第 23 条规则、callable_index 轮次演进、子会话工具/Fact Guard、同唤醒恢复、进度层继承与记忆融合。"""
+    """@brief 验证 12 工具与第 24 条规则、callable_index 轮次演进、子会话工具/Fact Guard、同唤醒恢复、进度层继承与记忆融合。"""
     import worldmock.simulation_engine.activities.assistant.assistant_activity as asst_act_mod
 
     seen_durations: dict[str, int] = {}
@@ -214,9 +214,9 @@ async def test_enabled_mode_callable_index_subsession_resume_progress_carryover_
     stage_day_plan(engine, agent_id=2, submitted=True)
     frozen = engine.context.inputs
 
-    # 核对启用模式系统消息含 23 条规则，末尾为 ASSISTANT_SYSTEM_RULE；工具面共 12 个且 ask_assistant 紧随 search_world。
+    # 核对启用模式系统消息含 24 条规则，末尾为 ASSISTANT_SYSTEM_RULE；工具面共 12 个且 ask_assistant 紧随 search_world。
     enabled_sys = json.loads(system_message(True)["content"])
-    assert len(enabled_sys["rules"]) == 23 and enabled_sys["rules"][-1] == ASSISTANT_SYSTEM_RULE
+    assert len(enabled_sys["rules"]) == 24 and enabled_sys["rules"][-1] == ASSISTANT_SYSTEM_RULE
     full_order = list(_FULL_MODELS)
     assert len(full_order) == 12
     assert full_order.index(ASSISTANT_TOOL) == full_order.index(SEARCH_TOOL) + 1

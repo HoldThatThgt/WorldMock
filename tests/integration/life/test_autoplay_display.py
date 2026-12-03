@@ -296,7 +296,7 @@ def test_ended_app_use_lists_three_contents_and_says_how_many_are_left_out(engin
                   if row.action_id == action_identity("watch") and row.data["status"] != "in_progress"]
     rows = [{"title": _episode(number), "summary": f"{_episode(number)}的测试用合成摘要。", "duration": "约 7 分钟",
              "finished": True} for number in (1, 2, 3)]
-    assert public_result(terminal.data, engine.context.inputs, {})["details"] == {
+    assert public_result(terminal.data, engine.context.inputs)["details"] == {
         "contents": rows, "contents_omitted": "还有 2 条没列"}
     assert terminal.data["status"] == ("cancelled" if how == "concluded" else "completed")
     assert [item["content_id"] for item in terminal.data["activity"]["data"]["played"]] == [

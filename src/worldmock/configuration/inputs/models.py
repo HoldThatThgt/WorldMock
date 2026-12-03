@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import AfterValidator, ConfigDict, Field, field_validator, model_validator
 
+from worldmock.exchange_engine.definitions.types import ReliefLevel
 from worldmock.foundation.models import DeepFrozenModel
 
 _LOGGER = logging.getLogger(__name__)
@@ -142,11 +143,16 @@ class HabitDeclaration(InputModel):
 
 
 class Tastes(InputModel):
-    """@brief 人物卡片的口味：内容题材、饮食喜好、常用媒介，三个数组都可以为空。"""
+    """@brief 人物卡片的口味：内容题材、饮食喜好、常用媒介三个数组（都可以为空），以及重样厌倦度与熟店依恋度
+    两个四档档位（必填，没有缺省值）。"""
 
     content_genres: Array[NonBlankText] = Field(max_length=6)
     food_preferences: Array[NonBlankText] = Field(max_length=6)
     media: Array[NonBlankText] = Field(max_length=4)
+    #: 重样厌倦度：同一样东西吃多了多快觉得腻；每档的数值见 docs/design/02-exchange-engine.md「吃腻与吃顺口」。
+    repeat_fatigue: ReliefLevel
+    #: 熟店依恋度：同一样东西多快吃成常吃顺口的；每档的数值见同一节。
+    familiar_attachment: ReliefLevel
 
 
 class PersonaConfig(InputModel):
@@ -155,7 +161,7 @@ class PersonaConfig(InputModel):
     卡片字段没有缺省值；下班、到家两个时段不写表示没有固定时刻。时段之间不做任何先后或重叠检查。
     """
 
-    schema_version: Literal[3]
+    schema_version: Literal[4]
     agent_id: int = Field(gt=0)
     name: str = Field(min_length=1, pattern=r"\S")
     background_story: str = Field(min_length=1)

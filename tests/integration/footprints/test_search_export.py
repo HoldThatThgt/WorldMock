@@ -163,7 +163,7 @@ def test_search_is_exported_as_the_fifth_activity_type(search_export):
     assert SEARCH_SECONDS_MIN <= row["elapsed_seconds"] <= SEARCH_SECONDS_MAX
     assert row["data"]["action"] == "search" and row["data"]["answer"]["goods_rows"]
     assert (rows[ids["rest"]]["activity_type"], rows[ids["rest"]]["resource_claims"]) == ("interact", ["first"])
-    assert search_export["manifest"]["schema_version"] == 11
+    assert search_export["manifest"]["schema_version"] == 12
     assert sum(item["activity_type"] == "search" for item in rows.values()) == 4
 
 

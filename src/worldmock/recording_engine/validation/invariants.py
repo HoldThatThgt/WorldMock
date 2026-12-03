@@ -10,7 +10,8 @@ from pydantic import ValidationError
 
 from worldmock.foundation.errors import IntegrityError
 from worldmock.exchange_engine.definitions.body_constants import RESOURCE_METAS
-from worldmock.exchange_engine.definitions.types import GoodsQuality
+from worldmock.exchange_engine.definitions.types import FOOD_GOODS_CATEGORIES, GoodsQuality
+from worldmock.recording_engine.events.models import valid_palate
 from worldmock.recording_engine.projections.activities.app_usage import _app_binding
 from worldmock.recording_engine.projections.commerce.purchases import event_orders, orders_by_id
 from worldmock.exchange_engine.conditions.activity_rules import APP_BOUND_ACTIONS
@@ -247,6 +248,7 @@ def _receipt_invariants(order: dict, receipts: list[dict], received: list[dict],
             or any(receipt[field] != data[field] for field in ("provided", "applied"))):
         raise IntegrityError("Goods received evidence disagrees with the actual recipient or receipt")
     _receipt_quality(order, data, receipt)
+    _receipt_palate(order, data, receipt)
     _receipt_cause(order, event, sources)
 
 
@@ -260,6 +262,20 @@ def _receipt_quality(order: dict, data: dict, receipt: dict) -> None:
     if not valid:
         _LOGGER.error("Goods receipt store or quality disagrees with its order or source")
         raise IntegrityError("Goods receipt store or quality disagrees with its order or source")
+
+
+def _receipt_palate(order: dict, data: dict, receipt: dict) -> None:
+    """@brief 食品、零食、饮料的收货事件与导出行带同一份合法的胃口结论，其余品类都不带；这家店腻了只出现在
+    有实际卖出商铺的到店与外卖上。"""
+    if order["category"] in FOOD_GOODS_CATEGORIES:
+        store_sold = order["fulfillment"] in {"pickup", "delivery"}
+        valid = ("palate" in data and "palate" in receipt and data["palate"] == receipt["palate"]
+                 and valid_palate(data["palate"], store_sold))
+    else:
+        valid = "palate" not in data and "palate" not in receipt
+    if not valid:
+        _LOGGER.error("Goods receipt palate disagrees with its order or source")
+        raise IntegrityError("Goods receipt palate disagrees with its order or source")
 
 
 def _receipt_cause(order: dict, event: dict, sources: dict[str, dict]) -> None:

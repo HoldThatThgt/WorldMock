@@ -7,9 +7,12 @@ from dataclasses import dataclass
 from worldmock.foundation.errors import BusinessRuleError, PreconditionError
 from worldmock.foundation.randomness import random_stream
 from worldmock.exchange_engine.definitions.body_constants import RESOURCE_METAS
+from worldmock.exchange_engine.definitions.types import FOOD_GOODS_CATEGORIES, GoodsQuality
 from worldmock.exchange_engine.commerce.operators import evaluate_goods_receipt, goods_quality
 from worldmock.recording_engine.events.models import EventDraft
+from worldmock.simulation_engine.body.palate import Portion, settle_portion
 from worldmock.simulation_engine.scheduling.callbacks.callbacks import reset_on_receipt
+from worldmock.state.world.agent import AgentState
 from worldmock.state.world.kinds import ActivityKind, FulfillmentKind
 from worldmock.state.world.orders import DeliveryState
 from worldmock.state.world.world import WorldState, active_activities
@@ -31,7 +34,8 @@ class ReceiptOutcome:
 
 
 def settle_receipt(state: WorldState, context, order_id: str) -> ReceiptOutcome:
-    """@brief 已送达重放无效果，未付款永不收货，到站仅本人在站领取。"""
+    """@brief 已送达重放无效果，未付款永不收货，到站仅本人在站领取；食品、零食、饮料在这一份原有的效果与品质之后
+    吃下这一份（docs/design/04-simulation-engine.md「购买、付款与收货」）。"""
     if order_id not in state.deliveries:
         raise BusinessRuleError("ORDER_NOT_FOUND")
     order = state.deliveries[order_id]
@@ -43,18 +47,33 @@ def settle_receipt(state: WorldState, context, order_id: str) -> ReceiptOutcome:
                                      "received_at": state.current_time}, deep=True)
     owner = state.agents[order.agent_id]
     body, evidence = _receipt_effect(owner.body, order, context)
+    quality = None
     if order.fulfillment in {FulfillmentKind.PICKUP, FulfillmentKind.DELIVERY}:
         stream = random_stream(state.random_state, f"goods-quality:{order.order_id}")
-        store = context.catalog.locations[order.store_id]
-        evidence.update(store_id=order.store_id, quality=goods_quality(store.rating, stream))
+        quality = goods_quality(context.catalog.locations[order.store_id].rating, stream)
+        evidence.update(store_id=order.store_id, quality=quality)
+    owner = owner.model_copy(update={"body": body}, deep=True)
+    if order.category in FOOD_GOODS_CATEGORIES:
+        owner = _eat_portion(owner, order, quality, evidence, context)
     changed = state.model_copy(update={"deliveries": {**state.deliveries, order_id: order},
-        "agents": {**state.agents, owner.agent_id: owner.model_copy(update={"body": body}, deep=True)}}, deep=True)
+        "agents": {**state.agents, owner.agent_id: owner}}, deep=True)
     draft = EventDraft(event_type="environment_event", occurred_at=state.current_time,
         agent_id=order.agent_id, source_kind="environment", visibility="agent",
         data=_receipt_data(state, order, evidence))
     reset = reset_on_receipt(changed, context.catalog, draft)
     context.callback_causes.update(reset.causes)
     return ReceiptOutcome(reset.state, order, (draft, *reset.drafts))
+
+
+def _eat_portion(owner: AgentState, order: DeliveryState, quality: GoodsQuality | None, evidence: dict,
+                 context) -> AgentState:
+    """@brief 吃下收到的这一份：商品一行，有实际卖出分店时另写分店一行；胃口结论记进证据，那一笔接在原有分录之后。"""
+    portion = Portion(kind="goods", key=order.goods_id, store_id=order.store_id, quality=quality)
+    owner, palate, flows = settle_portion(owner, context.persona_by_id[owner.agent_id].tastes, portion,
+                                          order.received_at)
+    evidence["palate"] = palate
+    evidence["resource_flows"].extend(flows)
+    return owner
 
 
 def _require_receipt(state: WorldState, order: DeliveryState) -> None:

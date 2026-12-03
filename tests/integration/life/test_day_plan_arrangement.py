@@ -26,7 +26,7 @@ from worldmock.simulation_engine.scheduling.plans.day_planning import PLAN_DAY_P
 from worldmock.agents.prompt.prompt_schemas import validate_layer
 
 #: 环境层的键次序：明天是最后一个键。
-_ENVIRONMENT_KEYS = ["layer", "observed_at", "body", "location", "weather", "duty", "tomorrow"]
+_ENVIRONMENT_KEYS = ["layer", "observed_at", "body", "palate", "location", "weather", "duty", "tomorrow"]
 #: 运行开始那一刻（2026-01-05 星期一 08:00）观察到的明天：样例环境星期二照常上班。
 _WORKING_TUESDAY = {"date": "2026-01-06", "weekday": "星期二", "day": "工作日"}
 

@@ -39,6 +39,32 @@ def test_receipt_export_authenticates_the_seller_and_quality_of_each_order(facts
         validate_footprint_facts(events, activities, purchases, apps, state)
 
 
+@pytest.mark.parametrize("corruption", ["row_differs", "both_dropped", "goods_carries_palate", "bad_shape"])
+def test_receipt_export_authenticates_the_palate_of_each_food_receipt(facts, corruption):
+    """@brief 柠檬茶（饮料）的收货事件与收货行带同一份合法的胃口结论，纸巾（商品类）都不带：行与事件不同、两边都没有、
+    商品类带了、两边同写不成形的对象，都以同一句英文错误拒绝；未篡改的事实照旧通过。"""
+    validate_footprint_facts(*deepcopy(facts))
+    events, activities, purchases, apps, state = deepcopy(facts)
+    receipts = {row["goods_id"]: row for row in purchases if row["fact_kind"] == "receipt"}
+    sources = {row["event_id"]: row["data"] for row in events}
+    tea, tissue = receipts["lemon-tea"], receipts["tissue"]
+    tea_source, tissue_source = sources[tea["source_event_id"]], sources[tissue["source_event_id"]]
+    assert "palate" in tea and tea["palate"] == tea_source["palate"]
+    assert "palate" not in tissue and "palate" not in tissue_source
+    if corruption == "row_differs":
+        changed = {"verdict": "familiar", "provided": 0.05, "applied": 0.05}
+        assert changed != tea_source["palate"]
+        tea["palate"] = changed
+    elif corruption == "both_dropped":
+        del tea["palate"], tea_source["palate"]
+    elif corruption == "goods_carries_palate":
+        tissue["palate"] = tissue_source["palate"] = None
+    else:
+        tea["palate"], tea_source["palate"] = {"verdict": "fatigued"}, {"verdict": "fatigued"}
+    with pytest.raises(IntegrityError, match="^Goods receipt palate disagrees with its order or source$"):
+        validate_footprint_facts(events, activities, purchases, apps, state)
+
+
 def test_current_facts_pass_all_invariants(facts):
     validate_footprint_facts(*facts)
 

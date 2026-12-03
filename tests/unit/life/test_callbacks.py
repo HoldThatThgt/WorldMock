@@ -242,6 +242,24 @@ def test_reminder_outside_awake_push_hour_does_not_consume_the_local_date(world,
     assert state.model_dump(mode="json") == before and state.agents[1].callback_reminder_days == {}
 
 
+def test_a_reset_that_is_not_a_kit_state_records_no_kit(world):
+    """收到 fuel 把 driving_days 置满上限：这个状态没有供餐内容凭它，不是食材包状态，所以人物的 kit_resets 仍为空；
+    同一个状态的 gain_on_goods 商品收货累加一次，也不记。"""
+    inputs, state = world
+    declaration = CallbackState(state="driving_days", initial=1, cap=3, reset_on_goods=("fuel",),
+                                gain_on_goods=("coupon",))
+    catalog = replace(inputs.catalog, callback_states={"driving_days": declaration}, callback_rules={})
+    state.agents[1].callback_states = {"driving_days": 1}
+    assert "driving_days" not in catalog.kit_states()
+    for goods_id, kind, after in (("fuel", "reset_to_cap", 3), ("coupon", "gain_on_receipt", 2)):
+        receipt = EventDraft(event_type="environment_event", occurred_at=state.current_time, agent_id=1,
+                             data={"kind": "goods_received", "goods_id": goods_id, "order_id": f"order-{goods_id}"})
+        outcome = reset_on_receipt(state, catalog, receipt)
+        assert [draft.data["type"] for draft in outcome.drafts] == [kind]
+        assert outcome.state.agents[1].callback_states == {"driving_days": after}
+        assert outcome.state.agents[1].kit_resets == {}
+
+
 def test_receipt_of_unrelated_goods_does_not_reset_other_registered_state(world):
     catalog, state = prepared(world, [delta_rule()], initial=1)
     receipt = EventDraft(event_type="environment_event", occurred_at=state.current_time, agent_id=1,

@@ -2,7 +2,7 @@
 
 ## 世界与请求
 
-一个运行承载一名或多名数字人（由 `personas/*.toml` 声明）、一个全局离散时钟和一份唯一已提交世界 `WorldState`（结构版本 `WORLD_SCHEMA_VERSION = 19`）。加载完整环境并验证全部被 `[model_routing]` 引用的模型档案实际服务元数据后才创建运行资产。
+一个运行承载一名或多名数字人（由 `personas/*.toml` 声明）、一个全局离散时钟和一份唯一已提交世界 `WorldState`（结构版本 `WORLD_SCHEMA_VERSION = 20`）。加载完整环境并验证全部被 `[model_routing]` 引用的模型档案实际服务元数据后才创建运行资产。
 公开引擎创建入口 `LifeEngine.create` 与恢复入口 `LifeEngine.open` 逐项核对环境身份 `environment_identity`、配置摘要 `config_sha256`、多人物 `persona_sha256s` 以及运行清单 `RUN_MANIFEST_SCHEMA_VERSION = 10` 中冻结的模型档案与路由表（`ModelIdentity.profiles` 与 `routing`，含 `compact_trigger_tokens`、`prompt_cache_key` 及可选 `assistant`、`assistant_apps` 路由）；派生及核对完整 `ModelIdentity`（含按个人助手启用状态条件冻结的提示指纹 `prompt_sha256s`、工具指纹 `tool_schema_sha256s`）与代码指纹 `code_sha256` 则在运行装配边界（`setup.py` 与 `runner.py`）执行，确保 `simulation_engine` 不反向导入 `agents`。
 结构合法但与实际输入不同的模型、端点、容量、预算、人物集合或提示工具身份同样拒绝；拒绝发生在创建任何运行文件之前。
 运行开始时的初始 `session_open` 唤醒仅提供正常决策：那一刻没有一段睡眠结束，不触发唤醒类别回调；`run_start` 回调只执行一次。
@@ -359,13 +359,7 @@ stateDiagram-v2
 开始时用掉食材包状态的活动都写所用的食材包，是否属于系列不作条件；
 `reset_on_goods` 为空的食品状态（例如和同事聚餐凭的状态，没有商品重置它）和不是食品状态的状态都不写。
 
-所用的食材包只从本人已提交的回调效果推出，不另外存储。收货的 `reset_to_cap` 记下这个状态最近一次重置的商品与收到时刻，
-后收到的顶掉先收到的，所以 cap 为 1 时先后收到两份，用的是后一份。
-开始时的 `consume_on_start` 以它唯一的起因，即这次开始调用的受理结果，找到用掉状态的活动；
-这项活动所用的食材包是这条 `consume_on_start` 之前同一状态最近一条 `reset_to_cap` 的商品与收到日期，
-此前这个状态从未被商品重置过（运行开始时 `initial` 已不小于 1）时是家里原有的食材。
-受理结果与 `consume_on_start` 同一次提交写入，同一批读到的受理结果里找不到起因是运行故障 `Grocery kit use has no start result`。
-推导是事件的纯函数：分批读与一次读完结果相同，恢复、重新打开存储和分支以后从事件重算，结果逐值相同。
+所用的食材包存在人物与活动的状态里，形状见[状态与序列化](09-io-formats.md)「世界、人物与活动」。真实收货按 `reset_on_goods` 把一个食材包状态置为上限（`reset_to_cap`，状态原已在上限也算）时，同一刻在人物的 `kit_resets` 里、这个状态名下记下这件商品与收货时刻，后收到的顶掉先收到的，所以 cap 为 1 时先后收到两份，用的是后一份；`gain_on_goods` 的累加与不是食材包状态的重置都不记。开始一件凭食材包状态的地点内容时，在把状态减 1 的同一刻，把人物此刻这个状态名下的记录另建一份抄进这项活动的 `kit`；这个状态从未被商品重置过（运行开始时 `initial` 已不小于 1）时，抄进去的是商品与时刻都为空的记录，即家里原有的食材。减 1 排在驿站取件之后，所以同一次受理在驿站领到的食材包就是这次用的。抄进去以后，这项活动的 `kit` 在暂停、恢复、系列接下一集、结束与截断时都不变，之后再收到的食材包只改人物的记录。所用的食材包只有这一个出处：下面三种写法、口味表、日月年回顾的次数统计、零点计划输入与个人助手的上下文都读活动里的 `kit`，不从事件推导；两份记录随世界进检查点，恢复、重新打开存储和分支后逐值相同。
 
 所用食材包有三种写法，这里是它们唯一的规范位置。M、D 是收到时刻在运行时区的本地月与日，不补零，
 不论收到那天是不是今天都写；商品名取目录商品的 `name`。
@@ -521,7 +515,7 @@ flowchart TD
 三个成员按 `food`、`relaxation_relief`、`social_relief` 的次序结算，互不影响，
 数额、利用率与上限见[交换引擎](02-exchange-engine.md)「收货与费用」「放松与社交需要」。
 系列读刚做完的那一集自己写的效果，没写的那集没有。暂停后恢复做完照算；提前结束（含被结束而记为做完一轮）和运行截止时没做完都不算，
-不按做了多久折算；恰在运行截止那一秒做完照常结算；从检查点恢复不重复结算；同一件事再做一遍再算一次，不设每天次数限制。
+不按做了多久折算；恰在运行截止那一秒做完照常结算；从检查点恢复不重复结算；同一件事再做一遍再算一次，不设每天次数限制。做完的这一集写了 `food`（供一餐或一份零食，即供餐的事）时，同一秒在三个成员之后再结算一份口味：系列取刚做完的那一集，`kit` 怎样存下见上文；条件与上面的完成效果相同（做完才算，提前结束和运行截止时没做完不算，再做一遍再算一次，从检查点恢复不重复）。记在哪一行、商铺行与品质、胃口结论、放松需要的一笔与口味表的写法见[交换引擎](02-exchange-engine.md)「吃腻与吃顺口」，证据见[记录引擎](05-recording-engine.md)「事件与来源」。
 完成效果不是唤醒原因，不发通知；证据见[记录引擎](05-recording-engine.md)「事件与来源」。
 
 显式内容不设单次时长上限，开始与恢复读取实际剩余内容秒数；开始结果的 `details.content` 只含
@@ -534,8 +528,7 @@ flowchart TD
 这样得到的行多于三行时只写按先后的前三行，另写 `details.contents_omitted`「还有 N 条没列」，N 是没写出的行数；不多于三行时不写 `contents_omitted`。
 三与标题列表只列三条是同一个上限，见[记录引擎](05-recording-engine.md)「显示写法与检查工具」。终结事件里的活动快照照旧带完整的 `data.played`。
 一行都没有时这两个键都不写。只对 interact 活动写；开始结果仍只带 `details.content`。
-`details.content` 与 `details.contents` 每行的键集不变，`summary` 是目录摘要原文；这项活动开始时用掉了食材包状态、
-而这一行的内容凭的正是那个状态时，摘要后接结果式食材包句，见上文。
+`details.content` 与 `details.contents` 每行的键集不变，`summary` 是目录摘要原文；这项活动的 `kit` 不为空时，每一行的摘要后接结果式食材包句，见上文。受理当刻沙盒回传的开始结果与收尾结果用同一个投影，同样带这句。
 
 每一项用 app 的活动都有内容，活动数据的 `content_id` 不为空；登记了内容而此刻都不合格的 app 不可用。
 打开 app 的结果不带商品。想找这个 app 卖的东西或同城门店，用原生工具 `search_world` 搜索，用 `start_side_activity(purchase)` 加 `prefer` 买。
@@ -557,7 +550,7 @@ flowchart TD
     Save --> Wait{"搜索到期前是否被提前取消?"}
     Wait -->|"是（conclude_activity）"| Cancel["置为 cancelled 并立刻清空 suspended_loop，零子模型调用"]
     Wait -->|"否，到达 planned_end_at"| Eval["due_searches 绑定实时 SearchCatalogView 并运行 LLM Search Session"]
-    Eval --> Fact["complete_searches 执行 Fact Guard 投影与 app_use 归属，置 concluded_at 释放副槽位"]
+    Eval --> Fact["complete_searches 执行 Fact Guard 投影、写胃口结论与 app_use 归属，置 concluded_at 释放副槽位"]
     Fact --> Resume["注入结构化结果与事件差量，唤醒原挂起上下文"]
 ```
 
@@ -576,9 +569,12 @@ flowchart TD
 
 子会话使用纯内存确定性只读工具集（`search_goods`、`inspect_goods_offers`、`search_places`、`submit_search_results`，见[人物](06-agent.md)），并仅在**当前停留城市（`store.city_id == current_city`）**范围内检索门店商品，在**当前停留城市与从当前地点存在跨城声明边直达的异地枢纽（`_place_in_scope`）**范围内检索地点（绑定 `app_ids` 的线上商品含 `instant: true` 电子凭证全图可检索）。`build_search_task` 不再读取模型档静态 `max_react_turns`，而是调用 `search_scope_counts` 统计当次搜索作用域内的可达商品数 $G_{\text{scope}}$（当前城市门店商品与全图线上商品并集，若指定 `scoped_app_id` 则收缩至该应用可售范围）与可达地点数 $L_{\text{scope}}$（当前城市全部地点与当前位置直达异地枢纽并集），按对数公式确定性派生 `SearchTaskSpec.turn_budget = clamp(4 + ceil(2 * log2(1 + G_scope / 25)) + ceil(1.5 * log2(1 + L_scope / 8)), 6, 32)`。子会话每轮只读查询回执末尾均附带 `remaining_turns`（执行完本轮后仅剩 1 轮时额外标记 `wrap_up_required: true`），引导模型在预算内经 `submit_search_results(goods_ids, place_ids, summary)` 交回候选身份清单（至多 20 个 `goods_id` 与 10 个地点 `location_id`）。若在预算用尽前未能通过提交，直接抛出 `ProtocolError("Search session turn budget exhausted")` 并由 `record_failed_evidence` 将占位时间戳对齐至 `state.current_time` 后保留完整子会话交互证据，**严禁静默回退旧版静态截断列表**。
 
+`search_goods` 的商品候选次序：此刻可下单的排在前面，同一组之内按这次搜索的确定性打散。每件候选商品按随机键 `search-order:{action_id}:{goods_id}` 抽一个数（键与取法见[配置](08-configuration.md#configuration-随机键)），按它升序，相同时按 `goods_id` 升序。次序不看单价、商铺评分、人设、记忆、口味表和余额，子会话的隔离不变。同一次搜索里翻页、换筛选条件时，同一件商品的相对先后不变；换一次搜索，次序就换；恢复和重放得到同一次序。人物想要便宜的，就在搜索意图里写预算，子会话用 `search_goods` 现有的单价上限 `max_price_yuan` 筛选。`search_places` 仍按最短路距离排。人物经 `lookup_targets` 按名称检索的商品目标只列名称、不带价格，次序照旧。下单后的选店规则不变，见「购买、付款与收货」。
+
 随后 `LifeEngine.complete_searches(outcomes)` 在单次主线程事务内完成确定性结算：
 
 - **`Fact Guard` 事实投影**：对子会话提交的 `goods_ids` 与 `place_ids` 执行二次白名单核验（校验门店商品在当前城市有售、地点属于当前城市或从当前地点直达的异地枢纽、线上商品与店铺商品均符合 `scoped_app_id` 约束），按搜索结束那一秒的实时 `WorldState` 调用 `quote_goods` 统一生成结构化商品报价行 `goods_rows`（与实时购买报价共用价格、商铺评分、当前城市当天天气一半延长与同城不可下单原因口径；`instant: true` 线上商品走 `fulfillment="instant"` 即时到账、`store_id=None`、`delivery_fee_fen=0`、`rating=None`；搜索恰在本地日期切换时完结则按当前城市新一天的天气报价）和地点行 `place_rows`（含营业状态、当日营业时段、商铺评分、已过滤未开放及已耗尽状态的当前可点名地点单元及从当前位置出发受 `city_wide` 与 `MapEdge` 限制的可行出行方式概览）；子会话自身不被允许输出价格、运费、评分、时长或可买状态。
+- **胃口结论**：生成 `goods_rows` 之后，按搜索结束那一秒对本人口味表只读换算（[交换引擎](02-exchange-engine.md)「吃腻与吃顺口」），给每一行写机器键 `palate`。只对食品商品判断（类别是 `meal`、`snack`、`drink` 的商品与食材包，定义见[人物](06-agent.md#agent-记忆的类别)「记忆的类别」），其余行为 null；对食品商品依次取第一个成立的：这件商品的行腻为 `fatigued`；这一行有实际卖出商铺 `store_id` 且这家店的行腻为 `store_fatigued`；这件商品的行顺口为 `familiar`；口味表里没有这件商品的行为 `untried`；都不成立为 null。只读，不写口味表，也不改别的结算。子会话的 `search_goods` 与 `inspect_goods_offers` 回执用的是同一个报价行构造，不带 `palate`；结论只在完结结算交还人物时附加，交给人物的短语写法见[人物](06-agent.md)「进度、待办与记忆」。
 - **`app_use` 归属结算**：若开始时 `data.app_id` 已由 `prefer` 锁定，沿用该 `app_id`；若开始时 `data.app_id` 为 `None`（`prefer` 为空或未匹配到合法下单应用），完成阶段按返回 `goods_rows` 中可下单商品所属 `selling_app_id` 的众数归属 `data.app_id`（平手按字典序取最小）；若仍没有任何可下单 `selling_app_id` 可归属，则通过 `random_stream(random_state, f"search-app:{action_id}")` 从当前范围可用下单应用中确定性抽取并写入 `data.app_id`（无可用应用时保持 `None`）。凡 `data.app_id` 非空者，按该 `search` 活动执行区间登记 `app_use` 足迹（不写 `app_foreground`）。
 - **释放副槽位与安排恢复唤醒**：同时写入 `ended_at = current_time` 与 `concluded_at = current_time` 立刻释放副槽位，置 `agent.next_decision_at = current_time`。在同日恢复（`day_session` 非 `None`）时，`BarrierMerger._resume_search_payload` 直接以 `day_session.last_observed_layers` 为基准调用 `ObservationBuilder.layer_changes(day_session.last_observed_layers, obs)` 生成 `{"ok": true, "result": public_result(...), "search": search_details(...), "boundary": ..., "changes": ...}` 并经 `pending_tool_call_id` 对应的 `role: "tool"` 消息恢复原挂起上下文；若搜索跨越本地零点在 `D+1` 完成恢复（此时 `decide_midnight_rhythm` 已将 `day_session` 置为 `None`），则以当日纯净 `[system, init_user]` 开启新日会话（`进度层` 已直接包含本次完成的搜索结果），不追加孤立的 `role: "tool"` 消息。
 
@@ -593,7 +589,7 @@ flowchart TD
 
 搜索的活动名是「搜索」加搜索意图与开始时刻；受理 `search_world` 不触发任何动作回调，见「回调事务」。答案的机器形式见[状态与序列化](09-io-formats.md)「世界、人物与活动」；
 人物读到的形状见[人物](06-agent.md)「进度、待办与记忆」；导出里这几分钟的 `app_use` 行见[记录引擎](05-recording-engine.md)「数字足迹」；
-两个随机键见[配置](08-configuration.md#configuration-随机键)；代谢当量见[交换引擎](02-exchange-engine.md)「身体共同结算」。
+三个随机键（搜索时长、搜索默认下单 app 归属、搜索候选次序）见[配置](08-configuration.md#configuration-随机键)；代谢当量见[交换引擎](02-exchange-engine.md)「身体共同结算」。
 
 <a name="simulation-engine-个人助手"></a>
 ### 个人助手（`ask_assistant` 与 `AssistantSessionRunner`）
@@ -631,7 +627,7 @@ stateDiagram-v2
 
 时钟推进至 `planned_end_at` 且活动仍为 `ACTIVE` 时，`RunHost` 调用 `LifeEngine.due_assistants()` 为每项到期活动构造 `AssistantTaskSpec` 与纯只读 `AssistantContextView`（实现 `AssistantContextHandle` 协议，零世界状态副作用）：
 
-- **在途目的地城市锚定**：人物停留时（`present_location` 非空）取 `anchor_location_id = agent.location_id`；人物出行在途时（`present_location` 为空）取当前进行中 `ActivityKind.TRAVEL` 活动的 `destination_id` 作为 `anchor_location_id`。`SearchCatalogView` 与 `project_goods_row(inputs, state, origin, goods_id, scoped_app_id)`（`origin` 支持传入 `(agent_id, anchor_location_id)`）统一以 `anchor_location_id` 锚定门店城市范围与可达地点起点：线上商品在途直接报 `available = True, now = "可以下单"`；实体门店商品在途按目的地门店此刻是否营业返回 `"当前在途，抵达目的地后可到店或外卖下单"` 或 `"当前在途需抵达后下单，且目的地门店此刻未营业"`，并在 `inspect_goods_offers` 在途响应中附带 `buyable_in_transit: bool`。
+- **在途目的地城市锚定**：人物停留时（`present_location` 非空）取 `anchor_location_id = agent.location_id`；人物出行在途时（`present_location` 为空）取当前进行中 `ActivityKind.TRAVEL` 活动的 `destination_id` 作为 `anchor_location_id`。`SearchCatalogView` 与 `project_goods_row(inputs, state, origin, goods_id, scoped_app_id)`（`origin` 支持传入 `(agent_id, anchor_location_id)`）统一以 `anchor_location_id` 锚定门店城市范围与可达地点起点：线上商品在途直接报 `available = True, now = "可以下单"`；实体门店商品在途按目的地门店此刻是否营业返回 `"当前在途，抵达目的地后可到店或外卖下单"` 或 `"当前在途需抵达后下单，且目的地门店此刻未营业"`，并在 `inspect_goods_offers` 在途响应中附带 `buyable_in_transit: bool`。个人助手的 `search_goods` 用与「搜索」相同的商品候选次序，随机键里的 `action_id` 是开始这次 `ask_assistant` 咨询的那条动作；同一次咨询里各次查询的次序一致。
 - **只读记忆与看法查询（`query_memories`）**：复用 `observation/memory/search.py::search_memory` 读取 `cutoff_seq` 及以前本人已发布今天条目全文与日/月/年回顾（不受主循环单次唤醒三次检索上限限制，时间或关键词规则错误转为工具错误字典回传纠偏）；`include_views = True` 时附加脱敏后的本人 `views: {"relationships": [...], "preferences": [...]}`（剥离内部条目 ID）。
 - **只读数字足迹统计与分页查询（`query_footprints`）**：位于 `simulation_engine/activities/assistant/footprint_queries.py`，模块顶层直接复用 `recording_engine.projections.*` 对 `event_seq <= cutoff_seq` 的本人事件做确定性投影，支持 `[start_date, end_date]` 与忽略大小写 `keyword` 过滤并按时间倒序分页（`limit` 为 `1..50`）：
 
@@ -643,7 +639,7 @@ stateDiagram-v2
 | `"activities"` | `reconstruct_activities` | `total_activities`、`by_kind`（中文活动类型到次数与累计时长） | `name`、`kind`、`place`、`started_at`、`ended_at`、`duration`、`status` | `activity_id`、`origin_action_id`、`origin_wakeup_id`、`origin_request_event_id`、`session_ids`、`source_event_ids`、进行中睡眠 `oversleep_seconds` 暗骰与隐藏回调数值 |
 
 子会话结束后，`LifeEngine.complete_assistants(outcomes)` 在主线程单次事务内完成混合式 `Fact Guard` 结算：
-- **双重事实守卫与实时卡片投影**：循环内 `AssistantContextView.validate_submission` 调 `validate_fact_ids(catalog, None, req.referenced_goods_ids, req.referenced_place_ids, task.anchor_location_id)` 对未知或越界编号返回 `ASSISTANT_FACT_INVALID` 供模型在剩余回合修正；主线程 `complete_assistants` 再次核验白名单与 `not contains_hex_identity(outcome.reply)`（违者抛 `ProtocolError`），再按完成当刻最新 `WorldState`（若同一秒出行恰好到站则已更新为抵达状态）调用 `project_goods_row` 与 `project_place_row` 生成权威 `goods_rows` 与 `place_rows`，写入 `activity.data["answer"] = {"reply": outcome.reply, "goods_rows": goods_rows, "place_rows": place_rows}`。
+- **双重事实守卫与实时卡片投影**：循环内 `AssistantContextView.validate_submission` 调 `validate_fact_ids(catalog, None, req.referenced_goods_ids, req.referenced_place_ids, task.anchor_location_id)` 对未知或越界编号返回 `ASSISTANT_FACT_INVALID` 供模型在剩余回合修正；主线程 `complete_assistants` 再次核验白名单与 `not contains_hex_identity(outcome.reply)`（违者抛 `ProtocolError`），再按完成当刻最新 `WorldState`（若同一秒出行恰好到站则已更新为抵达状态）调用 `project_goods_row` 与 `project_place_row` 生成权威 `goods_rows` 与 `place_rows`，商品卡片按「搜索」的胃口结论规则另写 `palate`（按完成那一秒换算，地点卡片不写），写入 `activity.data["answer"] = {"reply": outcome.reply, "goods_rows": goods_rows, "place_rows": place_rows}`。
 - **更新会话滑窗、登记足迹与恢复唤醒**：追加 `AssistantTurnRecord` 至 `agent.assistant_threads[app_id]`（超出 12 轮淘汰最旧轮），立即置 `status = COMPLETED`、`ended_at = concluded_at = current_time` 释放副槽位并置 `agent.next_decision_at = current_time`；因 `"assistant"` 属于 `APP_BOUND_ACTIONS` 且恒带真实 `app_id`，其执行区间直接投影为 `app_use` 足迹（不写 `app_foreground`）；同日挂起未消解时以 `mode = "resume_assistant"` 及 `resume_result_payload` 配对 `role: "tool"` 消息恢复日会话，跨午夜 `D+1` 完成时以纯净 `[system, init_user]` 开启新日会话。
 
 子会话提示快照与六工具协议见[人物](06-agent.md#agent-assistant-session)，状态与会话模型见[状态与序列化](09-io-formats.md)「世界、人物与活动」，足迹与显示写法见[记录引擎](05-recording-engine.md)，随机键见[配置](08-configuration.md#configuration-随机键)，代谢当量见[交换引擎](02-exchange-engine.md)「身体共同结算」。
@@ -769,10 +765,10 @@ stateDiagram-v2
 购买明细的每一行带 `channel`：下单 app 的完整名称，或「到店」；取自记录上的下单 app，不取人物写的 `prefer`；这次请求的受理与终结结果都带。已结算的购买句不写渠道。
 到店和外卖的购买明细另带实际卖出商铺的名称和评分。搜索和购买受理时尚未产生这份商品的品质。
 
-真实付款生成信封资金变化；真实收货应用[交换效果](02-exchange-engine.md)、回调状态重置（`reset_to_cap`）与收货累加（`gain_on_receipt`）和个人事务累计。
+真实付款生成信封资金变化；真实收货应用[交换效果](02-exchange-engine.md)、回调状态重置（`reset_to_cap`）与收货累加（`gain_on_receipt`）和个人事务累计。一份收货依次结算：这一份原有的效果；品质（只到店与外卖）；口味（只食品、零食与饮料：胃口结论、放松需要的一笔、写口味表，到店与外卖写商品行与实际卖出商铺行，快递取件与即时电子履约只写商品行，规则见[交换引擎](02-exchange-engine.md)「吃腻与吃顺口」）；收货事件；回调状态重置与收货累加，重置的是食材包状态时同一刻记下人物的 `kit_resets`（见「出行、内容与搜索」）。
 到店拿到或外卖送到时，每条商品履约记录在这次收货事件上登记一项品质，抽样依据是这份商品的实际卖出商铺评分。
-同款多份分别结算，重复处理已收货的记录直接返回原状态。快递到站、本人取件、即时电子履约与取消购买均不抽品质（即时电子履约既无 `store_id` 也无 `quality`，其收货起因指向该订单的 `purchase_payment` 事件）。
-在地点做完写了完成效果的事只结算完成效果，不是收货，不重置回调状态，不累计个人事务。
+同款多份分别结算，后一份按前一份写进口味表之后的存量判断；重复处理已收货的记录直接返回原状态，不再写口味表，也不再结算放松需要的那一笔。快递到站、本人取件、即时电子履约与取消购买均不抽品质（即时电子履约既无 `store_id` 也无 `quality`，其收货起因指向该订单的 `purchase_payment` 事件）。
+在地点做完写了完成效果的事只结算完成效果（写了 `food` 的另结算一份口味，见「出行、内容与搜索」），不是收货，不重置回调状态，不累计个人事务。
 取件、付款、前台区间与通知的原因均指向真实源事件，重复请求、恢复与重放不重新选择或重复应用效果。
 
 <a name="simulation-engine-唤醒-日计划与个人事务"></a>
@@ -852,7 +848,7 @@ B_D 只有时钟到达 D 日零点之后才确定，在那之前读取是完整�
 
 回调状态与规则的数据声明归[配置](08-configuration.md)和[资源引擎](03-resource-engine.md)。
 动作触发能订阅哪些动作只写在[资源引擎](03-resource-engine.md)「声明式回调」；搜索（`search_world`）与个人助手（`ask_assistant`）均不在其中，受理后不触发任何动作回调。
-真实收货除触发 `reset_on_goods`（`reset_to_cap`）外，还为声明了 `gain_on_goods` 包含该 `goods_id` 的状态触发累加（`StateGainResult`：`kind="callback_effect"`、`type="gain_on_receipt"`、`rule_id=None`、`state`、`goods_id`、`before`、`after`，其中 `after = min(cap, before + 1)`），起因均为 `goods_received` 事件。
+真实收货除触发 `reset_on_goods`（`reset_to_cap`）外，还为声明了 `gain_on_goods` 包含该 `goods_id` 的状态触发累加（`StateGainResult`：`kind="callback_effect"`、`type="gain_on_receipt"`、`rule_id=None`、`state`、`goods_id`、`before`、`after`，其中 `after = min(cap, before + 1)`），起因均为 `goods_received` 事件。重置的是食材包状态时，同一刻在人物的 `kit_resets` 里记下这件商品与收货时刻，见「出行、内容与搜索」。
 凭状态开始（`consume_on_start`）覆盖地点内容（`Content.consumes_state`）、声明边出行（`MapEdge.consumes_state`）与商业酒店睡眠（`Location.sleep_consumes_state`）三类开始扣除：`ConsumeOnStartResult` 的 `content_id` 为 `str | None = None`（地点内容为非空内容身份，跨城边出行与酒店住宿睡眠为 `None`），`AgentSandbox` 与 `BarrierMerger` 共用的 `_start_effects` 按实际动作绑定 `CallbackCause("action", action_kind, ...)`（`action_kind` 取 `"interact"`、`"travel"` 或 `"sleep"`，锚点 `<action_id>:consume`），和状态增量一样可以成为阈值触发的来源。
 执行按规则身份排序，真实触发和效果落在同一事务；每日次数和运行起止的一次性标记持久化。
 阈值回调每次提交最多触发一次，不级联。状态提示比较整个触发后的净可见结果，抵消变化不提示。
@@ -869,7 +865,7 @@ B_D 只有时钟到达 D 日零点之后才确定，在那之前读取是完整�
 `AgentSandbox` 为每位就绪人物持有深拷贝沙盒世界（候选世界）：活动与已处理动作两个集合各换一个新容器，与当前世界共享没有变的条目，其余部分完整复制，并通过 `lookup_targets`、`compact_snapshot` 与 `finish_wakeup` 同步接口维护 `_loaded_target_keys` 与 `_delivered_layers`（仅在初始化、`lookup_targets`、非终结 `dispatch_world_tool` 与 Compaction 时更新，终结边界工具不覆盖）。
 候选世界改动条目一律换成新条目、从不原地修改（见[状态与序列化](09-io-formats.md)「世界、人物与活动」），所以沙盒尝试
 被丢弃、冲突回滚或正常提交，已提交世界都保持原样，推进与提交前后的比较（阈值回调、导航前台、购买前台区间、停留进出）总能看到真实的
-提交前世界。`ObservationBuilder.layer_changes(before, after)` 将内部观察键 `("environment_layer", "memory_layer", "todo_layer", "progress_layer", "tool_layer")` 映射为公开层键 `("环境层", "记忆层", "待办层", "进度层", "工具层")` 计算精细子键级差量（全等层完全省略）：`环境层` 逐键比对 `observed_at`、`body`（仅含发生分级变化的体感子键）、`location`、`weather`、`duty`、`tomorrow`；`记忆层` 比对 `可查`、`近三天` 与 `今天`（严格前缀追加输出 `今天_append`，同日搜索或个人助手恢复尾部覆写输出 `今天_tail`）；`待办层` 逐键比对 `paused_activities`、`errands`、`orders`、`day_plan`；`进度层` 逐键比对 `session_started_at`、`events`（严格前缀追加输出 `events_append`）与 `rejected_today`（严格前缀追加输出 `rejected_today_append`）；`工具层` 比对 `gate`、`callable_index` 并按 `(kind, name)` 对比 `targets` 生成 `group_deltas`（对 `added`/`updated` 显式调用 `tool_groups.compact` 压缩并省去空列表键）。
+提交前世界。`ObservationBuilder.layer_changes(before, after)` 将内部观察键 `("environment_layer", "memory_layer", "todo_layer", "progress_layer", "tool_layer")` 映射为公开层键 `("环境层", "记忆层", "待办层", "进度层", "工具层")` 计算精细子键级差量（全等层完全省略）：`环境层` 逐键比对 `observed_at`、`body`（仅含发生分级变化的体感子键）、`palate`（变了整份输出）、`location`、`weather`、`duty`、`tomorrow`；`记忆层` 比对 `可查`、`近三天` 与 `今天`（严格前缀追加输出 `今天_append`，同日搜索或个人助手恢复尾部覆写输出 `今天_tail`）；`待办层` 逐键比对 `paused_activities`、`errands`、`orders`、`day_plan`；`进度层` 逐键比对 `session_started_at`、`events`（严格前缀追加输出 `events_append`）与 `rejected_today`（严格前缀追加输出 `rejected_today_append`）；`工具层` 比对 `gate`、`callable_index` 并按 `(kind, name)` 对比 `targets` 生成 `group_deltas`（对 `added`/`updated` 显式调用 `tool_groups.compact` 压缩并省去空列表键）。
 
 各人物在 `AgentLoop` 内部仅把草稿缓存在私有沙盒 `AgentSandbox` 内，待并发协程全部退出后交由 `BarrierMerger` 处理：
 - `BarrierMerger._build_wakeup`：从只读存储预装配 `AgentWakeupInput`（含 `run_id`、`local_date`、`day_session`、`boundary_delta_payload`、`resume_result_payload` 与 `settled_day_events`），若检测到 `agent.day_session` 存在且 `local_date != 当前本地日期`，一律按过期会话丢弃置为 `None`。

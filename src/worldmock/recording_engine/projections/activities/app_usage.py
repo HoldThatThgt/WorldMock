@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 from worldmock.resource_engine.catalog.models import FoodTier, ReliefTier
 from worldmock.foundation.errors import IntegrityError
 from worldmock.exchange_engine.conditions.activity_rules import ACTIVITY_ACTIONS, APP_BOUND_ACTIONS
+from worldmock.recording_engine.events.models import valid_palate
 from worldmock.state.world.order_notices import ORDER_TITLES, PAYMENT_SUCCEEDED
 
 #: 可以带活动快照的事件：受理、拒绝、结果、进度和环境事件。拒绝带的是被拒那一刻仍在进行的那项活动，世界没有变。
@@ -44,6 +45,8 @@ _CONTENT_FIELDS = frozenset({"content_id", "app_id", "position_before_seconds", 
 _COMPLETION_MEMBERS = {"food": (frozenset({"tier", "provided", "applied", "efficiency"}), get_args(FoodTier)),
                        "relaxation_relief": (frozenset({"tier", "provided", "applied"}), get_args(ReliefTier)),
                        "social_relief": (frozenset({"tier", "provided", "applied"}), get_args(ReliefTier))}
+#: 完成效果对象的键闭集：三个效果成员加这一份的胃口结论。
+_COMPLETION_KEYS = frozenset({*_COMPLETION_MEMBERS, "palate"})
 
 
 @dataclass
@@ -209,15 +212,21 @@ def validate_app_event_source(event: dict) -> None:
 
 
 def _validate_completion_effects(content: dict) -> None:
-    """@brief 完成效果证据为 null，或是只出现在做完的地点内容上、恰含三个成员的对象；每个非空成员的键恰如合同、
-    tier 在该成员的档位表内。不成立是运行故障。"""
+    """@brief 完成效果证据为 null，或是只出现在做完的地点内容上、恰含三个效果成员与胃口结论的对象；每个非空效果成员的
+    键恰如合同、tier 在该成员的档位表内；胃口结论在没有补能时为 null。不成立是运行故障。"""
     effects = content["completion_effects"]
     if effects is None:
         return
-    if (not isinstance(effects, dict) or set(effects) != set(_COMPLETION_MEMBERS) or not content["completed"]
+    if (not isinstance(effects, dict) or set(effects) != _COMPLETION_KEYS or not content["completed"]
             or content["app_id"] is not None
-            or not all(_completion_member(effects[name], *_COMPLETION_MEMBERS[name]) for name in _COMPLETION_MEMBERS)):
+            or not all(_completion_member(effects[name], *_COMPLETION_MEMBERS[name]) for name in _COMPLETION_MEMBERS)
+            or not _completion_palate(effects)):
         _invalid_source("Activity completion effects must use the current location completion contract")
+
+
+def _completion_palate(effects: dict) -> bool:
+    """@brief 完成效果的胃口结论：没有补能时为 null；有补能时为 null 或合法证据，供餐的事没有卖出商铺。"""
+    return effects["palate"] is None or (effects["food"] is not None and valid_palate(effects["palate"], False))
 
 
 def _completion_member(evidence, keys: frozenset[str], tiers: tuple[str, ...]) -> bool:

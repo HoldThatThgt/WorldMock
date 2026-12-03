@@ -1,6 +1,7 @@
 """真实状态序列化后的生命周期与身份矛盾必须被拒绝。"""
 
 import json
+import logging
 
 import pytest
 from pydantic import ValidationError
@@ -9,12 +10,12 @@ from tests.integration.runtime_fixtures import current_run_identity
 from tests.life.conftest import do_at, purchase
 from tests.life.environment_runtime import act
 from worldmock.foundation.errors import IntegrityError
-from worldmock.state.world.activity import ActivityState
+from worldmock.state.world.activity import ActivityState, KitUse
 from worldmock.state.interaction.requests import ConclusionMemory, ErrandChange, PlanGoalInput
 from worldmock.state.decisions.results import CounterfactualIntervention
 from worldmock.state.world.orders import DeliveryState
 from worldmock.state.identity import RunIdentity
-from worldmock.state.world.agent import SessionState
+from worldmock.state.world.agent import AgentState, SessionState, TasteRow, TasteTable
 from worldmock.state.world.world import WorldState, validated_payload
 
 
@@ -285,3 +286,52 @@ def test_instant_delivery_state_rejects_store_fee_and_mismatched_timestamps(upda
     }
     with pytest.raises(ValidationError):
         DeliveryState.model_validate({**base, **updates})
+
+
+@pytest.mark.parametrize(("goods_id", "received_at"), [("x", None), (None, 1)])
+def test_kit_use_rejects_goods_without_a_receipt_time_or_the_reverse(caplog, goods_id, received_at):
+    """所用的食材包两项一空一不空时拒绝并写英文错误日志；两项同为空（家里原有的食材）与同不为空都通过。"""
+    caplog.set_level(logging.ERROR)
+    with pytest.raises(ValidationError, match="kit goods_id and received_at must both be set or both be null"):
+        KitUse(goods_id=goods_id, received_at=received_at)
+    assert "Grocery kit goods and receipt time disagree" in caplog.text
+    assert KitUse(goods_id=None, received_at=None).model_dump(mode="json") == {"goods_id": None, "received_at": None}
+    assert KitUse(goods_id="x", received_at=1).model_dump(mode="json") == {"goods_id": "x", "received_at": 1}
+
+
+def _agent_payload(**changes) -> dict:
+    """编号 1 的最小人物状态的 JSON 形状，合入 changes。"""
+    body = {"energy_kcal": 1200.0, "sleep_pressure": 0.2, "sleep_deficit_hours": 0.0, "sleep_need_hours": 8.0,
+            "chronotype_midsleep": 3.5, "social_need": 0.3, "relaxation_need": 0.5,
+            "social_need_growth_per_hour": 0.05}
+    return {"agent_id": 1, "name": "测试人物", "location_id": "home", "balance_account_id": "agent:1",
+            "body": body, "body_settled_at": 0, "next_decision_at": 0, **changes}
+
+
+def test_kit_resets_entries_must_name_the_resetting_goods(caplog):
+    """人物的食材包重置记录只记被商品重置的状态：值没有商品时拒绝并写英文错误日志；带商品与收到时刻的记录通过。"""
+    caplog.set_level(logging.ERROR)
+    kept = {"groceries": {"goods_id": "playing-cards", "received_at": 100}}
+    assert _decode(AgentState, _agent_payload(kit_resets=kept)).kit_resets == {
+        "groceries": KitUse(goods_id="playing-cards", received_at=100)}
+    with pytest.raises(ValidationError, match="kit_resets entries must name the resetting goods"):
+        _decode(AgentState, _agent_payload(kit_resets={"groceries": {"goods_id": None, "received_at": None}}))
+    assert "Agent 1 kit_resets entry has no resetting goods" in caplog.text
+
+
+@pytest.mark.parametrize("change", [
+    {"fatigue_stock": -0.1}, {"habit_stock": -0.1}, {"fatigue_stock": float("nan")}, {"habit_stock": float("inf")},
+    {"fatigue_stock": float("inf")}, {"habit_stock": float("nan")}, {"last_eaten_at": -1}, {"eaten_by": "agent:1"},
+])
+def test_taste_rows_and_tables_reject_impossible_shapes(change):
+    """口味表的一行：存量为负、NaN 或无穷，时刻为负，或多一个键时拒绝；口味表多一类行时拒绝；合格的行与表原样通过。"""
+    row = {"fatigue_stock": 1.4, "habit_stock": 0.3, "last_eaten_at": 1767268800}
+    assert TasteRow.model_validate(row).model_dump(mode="json") == row
+    with pytest.raises(ValidationError):
+        TasteRow.model_validate({**row, **change})
+    table = {"goods": {"beef-noodles": row}, "contents": {}, "stores": {}}
+    assert TasteTable.model_validate(table).model_dump(mode="json") == table
+    with pytest.raises(ValidationError):
+        TasteTable.model_validate({**table, "apps": {}})
+    with pytest.raises(ValidationError):
+        TasteTable.model_validate({**table, "goods": {"beef-noodles": {**row, **change}}})

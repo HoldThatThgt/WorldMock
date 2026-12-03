@@ -1,6 +1,7 @@
-"""@brief 现行消费者测试共用已提交世界的时刻与人物位置。"""
+"""@brief 现行消费者测试共用已提交世界的时刻、人物位置与口味表。"""
 
 from worldmock.recording_engine.events.models import EventDraft
+from worldmock.state.world.agent import TasteTable
 
 
 def stage_moment(engine, moment=None, location=None, agent_id=1):
@@ -18,4 +19,15 @@ def stage_moment(engine, moment=None, location=None, agent_id=1):
     staged.version += 1
     engine.context.store.commit(engine.context.state.model_dump(mode="json"), staged.model_dump(mode="json"), [EventDraft(
         event_type="environment_event", occurred_at=now, visibility="system", data={"kind": "test_world_staged"})])
+    engine.context.state = staged
+
+
+def stage_taste_table(engine, table: TasteTable, agent_id: int = 1) -> None:
+    """@brief 提交一份只把这位人物的口味表换成 table 的世界副本并写一条测试设置事件；时刻、位置与别的状态都不改。"""
+    staged = engine.context.state.model_copy(deep=True)
+    staged.agents[agent_id].taste_table = table
+    staged.version += 1
+    staging = EventDraft(event_type="environment_event", occurred_at=staged.current_time, visibility="system",
+                         data={"kind": "test_world_staged"})
+    engine.context.store.commit(engine.context.state.model_dump(mode="json"), staged.model_dump(mode="json"), [staging])
     engine.context.state = staged

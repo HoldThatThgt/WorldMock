@@ -8,6 +8,7 @@ from datetime import datetime
 import logging
 from typing import Any
 
+from worldmock.exchange_engine.definitions.types import FOOD_GOODS_CATEGORIES
 from worldmock.foundation.errors import IntegrityError
 from worldmock.recording_engine.projections.presentation.display_wording import (
     activity_phrase,
@@ -17,8 +18,9 @@ from worldmock.recording_engine.projections.presentation.display_wording import 
 from worldmock.recording_engine.events.models import Event
 from worldmock.simulation_engine.activities.lifecycle import activity_control
 from worldmock.recording_engine.projections.commerce.action_orders import placed_orders
+from worldmock.state.observation.labels import PALATE_TAILS, palate_words
 from worldmock.state.world.kinds import ActivityKind
-from worldmock.state.world.activity import ActivityState
+from worldmock.state.world.activity import ActivityState, KitUse
 from worldmock.foundation.time.readable import (
     clock_phrase,
     duration_phrase,
@@ -39,38 +41,14 @@ _ENDED_STATUSES = frozenset({"completed", "cancelled", "failed", "truncated"})
 
 
 @dataclass(frozen=True, slots=True)
-class KitUse:
-    """@brief 一项凭食材包状态的活动开始时所用的食材包：state 是被减 1 的状态；goods_id 与 received_at 是此前同一
-    状态最近一次被商品重置的商品与时刻，从未重置时同为 None（家里原有的食材）。"""
-
-    state: str
-    goods_id: str | None
-    received_at: int | None
-
-
-@dataclass(frozen=True, slots=True)
-class KitTrack:
-    """@brief 食材包的增量推导结果：latest 是各食材包状态最近一次被商品重置，uses 是活动身份 → 所用食材包。"""
-
-    latest: Mapping[str, KitUse]
-    uses: Mapping[str, KitUse]
-
-
-#: 还没有读过任何事件时的食材包推导结果。
-EMPTY_KIT_TRACK = KitTrack({}, {})
-
-
-@dataclass(frozen=True, slots=True)
 class ActivityFacts:
-    """@brief 结束活动的句子所需的事实：已恢复的暂停区间、各活动的结束事件（带其终态快照的最早事件）、内容 app 的
-    部分消费与各活动所用的食材包。"""
+    """@brief 结束活动的句子所需的事实：已恢复的暂停区间、各活动的结束事件（带其终态快照的最早事件）与内容 app 的
+    部分消费。"""
 
     pauses: PauseIntervals
     endings: Mapping[str, Event]
     #: 本活动当前尚未看完但确有正向消费的内容，完全由活动进度事件派生。
     app_progress: Mapping[str, str]
-    #: 活动身份 → 所用食材包；只含开始时用掉食材包状态的活动。
-    kits: Mapping[str, KitUse]
 
 
 def record_lines(context: LayerContext, record: dict, sources: list[Event]) -> list[str]:
@@ -92,14 +70,13 @@ def record_lines(context: LayerContext, record: dict, sources: list[Event]) -> l
 
 
 def activity_sentence(context: LayerContext, activity: ActivityState, pauses: Sequence[tuple[int, int]] = (),
-                      app_progress: Mapping[str, str] | None = None, kits: Mapping[str, KitUse] | None = None) -> str:
+                      app_progress: Mapping[str, str] | None = None) -> str:
     """@brief 一项已结束活动的句子：名称、起止（含暂停区间）、终局，终局与收尾结果 details.outcome 同一结算事实；
-    开始时用掉食材包状态的 interact 活动末尾接完整式食材包句。
+    存着所用的食材包（activity.kit 不为空）的 interact 活动末尾接完整式食材包句。
 
     例：「工作：会议纪要（1月5日 09:10 起）：09:10–11:50（暂停 10:43–11:16），提前结束」。
 
     :param app_progress: interact 活动必填：内容 app 的部分消费（app_progress 的结果）。
-    :param kits: interact 活动必填：活动身份 → 所用食材包（ActivityFacts.kits）；非 interact 活动不读。
     """
     now, zone = context.state.current_time, context.config.timezone
     name = context.names["activities"].get(activity.activity_id, activity.name)
@@ -111,13 +88,10 @@ def activity_sentence(context: LayerContext, activity: ActivityState, pauses: Se
         if app_progress is None:
             logging.error("Action activity sentence has no authenticated progress evidence")
             raise IntegrityError("Action activity sentence has no authenticated progress evidence")
-        if kits is None:
-            logging.error("Action activity sentence has no grocery kit evidence")
-            raise IntegrityError("Action activity sentence has no grocery kit evidence")
         content = _content_sentence(context, activity, app_progress.get(activity.activity_id))
         sentence += f"，{content}" if content else ""
-        if activity.activity_id in kits:
-            sentence += "，" + kit_phrase(kits[activity.activity_id], context.catalog, zone, False)
+        if activity.kit is not None:
+            sentence += "，" + kit_phrase(activity.kit, context.catalog, zone, False)
     return sentence
 
 
@@ -132,35 +106,6 @@ def _content_sentence(context: LayerContext, activity: ActivityState, advanced_c
     current = context.catalog.contents[activity.data["content_id"]]
     partial = activity.data["app_id"] is not None and advanced_content_id == current.content_id
     return titles + (f"（《{current.title}》未完）" if partial else "")
-
-
-def track_kits(effects: Iterable[Event], results: Iterable[Event], previous: KitTrack,
-               states: frozenset[str]) -> KitTrack:
-    """@brief 按事件序号读本人 callback_effect，推导食材包状态最近一次重置与各活动所用食材包；results 是同一批读到的
-    本人 action_result，consume_on_start 的唯一起因必须在其中。
-
-    推导是事件的纯函数：分批增量推导与一次读完全部事件相同（docs/design/04-simulation-engine.md「出行、内容与查询」）。
-
-    :param effects: 本人 environment_event，按事件序号升序；只看 data.state 属于 states 的 callback_effect。
-    :param results: 同一批读到的本人 action_result，按事件序号升序。
-    :param previous: 上一批的推导结果（第一批为 EMPTY_KIT_TRACK）。
-    :param states: 冻结目录的食材包状态（Catalog.kit_states()）。
-    """
-    starts = {event.event_id: event.activity_id for event in results if event.activity_id is not None}
-    latest, uses = dict(previous.latest), dict(previous.uses)
-    for event in effects:
-        data = event.data
-        if data.get("kind") != "callback_effect" or data.get("state") not in states:
-            continue
-        if data.get("type") == "reset_to_cap":
-            latest[data["state"]] = KitUse(data["state"], data["goods_id"], event.occurred_at)
-        elif data.get("type") == "consume_on_start" and data.get("content_id") is not None:
-            activity_id = starts.get(event.caused_by[0]) if len(event.caused_by) == 1 else None
-            if activity_id is None:
-                logging.error("Grocery kit use has no start result: %s", event.event_id)
-                raise IntegrityError("Grocery kit use has no start result")
-            uses[activity_id] = latest.get(data["state"], KitUse(data["state"], None, None))
-    return KitTrack(latest, uses)
 
 
 def kit_phrase(kit: KitUse, catalog: Any, timezone: str, short: bool) -> str:
@@ -187,6 +132,21 @@ def app_progress(events: Iterable[Event], previous: Mapping[str, str]) -> dict[s
             progress[event.activity_id] = content["content_id"]
     return progress
 
+
+def meal_palates(events: Iterable[Event],
+                 previous: Mapping[str, tuple[str, ...]]) -> dict[str, tuple[str, ...]]:
+    """@brief 从本人 activity_progress 读做完供餐的事时登记的胃口结论：活动身份 → 结论序列（按完成先后，不含空结论）；
+    分批读与一次读完结果相同。"""
+    meals = dict(previous)
+    for event in events:
+        if event.event_type != "activity_progress" or "content" not in event.data:
+            continue
+        effects = event.data["content"]["completion_effects"]
+        if effects is not None and effects["palate"] is not None:
+            meals[event.activity_id] = (*meals.get(event.activity_id, ()), effects["palate"]["verdict"])
+    return meals
+
+
 def purchase_sentence(context: LayerContext, order: dict[str, Any]) -> str:
     """@brief 实际付款后的购买只写商品、份数、价款与冻结的预计送达。"""
     now, zone = context.state.current_time, context.config.timezone
@@ -209,9 +169,18 @@ def receipt_fields(catalog: Any, data: Mapping[str, Any]) -> dict[str, str]:
             "product": catalog.goods[data["goods_id"]].name, "quality": data["quality"]}
 
 
+def receipt_palate(data: Mapping[str, Any]) -> dict[str, str]:
+    """@brief 一条收货事件的胃口半句：食品、零食、饮料的收货结论不为空时为 {"palate": 半句}（饮料把「吃」换成「喝」），
+    其余为空字典；读的是收货事件上登记的结论，不读口味表。"""
+    if data["category"] not in FOOD_GOODS_CATEGORIES or data["palate"] is None:
+        return {}
+    return {"palate": palate_words(PALATE_TAILS[data["palate"]["verdict"]], data["category"])}
+
+
 def receipt_phrase(fields: Mapping[str, str]) -> str:
-    """@brief 从同一份公开收货事实生成核验文字。"""
-    return f"{fields['store']} · {fields['product']}：这份品质{fields['quality']}"
+    """@brief 从同一份公开收货事实生成核验文字；带胃口半句时接在品质之后。"""
+    tail = f"，{fields['palate']}" if "palate" in fields else ""
+    return f"{fields['store']} · {fields['product']}：这份品质{fields['quality']}{tail}"
 
 
 def experience_sentence(context: LayerContext, fact: dict[str, Any]) -> str:
@@ -264,10 +233,10 @@ def activity_endings(events: Iterable[Event]) -> dict[str, Event]:
 
 def ending_lines(context: LayerContext, facts: ActivityFacts,
                  keep: Callable[[Event], bool]) -> list[tuple[Event, str]]:
-    """@brief 结束事件满足 keep 的本人活动各一句（activity_sentence，起止含已恢复的暂停区间，带所用食材包），按结束事件的
-    序号排列。"""
+    """@brief 结束事件满足 keep 的本人活动各一句（activity_sentence，起止含已恢复的暂停区间，带活动里存着的所用食材包），
+    按结束事件的序号排列。"""
     rows = [(event, activity_sentence(context, context.state.activities[activity_id],
-                                      facts.pauses.get(activity_id, ()), facts.app_progress, facts.kits))
+                                      facts.pauses.get(activity_id, ()), facts.app_progress))
             for activity_id, event in facts.endings.items() if keep(event)]
     return sorted(rows, key=lambda row: row[0].event_seq)
 

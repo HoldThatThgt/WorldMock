@@ -6,6 +6,7 @@ import logging
 import math
 from collections import Counter
 from collections.abc import Sequence
+from typing import Any
 
 from pydantic import ValidationError
 
@@ -27,6 +28,7 @@ from worldmock.simulation_engine.activities.search.search_catalog import (
     search_scope_counts,
     validate_fact_ids,
 )
+from worldmock.simulation_engine.body.palate import goods_palate
 from worldmock.simulation_engine.commerce.purchase.order_apps import order_app_ids, preferred_app_id, selling_app_ids
 from worldmock.simulation_engine.evidence.actions import (
     _activity_terminal_draft,
@@ -196,6 +198,14 @@ def match_due_outcomes(due: Sequence[ActivityState], outcomes: Sequence, label: 
     return by_id
 
 
+def answer_goods_rows(inputs: EnvironmentInputs, state: WorldState, origin: int | tuple[int, str],
+                      goods_ids: Sequence[str], scoped_app_id: str | None) -> list[dict[str, Any]]:
+    """@brief 交还人物的商品行：逐件 project_goods_row，再按口味表只读写上胃口结论 palate；搜索完结与个人助手卡片共用。"""
+    agent = state.agents[origin if isinstance(origin, int) else origin[0]]
+    rows = [project_goods_row(inputs, state, origin, goods_id, scoped_app_id) for goods_id in goods_ids]
+    return [{**row, "palate": goods_palate(agent, inputs.catalog, row, state.current_time)} for row in rows]
+
+
 def _validate_outcome(context: EngineContext, activity: ActivityState, outcome: SearchSessionOutcome) -> None:
     """@brief 校验归属、动作身份、白名单 Fact Guard 与模型证据类型。"""
     if outcome.agent_id != activity.agent_id or outcome.action_id != activity.origin_action_id:
@@ -217,8 +227,8 @@ def _apply_one_search(context: EngineContext, staged: WorldState, activity: Acti
     """@brief 将单条经 Fact Guard 核验的搜索成果写入活动终态、生成证据并重设唤醒时间。"""
     now = staged.current_time
     require_origin_action(staged, activity)
-    goods_rows = [project_goods_row(context.inputs, staged, activity.agent_id, gid, activity.data.get("app_id"))
-                  for gid in outcome.goods_ids]
+    goods_rows = answer_goods_rows(context.inputs, staged, activity.agent_id, outcome.goods_ids,
+                                   activity.data.get("app_id"))
     place_rows = [project_place_row(context.inputs, staged, (activity.agent_id, activity.location_id), pid)
                   for pid in outcome.place_ids]
     app_use = attribute_search_app(context.inputs, staged.random_state, activity, tuple(outcome.goods_ids))
