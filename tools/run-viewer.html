@@ -200,6 +200,7 @@ td.num,th.num{text-align:right;font-family:var(--mono)}
 <script src="run-viewer-wording.js"></script>
 <script src="run-viewer-context-view.js"></script>
 <script src="run-viewer-index.js"></script>
+<script src="run-viewer-assistant.js"></script>
 <script src="run-viewer-activities.js"></script>
 <script>
 'use strict';
@@ -600,6 +601,7 @@ function buildIndex(log){
 /** @brief 读完运行文件之后：合并活动，算出同一 app 的连续使用，最后一次生成各行摘要文字（受理行要读连续使用）。 */
 function summarize(log){
   buildActivities();
+  ViewerAssistant.build(q);
   buildReminders();
   for (const e of S.events) e.sum = makeSummary(e);
   log(`· 索引完成：${S.events.length} 事件 / ${S.agentIds.length} agent / ${S.obs.length} 观测 / ${S.acts.length} 活动段`);
@@ -714,15 +716,20 @@ function makeSummary(e){
         :(s.purpose==='assistant_session'?'个人助手子会话模型请求':'模型请求')));
       return `${tag} ${s.model||''} · 第${s.attempt??'?'}次尝试`;
     }
-    case 'model_response': return `模型响应 ${s.model||''} · prompt ${nf(s.pt)} + completion ${nf(s.ct)} = ${nf(s.tt)} tokens`;
+    case 'model_response': {
+      const sub = ViewerAssistant.responsePrefix(e.seq);
+      const tag = sub ? sub.prefix : '模型响应';
+      return `${tag} ${s.model||''} · prompt ${nf(s.pt)} + completion ${nf(s.ct)} = ${nf(s.tt)} tokens` +
+        (sub ? sub.suffix : '');
+    }
     case 'action_requested': return `请求 ${toolLabel(s.tool)} · ${readableReq(s.tool, s.req)}` +
       (s.note ? ` · self_note（未经核验）：${s.note}` : '');
     case 'action_accepted':
       return `已受理 · ${eventPhrase(s, ' · ')} · 计划 ${fmtDur(s.dur)}` +
-        ViewerWording.continuationNote(e.seq, S.uses, fmtHM);
+        ViewerWording.continuationNote(e.seq, S.uses, fmtHM) + ViewerAssistant.acceptedSuffix(e.seq);
     case 'action_rejected':
       return `被拒绝 · ${s.err||'—'}${s.reason?' · '+s.reason:''}`;
-    case 'action_result': return resultText(s);
+    case 'action_result': return resultText(s, e.seq);
     case 'activity_progress':
       return `活动段 · ${eventPhrase(s, ' ')}` +
         ` · ${statusLabel(s.status)} · 已进行 ${fmtDur(s.elapsed)}${s.bnd?' · '+bndLabel(s.bnd):''}`;
@@ -743,14 +750,15 @@ function eventPhrase(s, separator){
   return ViewerWording.targetPhrase(s, [ViewerWording.eventContentId(s.played, s.contentId)], S.orders)
     ?? `${actTypeLabel(s.kind, s.tg)}${s.tg||s.dest||s.appId? separator+actTargetText(s):''}`;
 }
-/** @brief 动作结果行：每条商品履约记录一段「 · 订单 <商品> ¥<金额>」接渠道，有支付 app 再接「 · 支付 <名称>」。 */
-function resultText(s){
+/** @brief 动作结果行：商品履约订单段与个人助手咨询详情。 */
+function resultText(s, seq){
   const ord=(s.orders||[]).map(o=>{
     const payment=o.payment_app_id ? ` · 支付 ${ViewerWording.name('app', o.payment_app_id)}` : '';
     return ` · 订单 ${ViewerWording.name('goods', o.goods_id)} ¥${fmtFen(o.total_price_fen)}` +
       ViewerWording.orderChannel(o.app_id) + payment;
   }).join('');
-  return `结果 ${statusLabel(s.status)}${s.msg?' · '+s.msg:''}${s.err?' · '+s.err:''}${ord}`;
+  return `结果 ${statusLabel(s.status)}${s.msg?' · '+s.msg:''}${s.err?' · '+s.err:''}${ord}` +
+    ViewerAssistant.resultSuffix(seq);
 }
 /** @brief 世界事件行：三种手机事件写它们的写法（带 app 名与步骤或标题），其余写种类、活动名、计划、事务与 app 推送。 */
 function environmentText(e, s){
@@ -1140,7 +1148,7 @@ function tlRow(e){
   row.onclick = ()=>toggleDetail(row, e.seq);
   return row;
 }
-/** @brief 展开或收起一行事件的全文：第一次展开时插入详情（模型请求带「查看上下文」按钮），再按字节区间读入全文；
+/** @brief 展开或收起一行事件的全文：第一次展开时插入上下文/个人助手交互卡片与操作按钮，再按字节区间读入全文；
  *  读不到时在详情里写读取失败并写英文错误日志。 */
 async function toggleDetail(row, seq){
   let det = row.nextElementSibling;
@@ -1150,12 +1158,14 @@ async function toggleDetail(row, seq){
   }
   det = document.createElement('div');
   det.className='tl-detail on';
-  if (S.bySeq.get(seq)?.type === 'model_request') {
+  const isReq = S.bySeq.get(seq)?.type === 'model_request';
+  if (isReq) {
     const button = document.createElement('button');
     button.type = 'button'; button.textContent = '查看上下文';
     button.onclick = () => ContextView.select(seq);
     det.appendChild(button);
   }
+  appendAssistantDetail(det, seq, isReq);
   const pre = document.createElement('pre');
   pre.textContent = '读取中 …';
   det.appendChild(pre);
@@ -1165,6 +1175,27 @@ async function toggleDetail(row, seq){
     console.error('Event body could not be read:', seq, error.message);
     pre.textContent = '读取失败：'+error.message;
   }
+}
+/** @brief 为个人助手相关事件在原文前插入快捷跳转按钮与结构化问答交互卡片。 */
+function appendAssistantDetail(det, seq, isReq){
+  const info = ViewerAssistant.timelineDetail(seq);
+  if (!info) return;
+  if (!isReq && info.firstContextSeq != null) {
+    const ctxBtn = document.createElement('button');
+    ctxBtn.type = 'button'; ctxBtn.textContent = '查看个人助手子会话';
+    ctxBtn.onclick = () => ContextView.select(info.firstContextSeq);
+    det.appendChild(ctxBtn);
+  }
+  if (info.hasCalendarActivity) {
+    const calBtn = document.createElement('button');
+    calBtn.type = 'button'; calBtn.textContent = '定位活动日历';
+    calBtn.onclick = () => ActivityCalendar.openActivity(info.aid);
+    det.appendChild(calBtn);
+  }
+  const card = document.createElement('div');
+  card.className = 'tl-assistant';
+  card.innerHTML = info.html;
+  det.appendChild(card);
 }
 
 /* ---------- 共用所选日期的活动日历、活动表与地点会话 ---------- */
@@ -1855,6 +1886,7 @@ function resetRun(){
   TL.inited=false; TL.types=new Set(); TL.kw=''; TL.rendered=0;
   RS.loaded=false; RS.items=[]; RS.kw='';
   ContextView.reset();
+  ViewerAssistant.reset();
   ActivityCalendar.reset();
   const sqlBody = $('#sql-body'); sqlBody.dataset.inited=''; sqlBody.innerHTML='';
 }

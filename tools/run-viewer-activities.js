@@ -217,13 +217,22 @@ const ActivityCalendar = {};
       '<div class="empty">当天没有活动记录</div>') + '<div id="activity-detail" aria-live="polite"></div>';
   }
 
-  /** @brief 只登记活动自身已记录的受理与进度序号。 */
+  const SOURCE_LABELS = {
+    action_requested:'请求', action_accepted:'受理', activity_progress:'进度',
+    action_result:'结果', environment_event:'世界事件',
+    model_request:'子会话请求', model_response:'子会话响应',
+  };
+
+  /** @brief 登记活动已记录的受理与进度序号，个人助手咨询另含请求、结果与子会话事件。 */
   function sourceSequences(row){
-    return [...new Set(row.activities.flatMap(activity=>[activity.acceptSeq,...activity.progress.map(part=>part.seq)]))]
-      .filter(sequence=>sequence!=null).sort((left,right)=>left-right);
+    return [...new Set(row.activities.flatMap(activity=>[
+      activity.acceptSeq,
+      ...activity.progress.map(part=>part.seq),
+      ...ViewerAssistant.extraSources(activity.aid),
+    ]))].filter(sequence=>sequence!=null).sort((left,right)=>left-right);
   }
 
-  /** @brief 显示完整成员与来源，选中同一对象的所有可见区间。 */
+  /** @brief 显示完整成员、个人助手交互记录与来源，选中同一对象的所有可见区间。 */
   function select(index, focus=null){
     const row = state.rows[index];
     state.selected = row.aid;
@@ -235,13 +244,15 @@ const ActivityCalendar = {};
     $('#calendar-activity').value = String(index);
     const sources = [...state.sequences].map(sequence=>{
       const event = S.bySeq.get(sequence);
-      return `<button data-calendar-event="${sequence}">${event.type==='action_accepted'?'受理':'进度'} ` +
+      return `<button data-calendar-event="${sequence}">${SOURCE_LABELS[event.type]||event.type} ` +
         `#${sequence} · ${esc(fmtT(event.t))}</button>`;
     }).join('');
     const members = row.activities.map(activity=>`<li>${esc(actTargetText(activity))} · ` +
       `${esc(fmtT(activity.start))}–${esc(fmtT(activity.end))} · 已结算 ${fmtDur(activity.actualSeconds)}</li>`).join('');
+    const assistant = row.activities.length===1 && row.activities[0].kind==='assistant'
+      ? ViewerAssistant.renderCalendarPanel(row.activities[0].aid) : '';
     $('#activity-detail').innerHTML = `<div class="card calendar-detail"><h3>${esc(row.label)}</h3>` +
-      `<p>${esc(agentName(row.agent))} · ${esc(timing(row))}</p>` +
+      `<p>${esc(agentName(row.agent))} · ${esc(timing(row))}</p>${assistant}` +
       `<details><summary>完整活动与来源（可跨日）</summary><ul>${members}</ul>` +
       `<h4>相关事件 · 活动全部来源</h4><div class="calendar-sources">${sources||'没有记录来源事件'}</div>` +
       '<pre id="calendar-event-body">选择事件查看记录原文</pre></details></div>';
@@ -300,6 +311,21 @@ const ActivityCalendar = {};
     if (selected>=0) select(selected,state.focus);
   }
 
+  /** @brief 从时间线跳转并选中指定活动。 */
+  function openActivity(aid){
+    const activity = S.acts.find(item=>item.aid===aid);
+    if (!activity) return;
+    const filter = $('#agent-filter');
+    if (filter.value && filter.value!==String(activity.agent)) filter.value = '';
+    state.agent = agentFilterVal();
+    state.day = dateKey(activity.start);
+    clearSelection();
+    switchView('activities');
+    const index = state.rows.findIndex(row=>row.activities.some(item=>item.aid===aid));
+    if (index>=0) select(index);
+    $('#activity-detail').scrollIntoView({block:'nearest'});
+  }
+
   /** @brief 绑定日期、缩放与事件委托，详情入口位于图外。 */
   function bind(){
     $('#calendar-date').onchange = event=>changeDay(event.target.value);
@@ -309,13 +335,16 @@ const ActivityCalendar = {};
     $('#calendar-earlier').onclick = ()=>changeRange(state.span,-1);
     $('#calendar-later').onclick = ()=>changeRange(state.span,1);
     $('#act-body').onclick = event=>{
-      const row = event.target.closest('[data-calendar-row]'), source = event.target.closest('[data-calendar-event]');
+      const row = event.target.closest('[data-calendar-row]');
+      const source = event.target.closest('[data-calendar-event]');
+      const ctx = event.target.closest('[data-assistant-context]');
       if (row){ select(Number(row.dataset.calendarRow),Number(row.dataset.calendarCenter));
         $('#activity-detail').scrollIntoView({block:'nearest'}); }
       if (source) return readEvent(Number(source.dataset.calendarEvent));
+      if (ctx) return ContextView.select(Number(ctx.dataset.assistantContext));
     };
     bindPicker();
   }
 
-  Object.assign(ActivityCalendar,{render,bind,reset,select,readEvent,selectedDay});
+  Object.assign(ActivityCalendar,{render,bind,reset,select,readEvent,selectedDay,openActivity});
 }

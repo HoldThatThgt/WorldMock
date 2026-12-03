@@ -128,6 +128,7 @@ lookup_targets       {"kind": "product", "keyword": "咖啡", "limit": 10, "offs
 查看器按 `agent_id` 支持多人物切换，并在总览令牌表展示缓存命中令牌、未命中令牌与缓存命中率；`TOOL_LABELS` 包含 `continue_activity`（「继续当前活动」）、`lookup_targets`（「检索目标」）与 `ask_assistant`（「咨询个人助手」），模型请求筛选面板提供 `all`、`action`、`search_session`、`assistant_session`、`other` 五个阶段视图（其中 `LLM Search Session` 与个人助手子会话分别依据 `purpose === 'search_session'` 与 `purpose === 'assistant_session'` 按 `activity_id` 隔离折叠归并展示内部多轮工具检索轨迹，不污染主唤醒列表），上下文画面支持解析 `工具层.gate`、追加的 `role: "tool"` 差量及日内 Compaction 节点；提取 SQL 采用 `wakeup_id` 与 `activity_id` 关联事件，`ACTION_WORDS` 将 `search` 展示为「搜索」、`assistant` 展示为「咨询」。`worldmock status` 的 `observed_model_usage` 与 `result.json` 的 `token_stats` 同步输出 `cached_input_tokens`、`uncached_input_tokens` 与 `cache_hit_ratio`。
 活动日历按运行当地日期切换，默认总览全天，顺序执行的活动复用显示行；可放大到六小时或一小时并前后移动。
 点击条块或搜索选择当天活动可读完整名称、准确时段和相关事件；短活动与没有结算区间的活动也可通过选择器访问。
+在**活动日历**点击个人助手咨询活动或在**时间线**展开个人助手相关事件，可直接阅读完整提问、个人助手回复、核验推荐卡片与子会话多轮工具调用轨迹，并一键跳转至**上下文**或对应活动日历条目。
 时间图、活动表、活动数量和地点会话共用所选日期；展开「当天活动表」可查看当天起止与结算时长。
 跨日活动的完整起止、累计时长与事件原文在「完整活动与来源（可跨日）」中查看。
 人物可见范围见[人物设计](../design/06-agent.md)。

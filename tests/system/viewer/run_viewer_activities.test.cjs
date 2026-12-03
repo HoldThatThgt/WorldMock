@@ -451,3 +451,89 @@ test('assistant activities render on the calendar with their own label and never
   assert.match(detail(view),/咨询ChatGPT：推荐附近午饭与咖啡/);
   assert.deepEqual(view.errors,[]);
 });
+
+test('selecting an assistant activity displays full prompt, reply, verified cards and sub-session links', async t=>{
+  const start=at('2026-01-05T11:00:00+08:00');
+  const catalog=withCatalog({
+    apps:[{app_id:'chatgpt',name:'ChatGPT',role:'assistant'},{app_id:'meituan',name:'美团',role:'content'}],
+    goods:[{goods_id:'beef-noodles',name:'牛肉面'}],
+    locations:[{location_id:'home',name:'家'},{location_id:'poi-cafe',name:'街角咖啡馆'}],
+  });
+  const answer={
+    reply:'推荐先点一碗牛肉面补充能量，\n也可以顺路去街角咖啡馆休息。',
+    goods_rows:[{goods_id:'beef-noodles',name:'假名字',price_fen:2800,store_id:'poi-cafe',selling_app_id:'meituan',
+      available:true}],
+    place_rows:[{location_id:'poi-cafe',name:'假地点',kind:'cafe',open_now:true,opening_hours:['08:00–22:00']}],
+  };
+  const askBase=(id,status,elapsed,extra={})=>({activity_id:id,agent_id:1,kind:'assistant',location_id:'home',
+    started_at:start,planned_duration_seconds:180,elapsed_seconds:elapsed,status,
+    data:{action:'assistant',app_id:'chatgpt',thread_turn:1,new_chat:true,
+      prompt:'今天中午吃什么比较合适？<script>x</script>',...extra}});
+  const req1={model:'gpt-4o',messages:[{role:'system',content:'你是个人助手 ChatGPT。'},
+    {role:'user',content:'{"prompt":"今天中午吃什么"}'}]};
+  const req2={model:'gpt-4o',messages:[...req1.messages]};
+  const res1={choices:[{message:{content:'',tool_calls:[{id:'t1',type:'function',
+    function:{name:'query_memories',arguments:'{}'}}]}}]};
+  const res2={choices:[{message:{content:'',tool_calls:[{id:'t2',type:'function',
+    function:{name:'submit_assistant_reply',arguments:'{}'}}]}}]};
+  const view=await viewer(ordered([
+    event('action_requested',{tool_name:'ask_assistant',
+      request:{app:'ChatGPT',prompt:'今天中午吃什么比较合适？<script>x</script>',new_chat:true}},
+    {action_id:'act-ask-1',occurred_at:start}),
+    event('action_accepted',{status:'in_progress',activity:askBase('ask-1','active',0)},
+      {action_id:'act-ask-1',activity_id:'ask-1',occurred_at:start}),
+    event('model_request',{phase:'request',purpose:'assistant_session',call_id:'c1',attempt:1,request:req1},
+      {event_id:'mr-1',action_id:'act-ask-1',activity_id:'ask-1',occurred_at:start+60}),
+    event('model_response',{phase:'response',purpose:'assistant_session',call_id:'c1',response:res1},
+      {caused_by:['mr-1'],action_id:'act-ask-1',activity_id:'ask-1',occurred_at:start+60}),
+    event('model_request',{phase:'request',purpose:'assistant_session',call_id:'c2',attempt:1,request:req2},
+      {event_id:'mr-2',action_id:'act-ask-1',activity_id:'ask-1',occurred_at:start+120}),
+    event('model_response',{phase:'response',purpose:'assistant_session',call_id:'c2',response:res2},
+      {caused_by:['mr-2'],action_id:'act-ask-1',activity_id:'ask-1',occurred_at:start+120}),
+    event('activity_progress',{activity:{...askBase('ask-1','completed',180,{answer}),ended_at:start+180},
+      interval_start:start,interval_end:start+180},{action_id:'act-ask-1',activity_id:'ask-1',occurred_at:start+180}),
+    event('action_result',{status:'completed',message:'Activity completed',
+      activity:{...askBase('ask-1','completed',180,{answer}),ended_at:start+180}},
+    {action_id:'act-ask-1',activity_id:'ask-1',occurred_at:start+180}),
+    event('action_accepted',{status:'in_progress',
+      activity:{...askBase('ask-2','active',0,{thread_turn:2,new_chat:false,prompt:'晚饭呢？'}),
+        started_at:start+300}},{action_id:'act-ask-2',activity_id:'ask-2',occurred_at:start+300}),
+    event('action_accepted',{status:'in_progress',
+      activity:{...askBase('ask-3','active',0,{thread_turn:3,new_chat:false,prompt:'夜宵取消了'}),
+        started_at:start+600}},{action_id:'act-ask-3',activity_id:'ask-3',occurred_at:start+600}),
+    event('activity_progress',{activity:{...askBase('ask-3','cancelled',60,
+      {thread_turn:3,new_chat:false,prompt:'夜宵取消了'}),started_at:start+600,ended_at:start+660},
+      interval_start:start+600,interval_end:start+660},
+    {action_id:'act-ask-3',activity_id:'ask-3',occurred_at:start+660}),
+  ]),{catalog});
+  t.after(()=>view.close());
+  view.activities();
+  select(view,0);
+  const html=detail(view);
+  assert.ok(html.includes('个人助手交互记录'));
+  assert.ok(html.includes('咨询ChatGPT · 第 1 轮（新对话） · 已完成'));
+  assert.ok(html.includes('今天中午吃什么比较合适？&lt;script&gt;x&lt;/script&gt;'));
+  assert.ok(!html.includes('<script>x</script>'));
+  assert.ok(html.includes('推荐先点一碗牛肉面补充能量'));
+  assert.ok(html.includes('牛肉面 · ¥28.00 · 街角咖啡馆 · 经美团 · 可下单'));
+  assert.ok(html.includes('街角咖啡馆（cafe） · 08:00–22:00 · 营业中'));
+  assert.ok(!html.includes('假名字') && !html.includes('假地点'));
+  assert.ok(html.includes('子会话检索轨迹（共 2 轮）'));
+  assert.ok(html.includes('调用 query_memories') && html.includes('调用 submit_assistant_reply'));
+  for(const label of ['请求 #1','受理 #2','子会话请求 #3','子会话响应 #4','进度 #7','结果 #8']){
+    assert.ok(html.includes(label),label);
+  }
+  await view.run('ActivityCalendar.readEvent(4)');
+  assert.equal(JSON.parse(view.get('#calendar-event-body').textContent).event_seq,4);
+  await view.get('#act-body').onclick({target:{closest(sel){
+    return sel==='[data-assistant-context]'?{dataset:{assistantContext:'3'}}:null;
+  }}});
+  assert.equal(view.state.view,'context');
+  assert.ok(view.get('#ctx-body').innerHTML.includes('value="3" selected'));
+  view.activities();
+  select(view,1);
+  assert.ok(detail(view).includes('等待个人助手回复（尚未结算完成）'));
+  select(view,2);
+  assert.ok(detail(view).includes('没有答完（已取消）'));
+  assert.deepEqual(view.errors,[]);
+});

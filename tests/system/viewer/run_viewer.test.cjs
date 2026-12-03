@@ -1099,6 +1099,83 @@ test('ask_assistant requests and assistant_session trajectories render isolated 
   } finally { app.close(); }
 });
 
+test('timeline renders assistant consultation summaries, detail cards, missing names and calendar jumps', async t => {
+  const catalog = withCatalog({
+    apps: [{app_id: 'chatgpt', name: 'ChatGPT', role: 'assistant'}, {app_id: 'meituan', name: '美团', role: 'content'}],
+    goods: [{goods_id: 'beef-noodles', name: '牛肉面'}],
+    locations: [{location_id: 'home', name: '家'}, {location_id: 'poi-cafe', name: '街角咖啡馆'}],
+  });
+  const answer = {
+    reply: '建议去街角咖啡馆点一份牛肉面，<img src=x>顺便休息十分钟。',
+    goods_rows: [{goods_id: 'beef-noodles', price_fen: 2800, store_id: 'poi-cafe', selling_app_id: 'meituan',
+      available: false, unavailable_reason: '当前打烊'}, {goods_id: 'missing-goods', price_fen: 500}],
+    place_rows: [{location_id: 'poi-cafe', kind: 'cafe', open_now: false, today_hours: '09:00–18:00'}],
+  };
+  const snap = (status, extra = {}) => ({activity_id: 'ask-tl-1', agent_id: 1, kind: 'assistant', location_id: 'home',
+    started_at: epoch, planned_duration_seconds: 180, elapsed_seconds: status === 'completed' ? 180 : 0, status,
+    data: {action: 'assistant', app_id: 'chatgpt', thread_turn: 2, new_chat: false,
+      prompt: '现在还能点什么热食？', ...extra}});
+  const req = {model: 'test-gpt', messages: [{role: 'system', content: '你是个人助手 ChatGPT。'},
+    {role: 'user', content: '{"prompt":"现在还能点什么热食？"}'}]};
+  const res = {choices: [{message: {content: '', tool_calls: [{id: 'c1', type: 'function',
+    function: {name: 'submit_assistant_reply', arguments: '{}'}}]}}],
+  usage: {prompt_tokens: 100, completion_tokens: 20, total_tokens: 120}};
+  const view = await viewer([
+    event('action_requested', {tool_name: 'ask_assistant', request: {
+      app: 'ChatGPT', prompt: '现在还能点什么热食？', new_chat: false}}, {action_id: 'a-tl-1'}),
+    event('action_accepted', {status: 'in_progress', activity: snap('active')},
+      {action_id: 'a-tl-1', activity_id: 'ask-tl-1'}),
+    event('action_result', {status: 'in_progress', message: 'Assistant consultation started',
+      activity: snap('active')}, {action_id: 'a-tl-1', activity_id: 'ask-tl-1'}),
+    event('model_request', {phase: 'request', purpose: 'assistant_session', call_id: 'c-tl', attempt: 1,
+      request: req}, {event_id: 'req-tl-1', action_id: 'a-tl-1', activity_id: 'ask-tl-1'}),
+    event('model_response', {phase: 'response', purpose: 'assistant_session', call_id: 'c-tl', response: res},
+      {caused_by: ['req-tl-1'], action_id: 'a-tl-1', activity_id: 'ask-tl-1'}),
+    event('activity_progress', {activity: snap('completed', {answer}), interval_start: epoch,
+      interval_end: epoch + 180}, {action_id: 'a-tl-1', activity_id: 'ask-tl-1', occurred_at: epoch + 180}),
+    event('action_result', {status: 'completed', message: 'Activity completed',
+      activity: snap('completed', {answer})}, {action_id: 'a-tl-1', activity_id: 'ask-tl-1', occurred_at: epoch + 180}),
+    event('action_requested', {tool_name: 'ask_assistant', request: {
+      app: '未知助手', prompt: '被拒绝的请求原文', new_chat: true}}, {action_id: 'a-tl-rej'}),
+    event('action_result', {status: 'cancelled', message: 'Activity cancelled',
+      activity: {...snap('cancelled'), activity_id: 'ask-tl-2'}},
+    {action_id: 'a-tl-2', activity_id: 'ask-tl-2', occurred_at: epoch + 240}),
+  ], {catalog});
+  t.after(() => view.close());
+  assert.equal(view.summary(2), '已受理 · 咨询ChatGPT：现在还能点什么热食？ · 计划 3分 · 第 2 轮（追问）');
+  assert.equal(view.summary(3), '结果 进行中 · Assistant consultation started · 咨询ChatGPT：现在还能点什么热食？ · 第 2 轮（追问）');
+  assert.equal(view.summary(5),
+    '个人助手子会话模型响应  · prompt 100 + completion 20 = 120 tokens · 调用 submit_assistant_reply');
+  assert.equal(view.summary(7), '结果 已完成 · Activity completed · 咨询ChatGPT（第 2 轮（追问）） · ' +
+    '回复：建议去街角咖啡馆点一份牛肉面，<img src=… · 推荐商品 2 项 · 推荐地点 1 项');
+  assert.equal(view.summary(9), '结果 已取消 · Activity cancelled · 咨询ChatGPT（第 2 轮（追问）） · 没有答完');
+
+  // 展开 model_request 仍以「查看上下文」作为首个按钮，同时附带「定位活动日历」与交互卡片。
+  view.run('var reqRow = document.createElement("div")');
+  await view.run('toggleDetail(reqRow, 4)');
+  assert.equal(view.run('reqRow.nextElementSibling.children[0].textContent'), '查看上下文');
+  assert.equal(view.run('reqRow.nextElementSibling.children[1].textContent'), '定位活动日历');
+  const reqCard = view.run('reqRow.nextElementSibling.children[2].innerHTML');
+  assert.ok(reqCard.includes('建议去街角咖啡馆点一份牛肉面，&lt;img src=x&gt;顺便休息十分钟。'));
+  assert.ok(!reqCard.includes('<img src=x>'));
+  assert.ok(reqCard.includes('名称缺失（missing-goods）'));
+
+  // 展开结果事件提供「查看个人助手子会话」与「定位活动日历」按钮，点击「定位活动日历」可跳转到该咨询详情。
+  view.run('var resRow = document.createElement("div")');
+  await view.run('toggleDetail(resRow, 7)');
+  assert.equal(view.run('resRow.nextElementSibling.children[0].textContent'), '查看个人助手子会话');
+  assert.equal(view.run('resRow.nextElementSibling.children[1].textContent'), '定位活动日历');
+  await view.run('resRow.nextElementSibling.children[1].onclick()');
+  assert.equal(view.state.view, 'activities');
+  assert.ok(view.get('#activity-detail').innerHTML.includes('咨询ChatGPT · 第 2 轮（追问） · 已完成'));
+
+  // 未生成活动的孤立 ask_assistant 请求照常显示提问卡片。
+  view.run('var rejRow = document.createElement("div")');
+  await view.run('toggleDetail(rejRow, 8)');
+  assert.ok(view.run('rejRow.nextElementSibling.children[0].innerHTML').includes('被拒绝的请求原文'));
+  assert.deepEqual(view.errors, ['Missing recorded object name: missing-goods']);
+});
+
 test('activities page lists location sessions from the final world state', async t => {
   const session = (id, fields) => ({session_id: id, agent_id: 1, status: 'ended', activity_ids: [], ...fields});
   // 世界状态的活动条目都带自己的 activity_id：今天的导出是以它为键的对象，第二章之后是同样条目的数组。按键查在数组上

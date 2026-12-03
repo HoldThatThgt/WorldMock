@@ -34,3 +34,17 @@
   .calendar-toolbar{top:-12px}
   .calendar-axis{font-size:9px}
 }
+.assistant-record{margin:10px 0;padding:10px 12px;border:1px solid var(--line);border-left:3px solid #14b8a6;
+  border-radius:6px;background:var(--bg3)}
+.assistant-meta{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;color:var(--fg-dim);
+  font-size:12px}
+.assistant-meta strong{color:var(--fg)}
+.assistant-block{margin-top:8px}
+.assistant-label{font-size:11px;color:var(--fg-dim);margin-bottom:2px}
+.assistant-text{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--fg)}
+.assistant-empty{color:var(--fg-dim);font-style:italic}
+.assistant-cards,.assistant-turns{margin-top:4px;font-size:12px;color:var(--fg-dim)}
+.assistant-sub{color:var(--fg-dim);font-size:11px}
+.assistant-record ul{margin:4px 0 0;padding-left:18px}
+.tl-assistant{margin:8px 0}
+.tl-detail>button{margin-right:6px;margin-bottom:4px}
