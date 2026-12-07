@@ -259,18 +259,18 @@ MUTATIONS = (
         ("tests/integration/footprints/test_acs_export.py"
          "::test_location_stays_artifact_is_compared_with_the_projection_of_the_events",)),
     SourceMutation("rules_version_still_five", 'worldmock.exchange_engine.definitions.constants::RULES_VERSION',
-        "RULES_VERSION = 9", "RULES_VERSION = 8",
+        "RULES_VERSION = 10", "RULES_VERSION = 9",
         ("tests/unit/exchange/test_constants.py::test_fixed_travel_delivery_map_and_push_constants",)),
     SourceMutation("catalog_format_version_still_five", 'worldmock.resource_engine.catalog.models::CatalogManifest',
-        "format_version: Literal[8]", "format_version: Literal[7]",
+        "format_version: Literal[9]", "format_version: Literal[8]",
         ("tests/unit/catalog/test_manifest_version.py"
          "::test_otherwise_complete_package_with_an_old_version_number_is_refused",)),
     SourceMutation("world_schema_version_still_fifteen", 'worldmock.state.world.world::WORLD_SCHEMA_VERSION',
-        "WORLD_SCHEMA_VERSION = 20", "WORLD_SCHEMA_VERSION = 19",
+        "WORLD_SCHEMA_VERSION = 21", "WORLD_SCHEMA_VERSION = 20",
         ("tests/unit/test_environment_engine_admission.py"
          "::test_assistant_call_claims_second_slot_and_allows_in_transit_or_departure",)),
     SourceMutation("export_schema_version_still_seven", 'worldmock.recording_engine.export.export::EXPORT_SCHEMA_VERSION',
-        "EXPORT_SCHEMA_VERSION = 12", "EXPORT_SCHEMA_VERSION = 11",
+        "EXPORT_SCHEMA_VERSION = 13", "EXPORT_SCHEMA_VERSION = 12",
         ("tests/integration/footprints/test_acs_export.py"
          "::test_actual_purchase_content_and_current_artifacts_are_authenticated",)),
     SourceMutation("result_details_schema_refuses_query", 'worldmock.agents.prompt.prompt_schemas::_RESULT_DETAILS',
@@ -643,12 +643,14 @@ MUTATIONS = (
         ("tests/integration/life/test_search_activity.py::test_prefer_sets_data_app_id_only_when_order_app_matches",
          "tests/unit/life/test_search_rules.py"
          "::test_search_catalog_view_enforces_prefer_scope_offers_places_and_fact_guard")),
-    SourceMutation("empty_search_app_draw_skipped",
+    SourceMutation("unscoped_empty_search_fabricates_order_app",
         'worldmock.simulation_engine.activities.search.search_activity::attribute_search_app',
-        'return random_stream(random_state, f"search-app:{activity.origin_action_id}").choice(apps)',
-        "return None",
+        "    return None",
+        "    return next(iter(order_app_ids(inputs.catalog)), None)",
         ("tests/integration/life/test_search_answer.py"
-         "::test_app_use_attribution_covers_prefer_lock_majority_tie_break_and_empty_draw",)),
+         "::test_app_use_attribution_covers_prefer_lock_majority_tie_break_and_empty_draw",
+         "tests/integration/life/test_persona_situation_and_online_goods.py"
+         "::test_unscoped_place_or_walkin_search_emits_no_app_usage_footprint")),
     SourceMutation("search_fact_guard_skips_scoped_app_check",
         'worldmock.simulation_engine.activities.search.search_catalog::validate_fact_ids',
         "not _goods_in_scope(catalog, gid, current_city, scoped_app_id)",
@@ -1535,8 +1537,8 @@ MUTATIONS = (
          "::test_intercity_conclude_activity_forbidden_while_intracity_allowed",)),
     SourceMutation("intercity_weather_uses_origin_only",
         'worldmock.simulation_engine.scheduling.clock.weather::trip_weather_factor',
-        "return min(city_weather_factor(state, origin_city), city_weather_factor(state, destination_city))",
-        "return city_weather_factor(state, origin_city)",
+        "return min(city_weather_factor(catalog, state, origin_city), city_weather_factor(catalog, state, destination_city))",
+        "return city_weather_factor(catalog, state, origin_city)",
         ("tests/integration/life/test_intercity_travel_and_hotel.py"
          "::test_intercity_weather_uses_min_factor_freezes_and_switches_environment",)),
     SourceMutation("hotel_checkout_ignores_0600_daycut",
@@ -1813,8 +1815,8 @@ MUTATIONS = (
         ("tests/integration/life/test_palate_layer.py::test_the_palate_is_shown_when_not_hungry",)),
     SourceMutation("palate_changes_not_delivered",
         'worldmock.simulation_engine.observation.layers.observe::_environment_changes',
-        '("observed_at", "body", "palate", "location", "weather", "duty", "tomorrow")',
-        '("observed_at", "body", "location", "weather", "duty", "tomorrow")',
+        '("observed_at", "body", "palate", "location", "weather", "temperature_c", "duty", "tomorrow")',
+        '("observed_at", "body", "location", "weather", "temperature_c", "duty", "tomorrow")',
         ("tests/integration/life/test_palate_layer.py::test_a_palate_change_is_delivered_whole",
          "tests/unit/life/test_lookup_targets_and_gate.py"
          "::test_layer_changes_write_the_palate_whole_only_when_it_changed")),
@@ -1894,4 +1896,54 @@ MUTATIONS = (
         ("tests/unit/footprints/test_app_usage.py"
          "::test_completion_effects_evidence_outside_the_contract_is_an_integrity_failure[palate-without-food]",)),
     # ---- 饮食重样与熟店结束 ----
+    # ---- 分城气象与昼夜温度开始 ----
+    SourceMutation("snow_allows_warm_min_temp",
+        'worldmock.exchange_engine.weather::check_weather_physics',
+        'if condition == "snow" and min_temp_c > SNOW_MAX_MIN_TEMP_C:', "if False:",
+        ("tests/unit/exchange/test_weather_temperature.py"
+         "::test_check_weather_physics_validates_enum_domain_order_and_snow_bound",
+         "tests/unit/catalog/test_weather_catalog.py"
+         "::test_weather_catalog_rejects_ordering_duplicates_missing_cities_gaps_and_physics")),
+    SourceMutation("weather_window_skips_buffer_days",
+        'worldmock.configuration.inputs.environment::validate_weather_window',
+        "req_start = first_day - timedelta(days=1)", "req_start = first_day",
+        ("tests/unit/catalog/test_weather_catalog.py::test_valid_multicity_weather_covers_window_plus_minus_one_day",)),
+    SourceMutation("diurnal_pre_dawn_uses_today_max",
+        'worldmock.exchange_engine.weather::interpolate_temperature_c',
+        "temp0 = float(lookup(prev_day.isoformat()).max_temp_c)", "temp0 = float(today_weather.max_temp_c)",
+        ("tests/unit/exchange/test_weather_temperature.py"
+         "::test_interpolate_temperature_anchors_continuity_and_cross_midnight_boundaries",)),
+    SourceMutation("temperature_changes_not_delivered",
+        'worldmock.simulation_engine.observation.layers.observe::_environment_changes',
+        '("observed_at", "body", "palate", "location", "weather", "temperature_c", "duty", "tomorrow")',
+        '("observed_at", "body", "palate", "location", "weather", "duty", "tomorrow")',
+        ("tests/integration/life/test_weather_temperature_runtime.py"
+         "::test_declared_temperature_updates_environment_layer_delta_without_altering_body",)),
+    SourceMutation("weather_artifact_not_compared",
+        'worldmock.recording_engine.validation.validation::validate_export',
+        'if project_frozen_weather(root, manifest["frozen_run_manifest"], manifest["daily_coverage"]) != weather:',
+        "if False:",
+        ("tests/integration/life/test_weather_temperature_runtime.py"
+         "::test_midnight_weather_events_and_weather_jsonl_export_roundtrip[True]",)),
+    # ---- 分城气象与昼夜温度结束 ----
+    # ---- 人设当下处境与线上商品索引开始 ----
+    SourceMutation("midnight_plan_drops_persona_situation",
+        'worldmock.simulation_engine.scheduling.plans.day_plan_inputs::_persona',
+        '"本周事务": config.situation.busy_this_week,',
+        '"本周事务": None,',
+        ("tests/integration/runtime/test_persona_profile.py::test_midnight_plan_input_reads_the_persona_table",
+         "tests/integration/life/test_persona_situation_and_online_goods.py"
+         "::test_midnight_plan_carries_situation_habits_and_media_while_persona_layer_stays_static")),
+    SourceMutation("callable_index_hides_online_goods",
+        'worldmock.simulation_engine.observation.targets.callable_index::_online_goods_rows',
+        "if not goods_ids:", "if True:",
+        ("tests/integration/life/test_persona_situation_and_online_goods.py"
+         "::test_callable_index_online_goods_summarizes_app_shelves_and_is_invariant_across_cities",)),
+    SourceMutation("goods_summary_omitted_from_search_projection",
+        'worldmock.simulation_engine.activities.search.search_catalog::project_goods_row',
+        'if goods.summary is not None:\n        base["summary"] = goods.summary',
+        'if False:\n        base["summary"] = goods.summary',
+        ("tests/integration/life/test_persona_situation_and_online_goods.py"
+         "::test_goods_summary_validation_keyword_matching_and_card_passthrough",)),
+    # ---- 人设当下处境与线上商品索引结束 ----
 )

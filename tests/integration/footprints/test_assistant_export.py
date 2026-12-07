@@ -334,9 +334,9 @@ def assistant_export(tmp_path_factory, frozen_inputs):
 
 
 def test_assistant_activities_export_v11_with_verified_answers_and_clean_unfinished_states(assistant_export) -> None:
-    """@brief EXPORT_SCHEMA_VERSION=12：完成态 assistant 带 answer，提前取消与截止截断均不带 answer 且耗时符合随机流。"""
-    assert EXPORT_SCHEMA_VERSION == 12
-    assert assistant_export["manifest"]["schema_version"] == 12
+    """@brief EXPORT_SCHEMA_VERSION=13：完成态 assistant 带 answer，提前取消与截止截断均不带 answer 且耗时符合随机流。"""
+    assert EXPORT_SCHEMA_VERSION == 13
+    assert assistant_export["manifest"]["schema_version"] == 13
     rows, ids = assistant_export["rows"], assistant_export["ids"]
     assistant_rows = [row for row in rows.values() if row["activity_type"] == "assistant"]
     assert len(assistant_rows) == 4
@@ -471,7 +471,7 @@ def test_quality_v13_display_wording_and_evaluation_tools_handle_assistant_clean
 
     # memory_pilot：通过 v11 导出认证并正常产出分层记忆试点报告，不把子会话计入主决策回合。
     loaded = load_export(directory)
-    assert loaded.manifest["schema_version"] == 12
+    assert loaded.manifest["schema_version"] == 13
     pilot = pilot_report(directory)
     assert pilot["schema_version"] == "memory-pilot-1"
     assert pilot["metrics"]["M9"]["run_failures"] == 0

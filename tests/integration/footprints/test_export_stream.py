@@ -17,6 +17,7 @@ from worldmock.recording_engine.validation.frozen_environment import frozen_disp
 from worldmock.recording_engine.projections.activities.location_stays import project_location_stays
 from worldmock.foundation.serialization import canonical_json
 from worldmock.recording_engine.projections.commerce.purchases import project_purchase_facts
+from worldmock.recording_engine.projections.weather import project_frozen_weather
 from worldmock.recording_engine.reports.quality import build_quality_report
 from worldmock.recording_engine.projections.presentation.timeline_labels import timeline_sources
 
@@ -58,6 +59,7 @@ def test_streamed_export_equals_the_full_event_reference(fixture_run, tmp_path):
         "purchases": ("purchases.jsonl", project_purchase_facts(rows)),
         "app_usage": ("app-usage.jsonl", project_app_usage(rows)),
         "location_stays": ("location-stays.jsonl", project_location_stays(rows)),
+        "weather": ("weather.jsonl", project_frozen_weather(store.run_dir, store.manifest, manifest["daily_coverage"])),
     }
     for name, (path, records) in expected.items():
         raw, identity = _jsonl(records)

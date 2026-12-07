@@ -15,7 +15,7 @@ def _layer() -> dict:
     return {"layer": "环境层", "observed_at": "2026-01-05T08:00:00+08:00",
             "body": {key: levels[0] for key, levels in BODY_LEVELS.items()},
             "palate": {"fatigued": [], "familiar": []},
-            "location": {"session_kind": "stay", "name": "家"}, "weather": "晴",
+            "location": {"session_kind": "stay", "name": "家"}, "weather": "晴", "temperature_c": 12,
             "duty": {"day": "工作日", "hours": "09:00–18:00", "place": "公司", "breaks": ["12:00–13:00"],
                      "note": None, "status": "未到上班时间"},
             "tomorrow": {"date": "2026-01-06", "weekday": "星期二", "day": "工作日"}}

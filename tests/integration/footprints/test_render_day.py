@@ -313,7 +313,7 @@ def test_search_row_names_what_was_looked_up_and_the_app(engine_factory, tmp_pat
         assert started.status == "in_progress", started.error_code
         looked.append(finish_activity(engine, started, label))
     assert [(item.kind, item.status, item.data["app_id"], item.data["scoped"]) for item in looked] == [
-        ("search", "completed", "meituan", True), ("search", "completed", "eleme", False)]
+        ("search", "completed", "meituan", True), ("search", "completed", None, False)]
     labels = _labels(engine, tmp_path / "out", "搜索")
     assert labels == ["搜索食品 柠檬茶（美团）", "搜索纸巾"]
     assert not [(label, found) for label in labels for found in label_findings(label)]

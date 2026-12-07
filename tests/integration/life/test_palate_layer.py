@@ -27,7 +27,7 @@ from worldmock.simulation_engine.observation.layers.observe import ObservationBu
 from worldmock.state.world.agent import TasteRow, TasteTable
 
 #: 环境层的键序：palate 紧接 body，tomorrow 仍是最后一个键。
-ENVIRONMENT_KEYS = ["layer", "observed_at", "body", "palate", "location", "weather", "duty", "tomorrow"]
+ENVIRONMENT_KEYS = ["layer", "observed_at", "body", "palate", "location", "weather", "temperature_c", "duty", "tomorrow"]
 #: 四项体感的键。
 BODY_KEYS = {"appetite", "sleepiness", "relaxation", "social"}
 

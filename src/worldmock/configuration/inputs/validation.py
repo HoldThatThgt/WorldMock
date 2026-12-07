@@ -16,6 +16,7 @@ def validate_environment(environment_root: Path, *, metadata_loader=None) -> dic
         parse_personas_dir,
         parse_run_config_file,
         validate_assistant_routing,
+        validate_weather_window,
     )
     from worldmock.resource_engine.catalog.loader import load_catalog, validate_catalog_files
     from worldmock.resource_engine.registration.admission import validate_environment_entries
@@ -36,6 +37,7 @@ def validate_environment(environment_root: Path, *, metadata_loader=None) -> dic
         if catalog is not None:
             checked_personas = tuple(item.persona for item in personas_loaded) if personas_loaded is not None else ()
             _checked("config.toml", lambda: validate_assistant_routing(config[0], checked_personas, catalog), errors)
+            _checked("catalog", lambda: validate_weather_window(config[0], catalog), errors)
     if personas_loaded is not None and catalog is not None:
         personas = tuple(item.persona for item in personas_loaded)
         _checked("personas", lambda: _check_locations(personas, catalog), errors)

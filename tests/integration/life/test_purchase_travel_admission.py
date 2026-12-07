@@ -69,7 +69,7 @@ def _with_budget(engine_factory, difference):
     _, total = quoted_basket(probe.context.inputs, state, 1, ("online-notebook",), None)
     catalog = probe.context.catalog
     trip = plan_trip(catalog.graph, "home", "office", travel_method(catalog, "taxi"),
-                     city_weather_factor(state, "test-city"))
+                     city_weather_factor(catalog, state, "test-city"))
     engine = engine_factory(mutate=lambda persona, config: persona.update(
         initial_balance_fen=total + trip.fare_fen + difference))
     assert quote_goods(engine.context.inputs, engine.context.state, 1, "online-notebook", None) == quote
@@ -304,7 +304,7 @@ def test_fare_shortfall_preserves_the_actual_world_and_produces_the_declared_ref
     state = engine.context.state
     catalog = engine.context.catalog
     trip = plan_trip(catalog.graph, "home", "office", travel_method(catalog, "bus"),
-                     city_weather_factor(state, "test-city"))
+                     city_weather_factor(catalog, state, "test-city"))
     assert trip.fare_fen == 200
     before = state.model_dump(mode="json")
     event_seq = engine.context.store.last_event_seq
@@ -325,7 +325,7 @@ def test_departure_fare_receipt_uses_the_exact_world_accounts_and_zero_sum_trans
     before = state.model_dump(mode="json")
     catalog = engine.context.catalog
     trip = plan_trip(catalog.graph, "home", "office", travel_method(catalog, mode),
-                     city_weather_factor(state, "test-city"))
+                     city_weather_factor(catalog, state, "test-city"))
     assert trip.fare_fen == fare and trip.trip_id == f"home->office:{mode}"
     changed, receipt = pay_travel_fare(state, 1, trip)
     assert changed.accounts == {"agent:1": 0, "external:scenario": 0}
@@ -356,12 +356,11 @@ def _seed_with_weather(condition):
     """找出运行首日抽到指定天气的最小种子；声明的距离不随种子变化。"""
     import hashlib
 
-    from worldmock.exchange_engine.definitions.constants import WEATHER_FACTORS
-    from worldmock.foundation.randomness import random_stream
+    from worldmock.exchange_engine.weather import synthetic_daily_weather
 
     for seed in range(500):
         state = hashlib.sha256(f"random:{seed}".encode()).hexdigest()
-        if random_stream(state, "weather:test-city:2026-01-05").choice(tuple(WEATHER_FACTORS)) == condition:
+        if synthetic_daily_weather(state, "test-city", "2026-01-05").condition == condition:
             return seed
     raise AssertionError(condition)
 
@@ -369,9 +368,9 @@ def _seed_with_weather(condition):
 def test_tool_layer_quotes_the_declared_distance_for_every_travel_method(engine_factory, tmp_path):
     """家到公司声明 12,600 米、当天小雨：工具层给出的用时和车费就是按声明值算出的结果。"""
     engine = engine_factory(_declared_world(tmp_path, ("home", "office", 12600)))
-    state, graph = engine.context.state, engine.context.catalog.graph
-    assert state.weather_by_date == {"2026-01-05": {"test-city": "light_rain"}}
-    assert city_weather_factor(state, "test-city") == 0.85
+    state, catalog, graph = engine.context.state, engine.context.catalog, engine.context.catalog.graph
+    assert catalog.daily_weather("test-city", "2026-01-05").condition == "light_rain"
+    assert city_weather_factor(catalog, state, "test-city") == 0.85
     assert graph.distance_meters("home", "office") == 12600 and graph.path("home", "office") == ("home", "office")
     trips = {mode: plan_trip(graph, "home", "office", travel_method(engine.context.catalog, mode), 0.85)
              for mode in ("walking", "driving", "taxi", "bus")}
@@ -398,7 +397,7 @@ def test_accepted_trip_over_the_declared_distance_takes_the_documented_time_in_e
     seed = _seed_with_weather(condition)
     engine = engine_factory(_declared_world(tmp_path, ("home", "office", 12600)),
                             mutate=lambda persona, config: config.update(seed=seed))
-    assert engine.context.state.weather_by_date == {"2026-01-05": {"test-city": condition}}
+    assert engine.context.catalog.daily_weather("test-city", "2026-01-05").condition == condition
     assert engine.context.catalog.shortest_m("home", "office") == 12600
     _, result = act(engine, f"declared-{condition}", travel("公司", method))
     assert result.status == "in_progress", result.error_code
@@ -428,7 +427,7 @@ def test_delivery_store_and_expected_arrival_follow_the_declared_distances(
     root = _declared_world(tmp_path, ("cafe", "office", cafe_m), ("noodle-1", "office", noodle_m))
     engine = engine_factory(root, mutate=at_office)
     catalog, state = engine.context.catalog, engine.context.state
-    assert city_weather_factor(state, "test-city") == 0.85
+    assert city_weather_factor(catalog, state, "test-city") == 0.85
     assert (catalog.shortest_m("cafe", "office"), catalog.shortest_m("noodle-1", "office")) == (cafe_m, noodle_m)
     goods_id = next(key for key, item in catalog.goods.items() if item.name == goods)
     quote = quote_goods(engine.context.inputs, state, 1, goods_id, None)
@@ -493,7 +492,7 @@ def test_every_destination_lists_walking_first_then_dataset_methods_by_identity(
     """每个目的地列出全部出行方式：步行在前，其余按出行方式身份升序；车费、按当刻天气的用时和轻松或费力
     与受理结果同源，余额不够付车费的方式照样列出并标为不可用。"""
     engine = engine_factory(_custom_world(tmp_path))
-    assert city_weather_factor(engine.context.state, "test-city") == 0.85
+    assert city_weather_factor(engine.context.catalog, engine.context.state, "test-city") == 0.85
     all_locs = tuple(("location", lid) for lid in engine.context.catalog.locations)
     observed = engine.observations._observation_data(engine.context.state.agents[1], all_locs)
     _, result = act(engine, "ride", travel("公司", "电动车"))
@@ -646,13 +645,13 @@ def test_accepted_trip_stays_frozen_through_a_weather_change_and_a_reopened_run(
     from datetime import datetime
 
     from tests.life.environment_runtime import observe_only, settle_decision
-    from worldmock.exchange_engine.definitions.constants import WEATHER_FACTORS
+    from worldmock.exchange_engine.weather import synthetic_daily_weather
     from worldmock.simulation_engine.engine import LifeEngine
-    from worldmock.foundation.randomness import random_stream
+    from worldmock.simulation_engine.scheduling.clock.weather import current_weather
 
     def weather(seed, day):
         state = hashlib.sha256(f"random:{seed}".encode()).hexdigest()
-        return random_stream(state, f"weather:test-city:{day}").choice(tuple(WEATHER_FACTORS))
+        return synthetic_daily_weather(state, "test-city", day).condition
 
     seed = next(value for value in range(2000)
                 if (weather(value, "2026-01-05"), weather(value, "2026-01-06")) == ("sunny", "snow"))
@@ -675,8 +674,9 @@ def test_accepted_trip_stays_frozen_through_a_weather_change_and_a_reopened_run(
         else:
             advance_next(engine)
     state = engine.context.state
+    catalog = engine.context.catalog
     assert midnight < state.current_time < started.planned_end_at
-    assert state.weather_by_date["2026-01-06"] == {"test-city": "snow"} and city_weather_factor(state, "test-city") == 0.6
+    assert current_weather(catalog, state, "test-city") == "snow" and city_weather_factor(catalog, state, "test-city") == 0.6
     frozen = state.activities[result.activity_id]
     assert frozen.status == "active" and frozen.planned_end_at == started.planned_end_at
     assert frozen.planned_duration_seconds == 10500 and frozen.data == started.data

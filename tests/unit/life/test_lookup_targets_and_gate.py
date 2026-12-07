@@ -180,7 +180,7 @@ def _five_layers() -> dict:
                  "tools": []},
                 {"name": "旧目标", "kind": "product", "phase": None, "state": None, "actions": [], "tools": []},
             ],
-            "callable_index": {"goods": [], "prefer_apps": []},
+            "callable_index": {"goods": [], "online_goods": [], "prefer_apps": []},
         },
     }
 

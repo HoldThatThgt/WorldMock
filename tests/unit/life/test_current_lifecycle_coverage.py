@@ -203,7 +203,7 @@ def test_uncovered_search_recorder_failed_evidence_dispatcher_and_presentation_b
         action_id="act-s", agent_id=1, activity_id="search-1", origin_wakeup_id="wake-s",
         query="咖啡", prefer=None, scoped_app_id=None, current_location_id="home",
         location_name="家", opened_at_clock="08:00", local_date="2026-01-05",
-        weather_label="晴", open_apps=("美团",), category_overview={}, turn_budget=4,
+        weather_label="晴", temperature_c=22, open_apps=("美团",), category_overview={}, turn_budget=4,
     )
     rec = SubSessionEvidenceCollector(spec.action_id, spec.activity_id, SEARCH_SESSION_PURPOSE)
     assert public_place_row({

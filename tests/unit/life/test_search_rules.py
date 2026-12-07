@@ -159,11 +159,10 @@ def test_search_validation_and_complete_searches_attribute_app_and_release_slot(
                          "data": {"activity": done.model_dump(mode="json")}}, engine.context.inputs)
     assert pub["details"]["search"] == projected
     assert "planned_end" in engine.context.state.agents[1].pending_wake_reasons
-    # 空命中触发随机数流兜底归因 app_id；无下单 app 时返回 None
-    app_drawn = attribute_search_app(engine.context.inputs, engine.context.state.random_state, activity, ())
-    assert app_drawn in set(order_app_ids(engine.context.inputs.catalog))
+    # 未设 prefer 且空命中不抽随机流兜底，data.app_id 保持 None
+    assert attribute_search_app(engine.context.inputs, activity, ()) is None
     empty_apps = replace(engine.context.inputs, catalog=replace(engine.context.inputs.catalog, apps={}))
-    assert attribute_search_app(empty_apps, engine.context.state.random_state, activity, ()) is None
+    assert attribute_search_app(empty_apps, activity, ()) is None
     # 恢复后同日继续唤醒并归并到同一个 TodayEntry
     [wakeup] = engine.prepare_barrier((1,))
     assert wakeup.mode == "resume_search" and wakeup.wakeup_id == spec.origin_wakeup_id
@@ -216,7 +215,9 @@ def _city_isolation_search_env(tmp_path):
 def test_search_catalog_view_isolates_city_preserves_instant_and_hides_locked_units(engine_factory, tmp_path):
     """同城商铺隔离、跨城即时商品保留、直达异地枢纽纳入 search_places、已耗尽单元过滤及分城天气字典。"""
     engine = engine_factory(environment_root=_city_isolation_search_env(tmp_path))
-    assert set(engine.context.state.weather_by_date["2026-01-05"]) == {"test-city", "city-b", "city-c"}
+    assert engine.context.catalog.cities == frozenset({"city-b", "city-c", "test-city"})
+    assert {cid: engine.context.catalog.daily_weather(cid, "2026-01-05").condition
+            for cid in engine.context.catalog.cities}
 
     _, done_once = act(engine, "do-once", do_at("家", "一次性整理"))
     assert done_once.status == "in_progress", done_once.error_code

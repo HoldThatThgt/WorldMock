@@ -108,7 +108,7 @@ def _observation() -> dict[str, Any]:
             "gate": {"main_slot_busy": False, "side_slot_busy": False, "sleeping": False,
                      "in_transit": False, "pending_conclusions": []},
             "targets": [],
-            "callable_index": {"goods": [], "prefer_apps": []},
+            "callable_index": {"goods": [], "online_goods": [], "prefer_apps": []},
         },
         "environment_layer": {
             "layer": "环境层", "observed_at": "2026-01-05T08:00:00+08:00",

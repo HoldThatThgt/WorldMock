@@ -9,7 +9,7 @@ def test_catalog_has_four_required_files_three_optional_names_and_no_engine_rule
     catalog = load_catalog(catalog_dir, 7)
     assert REQUIRED_CATALOG_FILES == {
         "app-catalog.jsonl", "content-catalog.jsonl", "location.jsonl", "merchant-catalog.jsonl"}
-    assert OPTIONAL_CATALOG_FILES == {"callbacks.jsonl", "map.jsonl", "travel-method.jsonl"}
+    assert OPTIONAL_CATALOG_FILES == {"callbacks.jsonl", "map.jsonl", "travel-method.jsonl", "weather.jsonl"}
     assert {entry.path for entry in catalog.manifest.files} == REQUIRED_CATALOG_FILES | {"travel-method.jsonl"}
     assert {path.name for path in catalog_dir.iterdir()} == REQUIRED_CATALOG_FILES | {
         "manifest.json", "travel-method.jsonl"}

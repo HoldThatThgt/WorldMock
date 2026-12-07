@@ -107,7 +107,7 @@ def _slot_two_free(engine) -> bool:
 
 
 def _search_day(engine) -> dict:
-    """一小时里的四次搜索：做着「测试休息」搜柠檬茶（写美团）并在做完的那一秒接着经美团购买；搜纸巾（没有 app）；
+    """一小时里的四次搜索：做着「测试休息」搜柠檬茶（写美团）并在做完的那一秒接着经美团购买；搜牛肉面（不写 prefer）；
     搜零食（写美团）、下一次决策就提前结束；临近截止搜饮料（写美团），被截断。"""
     driver = _Driver(engine)
     _, (rest, with_app) = act_group(engine, "pair", do_at("家", "测试休息"), search_world("柠檬茶", prefer="美团"))
@@ -115,7 +115,7 @@ def _search_day(engine) -> dict:
     driver.until(lambda e: e.context.state.activities[with_app.activity_id].status == "completed")
     bought = driver.act(purchase("柠檬茶", prefer="美团"))
     driver.until(_slot_two_free)
-    tissue = driver.act(search_world("纸巾"))
+    tissue = driver.act(search_world("牛肉面"))
     driver.until(lambda e: e.context.state.activities[tissue.activity_id].status == "completed")
     driver.until(_slot_two_free)
     stopped = driver.act(search_world("零食", prefer="美团"))
@@ -163,7 +163,7 @@ def test_search_is_exported_as_the_fifth_activity_type(search_export):
     assert SEARCH_SECONDS_MIN <= row["elapsed_seconds"] <= SEARCH_SECONDS_MAX
     assert row["data"]["action"] == "search" and row["data"]["answer"]["goods_rows"]
     assert (rows[ids["rest"]]["activity_type"], rows[ids["rest"]]["resource_claims"]) == ("interact", ["first"])
-    assert search_export["manifest"]["schema_version"] == 12
+    assert search_export["manifest"]["schema_version"] == 13
     assert sum(item["activity_type"] == "search" for item in rows.values()) == 4
 
 
@@ -177,7 +177,7 @@ def test_search_with_an_app_has_one_app_use_row_over_its_execution(search_export
 
 
 def test_completed_unscoped_search_attributes_app_id_and_emits_app_use_row(search_export):
-    """未指定 prefer 的搜索「纸巾」：开始时 data.app_id 为空，完成后 data.app_id 与 answer.app_use 均写入确定性归因的应用，
+    """未指定 prefer 的搜索「牛肉面」：开始时 data.app_id 为空，完成后 data.app_id 与 answer.app_use 按命中商品关联下单 app 多数票归因，
     且 app-usage.jsonl 按该 app 记入一行 app_use。"""
     activity_id = search_export["ids"]["tissue"]
     row = search_export["rows"][activity_id]
@@ -306,12 +306,10 @@ def test_search_duration_prefer_and_app_attribution(engine_factory):
     assert activity.data["app_id"] is None and activity.data["scoped"] is False
 
     gid_tie, tied_apps = multi_app[0]
-    assert attribute_search_app(unscoped_engine.context.inputs, unscoped_engine.context.state.random_state,
-                                activity, (gid_tie,)) == min(tied_apps)
+    assert attribute_search_app(unscoped_engine.context.inputs, activity, (gid_tie,)) == min(tied_apps)
     favored_gid, favored_app = next(((gid, aid) for gid, aid in single_app if aid in tied_apps), single_app[0])
     extra = (gid_tie, favored_gid) if favored_app in tied_apps else (favored_gid,)
-    assert attribute_search_app(unscoped_engine.context.inputs, unscoped_engine.context.state.random_state,
-                                activity, extra) == favored_app
+    assert attribute_search_app(unscoped_engine.context.inputs, activity, extra) == favored_app
 
     while not unscoped_engine.due_searches():
         advance_next(unscoped_engine)
@@ -320,7 +318,4 @@ def test_search_duration_prefer_and_app_attribution(engine_factory):
         goods_ids=(), place_ids=(), summary="无命中",
     )])
     done = unscoped_engine.context.state.activities[activity.activity_id]
-    expected_fallback = random_stream(
-        unscoped_engine.context.state.random_state, f"search-app:{activity.origin_action_id}"
-    ).choice(order_app_ids(unscoped_engine.context.catalog))
-    assert done.data["app_id"] == done.data["app_use"] == done.data["answer"]["app_use"] == expected_fallback
+    assert done.data["app_id"] is None and done.data["app_use"] is None and done.data["answer"]["app_use"] is None

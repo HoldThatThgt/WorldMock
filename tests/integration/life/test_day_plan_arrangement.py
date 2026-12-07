@@ -26,7 +26,7 @@ from worldmock.simulation_engine.scheduling.plans.day_planning import PLAN_DAY_P
 from worldmock.agents.prompt.prompt_schemas import validate_layer
 
 #: 环境层的键次序：明天是最后一个键。
-_ENVIRONMENT_KEYS = ["layer", "observed_at", "body", "palate", "location", "weather", "duty", "tomorrow"]
+_ENVIRONMENT_KEYS = ["layer", "observed_at", "body", "palate", "location", "weather", "temperature_c", "duty", "tomorrow"]
 #: 运行开始那一刻（2026-01-05 星期一 08:00）观察到的明天：样例环境星期二照常上班。
 _WORKING_TUESDAY = {"date": "2026-01-06", "weekday": "星期二", "day": "工作日"}
 
@@ -46,7 +46,7 @@ def _planned_and_observed(engine):
 
 def test_a_holiday_exception_note_reaches_the_plan_and_the_environment_layer(engine_factory):
     """星期一按日期例外休息：零点计划请求的系统消息就是模板，输入「上班安排」带说明、「生成时刻」照写星期一；
-    环境层七个键依次出现，duty 是带说明的六键休息日，tomorrow 是星期二上班；整层合 Schema，落库的观察与返回的相同。"""
+    环境层九个键依次出现，duty 是带说明的六键休息日，tomorrow 是星期二上班；整层合 Schema，落库的观察与返回的相同。"""
     request, payload, observed, stored = _planned_and_observed(engine_factory(mutate=holiday_monday))
     assert request["messages"][0]["content"] == PLAN_DAY_PROMPT
     assert payload["上班安排"] == {"breaks": [], "day": "休息日", "hours": None,

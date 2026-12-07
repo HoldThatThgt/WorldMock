@@ -30,6 +30,7 @@ def _task(turn_budget: int = 4) -> SearchTaskSpec:
         opened_at_clock="10:10",
         local_date="2026-01-05",
         weather_label="晴",
+        temperature_c=22,
         open_apps=("美团外卖",),
         category_overview={"饮食": 10},
         turn_budget=turn_budget,

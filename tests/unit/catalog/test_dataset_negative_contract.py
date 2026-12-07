@@ -223,6 +223,7 @@ def test_manifest_reader_rejects_noncanonical_or_nonobject_document(directory, p
     ({"rules_version": 6}, "RULES_VERSION_MISMATCH"),
     ({"rules_version": 7}, "RULES_VERSION_MISMATCH"),
     ({"rules_version": 8}, "RULES_VERSION_MISMATCH"),
+    ({"rules_version": 9}, "RULES_VERSION_MISMATCH"),
     ({"files": ()}, "ENVIRONMENT_FILE_UNLISTED"),
 ])
 def test_manifest_validator_checks_version_and_complete_file_table(directory, change, code):
@@ -416,9 +417,9 @@ def test_manifest_checks_report_the_earliest_failing_step(directory, changes, co
         if "unsorted" in changes:
             payload["files"].reverse()
         if "bad_shape" in changes:
-            payload["format_version"] = 7
+            payload["format_version"] = 8
         if "old_rules" in changes:
-            payload["rules_version"] = 7
+            payload["rules_version"] = 9
 
     if "stale_entry" in changes:
         (directory / "notes.txt").write_bytes(b"")

@@ -31,16 +31,16 @@ from worldmock.recording_engine.events.models import AssetRef, Event
 from worldmock.foundation.serialization import canonical_json
 from worldmock.recording_engine.export.post_run import post_run_view
 from worldmock.recording_engine.projections.commerce.purchases import project_purchase_facts
+from worldmock.recording_engine.projections.weather import project_frozen_weather
 from worldmock.recording_engine.reports.quality import build_quality_report
 from worldmock.recording_engine.storage.store import FootprintStore
 
-#: 导出清单的结构号：工件是六份，含地点停留；活动种类含搜索与个人助手（assistant），app 使用含个人助手前台执行区间；
-#: 进行中的 interact 活动行带 played_count；活动行带所用的食材包 kit；食品、零食与饮料的收货事件、收货行与完成效果证据
-#: 带胃口结论 palate；模型响应与失败事件的 request 为 null；顶层带 lineage；结构号不符直接拒绝，不迁移。
-EXPORT_SCHEMA_VERSION = 12
+#: 导出清单的结构号：工件是七份，新增分城扩窗气象表 weather.jsonl；其余维持地点停留、胃口结论 palate 与食材包 kit；
+#: 模型响应与失败事件的 request 为 null；顶层带 lineage；结构号不符直接拒绝，不迁移。
+EXPORT_SCHEMA_VERSION = 13
 #: 导出清单 artifacts 的键集。
 EXPORT_ARTIFACTS = frozenset({"events", "activities", "verified_experiences", "purchases", "app_usage",
-                              "location_stays"})
+                              "location_stays", "weather"})
 
 
 def write_jsonl(path: Path, records: list[dict]) -> dict:
@@ -89,7 +89,7 @@ def _write_events(events: Iterator[Event], path: Path) -> tuple[list[Event], dic
 
 
 def _write_export(store: FootprintStore, events: list[Event], events_artifact: dict, stage: Path) -> dict:
-    """@brief 固定六份主文件（事件、活动、已核验经历、购买、app 使用、地点停留）和全部外部素材，并绑定原始运行身份；
+    """@brief 固定七份主文件（事件、活动、已核验经历、购买、app 使用、地点停留、分城气象）和全部外部素材，并绑定原始运行身份；
     events 是截止前缀的事后读取视图。"""
     # 显示名称在复制素材之前从运行目录冻结的环境目录取一次，质量报告与时间线投影共用这一张表。
     names = frozen_display_names(store.run_dir, store.manifest)
@@ -104,6 +104,10 @@ def _write_export(store: FootprintStore, events: list[Event], events_artifact: d
         "purchases": write_jsonl(stage / "purchases.jsonl", project_purchase_facts(rows)),
         "app_usage": write_jsonl(stage / "app-usage.jsonl", project_app_usage(rows)),
         "location_stays": write_jsonl(stage / "location-stays.jsonl", project_location_stays(rows)),
+        "weather": write_jsonl(
+            stage / "weather.jsonl",
+            project_frozen_weather(store.run_dir, store.manifest, manifest["daily_coverage"]),
+        ),
     }
     references = {}
     for value in store.manifest["environment_assets"].values():

@@ -8,9 +8,11 @@ import re
 import tomllib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
 
@@ -228,6 +230,27 @@ def validate_assistant_routing(
             raise EnvironmentInputError("config.toml", "RUN_CONFIG_INVALID", reason)
 
 
+def validate_weather_window(config: RunConfig, catalog: Any) -> None:
+    """@brief 当环境包配置了非空 weather.jsonl 时，核验其日期闭区间覆盖运行活跃日前后各扩一天。"""
+    if catalog.weather_date_range is None:
+        return
+    zone = ZoneInfo(config.timezone)
+    first_day = datetime.fromtimestamp(int(config.start_time.timestamp()), zone).date()
+    last_day = datetime.fromtimestamp(int(config.stop_time.timestamp()) - 1, zone).date()
+    req_start = first_day - timedelta(days=1)
+    req_end = last_day + timedelta(days=1)
+    decl_start_str, decl_end_str = catalog.weather_date_range
+    if date.fromisoformat(decl_start_str) > req_start or date.fromisoformat(decl_end_str) < req_end:
+        _LOGGER.error(
+            "Declared weather range [%s, %s] does not cover [%s, %s]",
+            decl_start_str, decl_end_str, req_start.isoformat(), req_end.isoformat(),
+        )
+        raise RegistrationError(
+            "WEATHER_COVERAGE_INVALID",
+            f"required [{req_start.isoformat()}, {req_end.isoformat()}], got [{decl_start_str}, {decl_end_str}].",
+        )
+
+
 def load_environment(root: Path | str, *, metadata_loader: Callable | None = None) -> EnvironmentInputs:
     """@brief 全部输入准入后生成内存地图，不请求生成模型或创建运行资产。"""
     from worldmock.resource_engine.registration.admission import validate_environment_entries
@@ -241,6 +264,7 @@ def load_environment(root: Path | str, *, metadata_loader: Callable | None = Non
     config, config_digest = parse_run_config_file(directory / "config.toml")
     _validate_agent_overrides(config, personas)
     catalog = load_catalog(directory / "catalog", config.seed)
+    validate_weather_window(config, catalog)
     validate_assistant_routing(config, personas, catalog)
     metadata = _load_config_metadata(config, metadata_loader, load_active_metadata)
     homes, initials, workplaces = _resolve_personas_locations(personas, catalog)

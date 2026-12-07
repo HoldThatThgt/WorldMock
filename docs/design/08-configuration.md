@@ -235,7 +235,7 @@ flowchart TD
 | 用途 | 稳定键与取值 |
 | --- | --- |
 | 地图 | `map:{city_id}`，按已登记城市分别抽取六十四位整数作该城地图种子；同一个城市地图种子用于该城内部不少于两个地点时的同城随机树、额外边抽取和边长（单地点城市保持零条内部边，跨城不生成随机边），声明边不消耗随机数 |
-| 天气 | `weather:{city_id}:{local_date}`，按已登记城市分别抽取当日天气 |
+| 天气（仅缺省合成时） | 未配置或零行 `catalog/weather.jsonl` 时，由 `weather-city:{city_id}` 抽取 `[-6.0, +6.0] ℃` 城际常驻温差偏移，再由 `weather:{city_id}:{local_date}` 抽取当日温度微扰与天气条件；配置了非空 `catalog/weather.jsonl` 时不消费随机流，并在环境加载阶段检查连续日期范围覆盖 `[first_day - 1, last_day + 1]` |
 | 睡过头 | `oversleep:{action_id}`，`action_id` 是开始这段睡眠的那条动作；只在这段睡眠开始的时刻往回 24 小时的睡眠合计（不含这段睡眠自己）不足四小时时取流，先抽一位，抽中再抽二十至六十的整数分钟，两端都能取到；每段睡眠只抽一次 |
 | 购买总时长 | `purchase-duration:{action_id}`，六十至三百整数秒，一次请求只抽一次；实际购买时长取它与各张订单付款时长合计中较大的一个 |
 | 支付段时长 | `payment-duration:{action_id}:{payment_order_key}`，每张订单十至二十整数秒，在内容 app 里直付也抽；只有到店订单抽到直付时为零，不抽取 |
@@ -247,7 +247,6 @@ flowchart TD
 | 快递费 | `courier-fee:{goods_id}:{app_id}`，零或五百分等概率，跨日期稳定；`app_id` 是最终的下单 app，意向用得上时就是意向 app |
 | 到手商品的品质 | `goods-quality:{order_id}`，每份到店或外卖商品在首次真实收货时取一次流，用标准库的 `Random.gauss` 抽样。分档见[交换引擎](02-exchange-engine.md)「收货与费用」 |
 | 搜索时长 | `search-duration:{action_id}`，`action_id` 是开始这次 `search_world` 搜索的那条动作；一百八十至四百二十整数秒（`180` 至 `420`，两端都能取到），受理时抽一次，恢复和重放读活动上的值 |
-| 搜索默认下单 app 归属 | `search-app:{action_id}`；仅当开始时 `prefer` 为空或未匹配到开放下单 app（`data.app_id` 为 `None`）、且完成结算 `complete_searches` 返回的 `goods_rows` 中也不存在可下单 `selling_app_id` 众数时，从当前范围可用下单应用按 `app_id` 升序确定性抽取用于 `app_use` 归属；命中 `prefer` 或存在众数时不抽 |
 | 搜索候选次序 | `search-order:{action_id}:{goods_id}`。`action_id` 是开始这次 `search_world` 搜索的那条动作，个人助手查商品时是开始这次 `ask_assistant` 咨询的那条动作；`search_goods` 给每件通过筛选的候选商品取这条流的第一个 `random()`，怎样用它排序见[模拟引擎](04-simulation-engine.md)「出行、内容与搜索」 |
 | 个人助手时长 | `assistant-duration:{action_id}`，`action_id` 是开始这次 `ask_assistant` 咨询的那条动作；六十至二百四十整数秒（`60` 至 `240`，两端都能取到），受理时抽一次，恢复和重放读活动上的值；个人助手会话身份 `assistant-thread:{agent_id}:{app_id}:{now}:{seq}` 为确定性构造，不抽取随机流 |
 | 内容选择 | `{activity_id}:{draw_index}`，只用于内容 app：打开时 `draw_index` 为 0；一次 app 使用每自动接续一条加一，接下一集或另一部系列不抽，接一条没看过的独立内容时用加一后的键抽一次；在地点点名内容单元不抽随机数 |
@@ -265,7 +264,7 @@ flowchart TD
 
 普通推送事件身份为 `push-{agent_id}-{local_date}T{HH}`；时间事件为 `time-{key}-{due_at}`，
 同一键同一绝对秒一次，夏令时不同绝对秒分别登记。天气按已登记城市升序各排一条，使用 `weather-{city_id}-{local_date}`，
-起始日只初始化各城当日事实；日历使用 `calendar-{local_date}`。到达排程按一趟配送登记：
+从 `Catalog` 读取当日天气与日极值；日历使用 `calendar-{local_date}`。到达排程按一趟配送登记：
 一趟配送是同一个配送组里预计到达时刻相同的已付款外卖或快递记录，身份是 `delivery-{这一趟里 order_id 最小的记录}`，按字符串比较。
 每趟配送另有一条发货通知排程，身份是 `shipped-{order_id}`，取同一条记录；排程序号先分给各趟的发货排程，再分给各趟的到达排程。
 

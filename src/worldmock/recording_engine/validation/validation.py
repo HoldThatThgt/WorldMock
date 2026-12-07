@@ -40,6 +40,7 @@ from worldmock.recording_engine.projections.activities.location_stays import (
     project_location_stays,
     validate_location_stays,
 )
+from worldmock.recording_engine.projections.weather import project_frozen_weather, validate_weather_events
 from worldmock.recording_engine.export.post_run import post_run_row, post_run_view
 
 
@@ -59,6 +60,7 @@ def validate_export(directory: Path) -> tuple[dict, list[dict]]:
     purchases = _read_artifact(root, manifest["artifacts"]["purchases"], "purchases.jsonl")
     app_usage = _read_artifact(root, manifest["artifacts"]["app_usage"], "app-usage.jsonl")
     stays = _read_artifact(root, manifest["artifacts"]["location_stays"], "location-stays.jsonl")
+    weather = _read_artifact(root, manifest["artifacts"]["weather"], "weather.jsonl")
     indexed = _read_artifact(root, manifest["asset_index"], "asset-index.jsonl")
     events, records = _read_events(root / "events.jsonl", digest)
     checkpoint = _validate_checkpoint(manifest, records)
@@ -78,7 +80,11 @@ def validate_export(directory: Path) -> tuple[dict, list[dict]]:
     if project_location_stays(events) != stays:
         logging.error("Export location stays disagree with committed events")
         raise IntegrityError("Export location stays disagree with committed events")
+    if project_frozen_weather(root, manifest["frozen_run_manifest"], manifest["daily_coverage"]) != weather:
+        logging.error("Export weather facts disagree with frozen environment")
+        raise IntegrityError("Export weather facts disagree with frozen environment")
     validate_frozen_environment(root, manifest["frozen_run_manifest"], activities, events)
+    validate_weather_events(weather, events)
     validate_footprint_facts(events, activities, purchases, app_usage, checkpoint.state)
     validate_location_stays(stays, events, activities, checkpoint.state, manifest["frozen_run_manifest"]["window"])
     _validate_quality(root, manifest, records, activities)

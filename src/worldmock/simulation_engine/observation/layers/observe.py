@@ -246,7 +246,7 @@ def layer_changes(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[s
 def _environment_changes(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
     """@brief 计算环境层子键差量；body 仅输出发生分级变化的体感子键，palate 变了整份输出。"""
     delta: dict[str, Any] = {}
-    for key in ("observed_at", "body", "palate", "location", "weather", "duty", "tomorrow"):
+    for key in ("observed_at", "body", "palate", "location", "weather", "temperature_c", "duty", "tomorrow"):
         if key not in after or before.get(key) == after[key]:
             continue
         if key == "body" and isinstance(before.get("body"), Mapping) and isinstance(after["body"], Mapping):

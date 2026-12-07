@@ -133,6 +133,7 @@ def _catalog_spec_for_assistant(
         opened_at_clock=iso_time(state.current_time, state.timezone),
         local_date=local_date(state.current_time, state.timezone),
         weather_label=str(task.environment_snapshot["weather"]),
+        temperature_c=int(task.environment_snapshot["temperature_c"]),
         open_apps=task.open_apps,
         category_overview=dict(task.category_overview),
         turn_budget=task.turn_budget,

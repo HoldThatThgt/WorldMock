@@ -137,6 +137,7 @@ EXPORT_REFERENCES = {
     "verified-experiences.jsonl": {"source_event_id": "event"},
     "purchases.jsonl": {"request_event_id": "event", "source_event_id": "event"},
     "location-stays.jsonl": {"enter_source_event_id": "event", "leave_source_event_id": "event"},
+    "weather.jsonl": {},
     "asset-index.jsonl": {},
     "quality.json": {
         "run_id": "run", "source_group_id": "run", "lineage.parents[].run_id": "run",
@@ -150,7 +151,7 @@ EXPORT_REFERENCES = {
 }
 #: 导出里按行比较的 JSONL 工件。
 JSONL_ARTIFACTS = ("activities.jsonl", "verified-experiences.jsonl", "purchases.jsonl", "app-usage.jsonl",
-                   "location-stays.jsonl", "asset-index.jsonl")
+                   "location-stays.jsonl", "weather.jsonl", "asset-index.jsonl")
 #: 重建规则唯一允许的（范围, 路径）。
 ALLOWED_RULE_TARGETS = frozenset({
     ("event:model_response", "data.request"), ("checkpoint-row", "body"), ("workspace-asset", "content"),

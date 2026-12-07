@@ -2,7 +2,7 @@
 
 from collections import defaultdict, deque
 from collections.abc import Mapping, Sequence
-from datetime import date
+from datetime import date, timedelta
 import logging
 from pathlib import Path
 import re
@@ -29,12 +29,14 @@ from worldmock.exchange_engine.definitions.constants import (
     MAP_MIN_NODES,
     PUSH_SUMMARY_MAX_CHARS,
     RULES_VERSION,
+    SNOW_MAX_MIN_TEMP_C,
     TRAVEL_MAX_SECONDS,
     WALKING_METERS_PER_SECOND,
     WALKING_TRAVEL_METHOD_ID,
     WALKING_TRAVEL_METHOD_NAME,
     WEATHER_FACTORS,
 )
+from worldmock.exchange_engine.weather import check_weather_physics
 from worldmock.exchange_engine.commerce.operators import travel_seconds
 
 _LOGGER = logging.getLogger(__name__)
@@ -156,6 +158,7 @@ def validate_registration(rows: dict) -> None:
     _check_apps(rows, methods)
     _check_callbacks(rows, apps, methods)
     _check_map_edges(rows["map_edges"], rows["locations"], methods, states)
+    _check_weather(rows.get("weather", ()), cities)
 
 
 def _check_locations(rows, apps, states: frozenset[str]) -> None:
@@ -647,3 +650,57 @@ def validate_map(graph: MapGraph, location_ids: set[str]) -> None:
     if reached != location_ids:
         _LOGGER.error("Map is not globally connected")
         raise RegistrationError("MAP_DISCONNECTED")
+
+
+def _check_weather(weather_rows: Sequence, cities: frozenset[str]) -> None:
+    """@brief 核对非空 weather.jsonl 按城日升序、全城连续覆盖且满足物理一致性。"""
+    if not weather_rows:
+        return
+    keys = [(row.city_id, row.local_date) for row in weather_rows]
+    _check_order(keys)
+    declared_cities = {row.city_id for row in weather_rows}
+    unknown = sorted(declared_cities - cities)
+    if unknown:
+        _LOGGER.error("Weather rows reference unknown city: %s", unknown[0])
+        raise RegistrationError("ENVIRONMENT_REF_UNKNOWN", f"weather.jsonl references unknown city {unknown[0]}.")
+    missing = sorted(cities - declared_cities)
+    if missing:
+        _LOGGER.error("Weather rows omit registered city: %s", missing[0])
+        raise RegistrationError("WEATHER_COVERAGE_INVALID", f"weather.jsonl is missing registered city {missing[0]}.")
+    _check_weather_rows_physics(weather_rows)
+    _check_weather_date_ranges(weather_rows)
+
+
+def _check_weather_rows_physics(weather_rows: Sequence) -> None:
+    """@brief 逐行核验气象高低序与雪天低温硬约束。"""
+    for line, row in enumerate(weather_rows, start=1):
+        issue = check_weather_physics(row.condition, row.min_temp_c, row.max_temp_c)
+        if issue == "order":
+            _LOGGER.error("Weather line %d has min_temp_c > max_temp_c", line)
+            raise RegistrationError(
+                "ENVIRONMENT_NUMBER_INVALID", f"weather.jsonl:{line} min_temp_c exceeds max_temp_c.")
+        if issue == "snow":
+            _LOGGER.error("Weather line %d snow conflicts with min_temp_c=%r", line, row.min_temp_c)
+            raise RegistrationError(
+                "WEATHER_TEMPERATURE_CONFLICT",
+                f"weather.jsonl:{line} snow requires min_temp_c <= {SNOW_MAX_MIN_TEMP_C}.")
+
+
+def _check_weather_date_ranges(weather_rows: Sequence) -> None:
+    """@brief 核验全部已登记城市共享同一段连续无断档本地日期闭区间。"""
+    by_city: dict[str, list[str]] = defaultdict(list)
+    for row in weather_rows:
+        by_city[row.city_id].append(row.local_date)
+    ordered_cities = sorted(by_city)
+    expected = by_city[ordered_cities[0]]
+    start = date.fromisoformat(expected[0])
+    contiguous = [(start + timedelta(days=offset)).isoformat() for offset in range(len(expected))]
+    if expected != contiguous:
+        _LOGGER.error("Weather dates for city %s contain a gap", ordered_cities[0])
+        raise RegistrationError("WEATHER_COVERAGE_INVALID", "weather.jsonl dates must be contiguous without gaps.")
+    for city_id in ordered_cities[1:]:
+        if by_city[city_id] != expected:
+            _LOGGER.error("Weather date range for %s differs from %s", city_id, ordered_cities[0])
+            raise RegistrationError(
+                "WEATHER_COVERAGE_INVALID",
+                f"weather.jsonl date range for {city_id} differs from {ordered_cities[0]}.")

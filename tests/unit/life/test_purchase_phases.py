@@ -115,7 +115,6 @@ def test_ordering_app_is_drawn_once_per_store_and_local_date(environment, random
     assert list(payment_orders(orders)) == [payment_order_key(expected)]
     assert [order.delivery_fee_fen for order in orders] == [500, 0, 0]
     tomorrow = state.model_copy(update={"current_time": state.current_time + 86400}, deep=True)
-    tomorrow.weather_by_date[local_date(tomorrow)] = {"test-city": "sunny"}
     again = random_stream(random_state, f"order-app:cafe:{local_date(tomorrow)}").choice(["eleme", "meituan"])
     assert {quote_goods(inputs, tomorrow, 1, key, None).app_id for key in goods} == {again}
 

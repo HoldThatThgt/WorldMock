@@ -31,7 +31,6 @@ from worldmock.simulation_engine.scheduling.callbacks.callbacks import (
 )
 from worldmock.simulation_engine.scheduling.clock.compile import compile_schedule
 from worldmock.simulation_engine.scheduling.clock.effects import time_trigger_draft
-from worldmock.simulation_engine.scheduling.clock.weather import register_daily_weather
 from worldmock.simulation_engine.world.run_identity import require_environment_identity
 from worldmock.state.identity import RUN_MANIFEST_SCHEMA_VERSION, ModelIdentity, RunIdentity, StageProfileIdentity
 from worldmock.state.world.agent import AgentState
@@ -56,7 +55,6 @@ def _initial_state(inputs: EnvironmentInputs, run_id: str) -> WorldState:
         agents=agents, accounts=accounts, random_seed=inputs.config.seed,
         random_state=hashlib.sha256(f"random:{inputs.config.seed}".encode()).hexdigest(),
     )
-    register_daily_weather(state, inputs.catalog)
     names = {identity: place.display_name for identity, place in inputs.catalog.locations.items()}
     for persona in sorted(inputs.personas, key=lambda item: item.agent_id):
         state = sessions.open_stay(state, persona.agent_id, names)

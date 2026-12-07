@@ -124,15 +124,14 @@ def _assert_preferred_orders_and_a_self_ending_query(case: Path) -> None:
 def _assert_six_artifacts_with_phone_records(export: Path, scratch: Path) -> None:
     """活动日的导出含六份工件和各类手机记录；把任何一份带新记录的工件改写后重新签名，认证都拒绝。"""
     manifest, _ = read_export(export)
-    assert manifest["schema_version"] == 12
+    assert manifest["schema_version"] == 13
     assert set(manifest["artifacts"]) == {"events", "activities", "verified_experiences", "purchases", "app_usage",
-                                          "location_stays"}
+                                          "location_stays", "weather"}
     usage, stays = artifact_rows(export, "app_usage"), artifact_rows(export, "location_stays")
     kinds = {row["activity_id"]: row["activity_type"] for row in artifact_rows(export, "activities")}
-    # app 使用行既有人物点名使用的（interact），也有引擎代为使用的导航（travel）、下单与支付（purchase）和搜索那几分钟
-    # 所在的 app（search）。
+    # app 使用行包含人物点名使用的（interact）及引擎代为使用的导航（travel）与下单支付（purchase）；未指定 prefer 且零商品命中的搜索不伪造 app_use。
     assert {kinds[row["activity_id"]] for row in usage if row["fact_kind"] == "app_use"} == {
-        "interact", "travel", "purchase", "search"}
+        "interact", "travel", "purchase"}
     assert {row["title"] for row in usage if row["fact_kind"] == "order_notification"} == {
         "订单已下单", "订单已发货", "订单已送达"}
     assert not [row for row in usage if row["fact_kind"] == "app_touch"]

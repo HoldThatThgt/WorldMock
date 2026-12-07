@@ -5,8 +5,8 @@ WorldMock 保留原有质量报告与工作、行为统计。独立候选比较�
 
 ## 查看原有质量报告
 
-按原有方式执行 `worldmock export`（导出格式版本 `EXPORT_SCHEMA_VERSION = 12`）。输出目录仍包含 `quality.json`，导出认证仍核对其字节与完整重算结果。
-导出清单同步冻结为运行清单 v10（`model_identity`、`persona_sha256s`）与 `EXPORT_SCHEMA_VERSION = 12`；`quality.json` 的结构版本是 `13`，在既有调用类之外分别单列 `search_session`（`LLM Search Session` 搜索子会话调用）与 `assistant_session`（`AssistantSessionRunner` 个人助手子会话调用，均与主循环 `action` 决策轮分列），并采用日会话调用分类（`fresh_decision_turn`、`turn_with_history`、`truncation_retry`）、`cached_input_tokens` / `uncached_input_tokens` / `cache_hit_ratio` 缓存统计与 `day_session_compacted` Compaction 计数口径（以及 `wakeup_id` 计数）。
+按原有方式执行 `worldmock export`（导出格式版本 `EXPORT_SCHEMA_VERSION = 13`，新增 `weather.jsonl`）。输出目录仍包含 `quality.json`，导出认证仍核对其字节与完整重算结果。
+导出清单同步冻结为运行清单 v10（`model_identity`、`persona_sha256s`）与 `EXPORT_SCHEMA_VERSION = 13`；`quality.json` 的结构版本是 `13`，在既有调用类之外分别单列 `search_session`（`LLM Search Session` 搜索子会话调用）与 `assistant_session`（`AssistantSessionRunner` 个人助手子会话调用，均与主循环 `action` 决策轮分列），并采用日会话调用分类（`fresh_decision_turn`、`turn_with_history`、`truncation_retry`）、`cached_input_tokens` / `uncached_input_tokens` / `cache_hit_ratio` 缓存统计与 `day_session_compacted` Compaction 计数口径（以及 `wakeup_id` 计数）。
 旧格式环境包与旧代码写出的导出都通不过当前严格准入与导出认证，请使用当前格式的环境包重新运行并导出。
 
 ## 检查一次运行的工作和作息

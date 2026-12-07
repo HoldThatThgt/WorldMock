@@ -20,6 +20,10 @@ def lunch_environment(path):
     next(row for row in places if row["location_id"] == "noodle-1").update(name="掌柜的店")
     write_catalog_rows(root, "location.jsonl", places)
     write_catalog_rows(root, "map.jsonl", [{"a": "home", "b": "noodle-1", "length_m": 4200}])
+    write_catalog_rows(root, "weather.jsonl", [
+        {"city_id": "test-city", "local_date": day, "condition": "heavy_rain", "min_temp_c": 4.0, "max_temp_c": 10.0}
+        for day in ("2026-01-04", "2026-01-05", "2026-01-06", "2026-01-07")
+    ])
     return root
 
 

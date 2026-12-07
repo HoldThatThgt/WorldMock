@@ -44,7 +44,9 @@ from worldmock.resource_engine.catalog.models import (
     MapEdge,
     MapGraph,
     TravelMethod,
+    WeatherRow,
 )
+from worldmock.exchange_engine.weather import DailyWeather
 from worldmock.foundation.errors import reject_value
 from worldmock.exchange_engine.definitions.constants import RULES_VERSION, WALKING_TRAVEL_METHOD_ID
 
@@ -66,7 +68,7 @@ def load_catalog(catalog_dir: Path | str, seed: int) -> Catalog:
     graph = Graph(published, city_by_node)
     methods = {row.travel_method_id: row for row in rows["travel_methods"]}
     validate_route_limit(locations, graph, methods)
-    return _catalog_view(directory, manifest, rows, published, graph)
+    return _catalog_view(directory, manifest, rows, (published, graph), state)
 
 
 def validate_catalog_files(catalog_dir: Path | str) -> None:
@@ -95,6 +97,7 @@ def _registered_catalog(catalog_dir: Path | str) -> tuple[Path, CatalogManifest,
         "contents": read_catalog_rows(directory, "content-catalog.jsonl", Content),
         "map_edges": _optional_rows(directory, "map.jsonl", listed, MapEdge),
         "travel_methods": _optional_rows(directory, "travel-method.jsonl", listed, TravelMethod),
+        "weather": _optional_rows(directory, "weather.jsonl", listed, WeatherRow),
     }
     rows.update(_read_callbacks(_optional_file(directory, "callbacks.jsonl", listed)))
     validate_registration(rows)
@@ -109,7 +112,8 @@ def parse_catalog_model(payload: object, model: type[_Model]) -> _Model:
         failures = error.errors(include_url=False)
         numeric = {"price_fen", "duration_seconds", "length_m", "size_bytes", "seed", "episode", "rating",
                    "initial", "cap", "delta", "below", "amount_fen", "day",
-                   "speed_meters_per_second", "start_price_fen", "price_per_km_fen"}
+                   "speed_meters_per_second", "start_price_fen", "price_per_km_fen",
+                   "min_temp_c", "max_temp_c"}
         if any(failure["type"] == "extra_forbidden" for failure in failures):
             code = "ENVIRONMENT_KIND_INVALID"
         elif any(failure["loc"] and failure["loc"][-1] in numeric for failure in failures):
@@ -217,15 +221,26 @@ def _parse_rule(payload: dict) -> CallbackRule:
     return parse_catalog_model(value, CallbackRule)
 
 
-def _catalog_view(directory: Path, manifest: CatalogManifest, rows: dict, published: MapGraph, graph: Graph) -> Catalog:
-    """@brief 登记后一次建立只读对象、地图与各类绑定索引。"""
+def _catalog_view(directory: Path, manifest: CatalogManifest, rows: dict,
+                  map_pair: tuple[MapGraph, Graph], weather_seed_root: str) -> Catalog:
+    """@brief 登记后一次建立只读对象、地图、气象与各类绑定索引。"""
+    published, graph = map_pair
     indexed = {name: MappingProxyType({getattr(row, key): row for row in rows[name]}) for name, key in (
         ("apps", "app_id"), ("locations", "location_id"), ("goods", "goods_id"), ("contents", "content_id"),
         ("travel_methods", "travel_method_id"), ("callback_states", "state"), ("callback_rules", "rule_id"))}
     assistant_app_ids = tuple(a.app_id for a in rows["apps"] if a.role == "assistant")
+    weather_rows = rows["weather"]
+    declared_weather = MappingProxyType({
+        (row.city_id, row.local_date): DailyWeather(
+            row.city_id, row.local_date, row.condition, row.min_temp_c, row.max_temp_c)
+        for row in weather_rows
+    })
+    date_range = (weather_rows[0].local_date, weather_rows[-1].local_date) if weather_rows else None
+    cities = frozenset(place.city_id for place in rows["locations"])
     return Catalog(manifest=manifest, source_dir=directory, map_data=published,
                    map_sha256=hashlib.sha256(map_bytes(published)).hexdigest(), graph=graph,
-                   assistant_app_ids=assistant_app_ids, **indexed, **_indexes(rows))
+                   assistant_app_ids=assistant_app_ids, cities=cities, weather_seed_root=weather_seed_root,
+                   declared_weather=declared_weather, weather_date_range=date_range, **indexed, **_indexes(rows))
 
 
 def _indexes(rows: dict) -> dict:

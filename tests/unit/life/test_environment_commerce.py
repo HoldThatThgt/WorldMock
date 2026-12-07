@@ -3,6 +3,7 @@
 from collections import Counter
 from dataclasses import replace
 from datetime import datetime, time, timedelta
+import hashlib
 import json
 from pathlib import Path
 from statistics import NormalDist
@@ -47,7 +48,8 @@ def environment():
     path = Path(__file__).resolve().parents[2] / "fixtures/dataset-environment"
     metadata = lambda config: ModelMetadata(requested_model=config.requested_model,
         metadata_url=config.metadata_url, context_window=262144, max_output_tokens=8192)
-    return load_environment(path, metadata_loader=metadata)
+    loaded = load_environment(path, metadata_loader=metadata)
+    return replace(loaded, catalog=replace(loaded.catalog, weather_seed_root=hashlib.sha256(b"random:0").hexdigest()))
 
 
 def world(inputs, location="home", balance=200000, random_state="commerce-tests"):
@@ -61,8 +63,7 @@ def world(inputs, location="home", balance=200000, random_state="commerce-tests"
         end_time=start + 86400 * 10, run_id="commerce-test", timezone=inputs.config.timezone,
         persona_sha256s=dict(inputs.persona_sha256s), config_sha256=inputs.config_sha256,
         agents={1: agent}, accounts={"agent:1": balance, "external:scenario": -balance},
-        random_seed=7, random_state=random_state,
-        weather_by_date={inputs.config.start_time.date().isoformat(): {"test-city": "sunny"}})
+        random_seed=7, random_state=random_state)
 
 
 def runtime(inputs):
@@ -575,7 +576,8 @@ def _meituan_noodle_environment(tmp_path):
         if row["location_id"] == "cafe":
             row["app_ids"] = ["eleme"]
     write_catalog_rows(root, "location.jsonl", rows)
-    return load_environment(root, metadata_loader=fixture_metadata)
+    loaded = load_environment(root, metadata_loader=fixture_metadata)
+    return replace(loaded, catalog=replace(loaded.catalog, weather_seed_root=hashlib.sha256(b"random:0").hexdigest()))
 
 
 def test_goods_list_sorts_by_goods_identity_and_folds_repeated_portions(tmp_path):
@@ -632,12 +634,17 @@ def test_parcel_reaching_the_station_gets_no_delivered_notice(environment):
 
 def test_courier_quote_actual_arrival_and_collection_are_identical_in_sun_and_rain(environment):
     from worldmock.simulation_engine.scheduling.clock.effects import process_scheduled_events
+    from worldmock.simulation_engine.scheduling.clock.weather import current_weather
 
     results = []
-    for condition in ("sunny", "heavy_rain"):
-        commerce = runtime(environment)
-        state = world(environment, "parcel-station")
-        state.weather_by_date = {day: {"test-city": condition} for day in state.weather_by_date}
+    for condition, seed in (("sunny", 0), ("heavy_rain", 44)):
+        varied = replace(
+            environment,
+            catalog=replace(environment.catalog, weather_seed_root=hashlib.sha256(f"random:{seed}".encode()).hexdigest()),
+        )
+        commerce = runtime(varied)
+        state = world(varied, "parcel-station")
+        assert current_weather(varied.catalog, state, "test-city") == condition
         state, activity = commerce.prepare_purchase(state, pending(), ("online-notebook",), None)
         state, activity = finish(operate_phases(state, activity), activity)
         state, _ = commerce.complete_purchase(state, activity)

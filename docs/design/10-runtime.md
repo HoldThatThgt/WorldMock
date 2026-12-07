@@ -107,7 +107,7 @@ flowchart TD
 | 身份 | 格式与作用范围 |
 | --- | --- |
 | `wakeup_id` | `f"{run_id}:wake:{current_time}:v{state.version}:a{agent_id}"`：`prepare_barrier` 在屏障起点为每位就绪人物分配的唯一确定性身份；因 `search_world` 或 `ask_assistant` 挂起后未穿插外部边界提交而直接恢复时沿用同一 `wakeup_id`；因冲突回滚并在下一次同刻屏障重试时因已提交兄弟人物推高了 `state.version` 而获得新 `wakeup_id` |
-| `action_id` | 人物唤醒沙盒内为每次世界动作请求分配的确定性动作身份，关联 `StoredAction`、`ActivityState.origin_wakeup_id` 以及随机键 `search-duration:{action_id}` / `search-app:{action_id}` / `assistant-duration:{action_id}` 等 |
+| `action_id` | 人物唤醒沙盒内为每次世界动作请求分配的确定性动作身份，关联 `StoredAction`、`ActivityState.origin_wakeup_id` 以及随机键 `search-duration:{action_id}` / `assistant-duration:{action_id}` 等 |
 | 主唤醒 `call_id` | `f"{wakeup_id}:model:{t:04d}:attempt:1"`（`t` 从 1 起连续递增，含截断重试与协议纠错回合）；当主循环 `action` 绑定档案启用 `prompt_cache_key` 时，请求在 `extra_body` 内注入 `"prompt_cache_key": f"{run_id}:a{agent_id}:{local_date}"` |
 | 搜索子会话证据归属 | 子会话内部模型交互不占用主唤醒 `wakeup_id` 轮次计费归类：事件信封设置 `EventDraft.activity_id = search_activity_id`、`data.purpose = "search_session"`、`call_id = f"{action_id}:search:{turn:04d}:attempt:1"` |
 | 个人助手子会话证据归属 | 子会话内部模型交互在事件信封设置 `EventDraft.activity_id = assistant_activity_id`、`wakeup_id = origin_wakeup_id`、`action_id`、`data.purpose = "assistant_session"`、`call_id = f"{action_id}:assistant:{turn:04d}:attempt:1"` |

@@ -252,16 +252,11 @@ def test_world_restore_rejects_invalid_lodging_stays_shapes(engine_factory, bad_
         WorldState.model_validate(payload)
 
 
-@pytest.mark.parametrize("bad_weather", [
-    "not-a-mapping",
-    {"not-a-date": {"test-city": "sunny"}},
-    {"2026-1-5": {"test-city": "sunny"}},
-])
-def test_world_restore_rejects_invalid_weather_by_date_keys(engine_factory, bad_weather):
-    """weather_by_date 必须是以标准 ISO 日期字符串为键、合法分城天气表为值的映射。"""
+def test_world_restore_rejects_retired_weather_by_date(engine_factory):
+    """WorldState 已移除 weather_by_date，恢复时携带该字段直接被严格模型拒绝。"""
     engine = engine_factory()
     payload = engine.context.state.model_dump(mode="json")
-    payload["weather_by_date"] = bad_weather
+    payload["weather_by_date"] = {"2026-01-05": {"test-city": "sunny"}}
     with pytest.raises(ValidationError):
         WorldState.model_validate(payload)
 

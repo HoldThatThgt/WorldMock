@@ -61,7 +61,6 @@ from worldmock.simulation_engine.scheduling.clock.rhythm import (
     hold_body_settlements,
     settle_engine_rhythm,
 )
-from worldmock.simulation_engine.scheduling.clock.weather import register_daily_weather
 from worldmock.simulation_engine.scheduling.plans import day_planning, errands, reminders
 from worldmock.simulation_engine.world.context import EngineContext
 from worldmock.simulation_engine.world.world_updates import (
@@ -125,8 +124,6 @@ class TimeAdvanceCoordinator:
         interval = target_epoch - self.context.state.current_time
         self.context.callback_causes.clear()
         staged = self.context.state.model_copy(update={"current_time": target_epoch}, deep=True)
-        if reminders.is_local_midnight(target_epoch, staged.timezone):
-            register_daily_weather(staged, self.context.catalog)
         staged = prune_processed_actions(staged)
         drafts, results = self._advance_activities(staged, target_epoch)
         staged, background, arrivals = self._process_scheduled(staged, target_epoch)

@@ -36,6 +36,7 @@ def _task() -> SearchTaskSpec:
         opened_at_clock="09:15",
         local_date="2026-01-05",
         weather_label="晴",
+        temperature_c=22,
         open_apps=("美团外卖", "大众点评"),
         category_overview={"饮食": 12, "日用": 5},
         turn_budget=6,
@@ -49,7 +50,7 @@ def test_search_user_message_enforces_strict_context_isolation():
     decoded = json.loads(msg["content"])
     assert set(decoded) == {
         "query", "prefer", "scoped_app_id", "location_name", "opened_at_clock",
-        "local_date", "weather_label", "open_apps", "category_overview", "turn_budget",
+        "local_date", "weather_label", "temperature_c", "open_apps", "category_overview", "turn_budget",
     }
     for secret in ("agent_id", "action_id", "activity_id", "origin_wakeup_id", "current_location_id", "balance_fen"):
         assert secret not in decoded

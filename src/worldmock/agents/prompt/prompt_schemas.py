@@ -12,6 +12,12 @@ from worldmock.agents.prompt.tool_groups import expand_tool_layer
 
 from typing import Any, get_args
 
+from worldmock.exchange_engine.definitions.constants import (
+    PUSH_SUMMARY_MAX_CHARS,
+    WEATHER_LABELS,
+    WEATHER_MAX_TEMP_C,
+    WEATHER_MIN_TEMP_C,
+)
 from worldmock.exchange_engine.definitions.types import GoodsQuality
 
 from worldmock.recording_engine.projections.presentation.display_wording import TITLE_LIST_LIMIT
@@ -109,6 +115,12 @@ SYSTEM_LAYER_SCHEMA: dict[str, Any] = {
 _INDEX_CATEGORY = _object({"category": _TEXT, "count": {"type": "string", "pattern": r"^[1-9][0-9]* 个$"},
                            "examples": {"type": "array", "maxItems": _MAX_EXAMPLES, "uniqueItems": True,
                                         "items": _TEXT}})
+_ONLINE_GOODS_APP = _object({
+    "app": _TEXT,
+    "count": {"type": "string", "pattern": r"^[1-9][0-9]* 个$"},
+    "categories": {"type": "array", "minItems": 1, "uniqueItems": True, "items": _TEXT},
+    "examples": {"type": "array", "minItems": 1, "maxItems": _MAX_EXAMPLES, "uniqueItems": True, "items": _TEXT},
+})
 _ASSISTANT_APP_ENTRY = _object({
     "app": _TEXT,
     "session": {"type": "string", "pattern": r"^(未开启对话|已聊 [1-9][0-9]* 轮)$"},
@@ -116,6 +128,7 @@ _ASSISTANT_APP_ENTRY = _object({
 #: 工具层的可调用索引（docs/design/04-simulation-engine.md）：只有名称、品类与计数，不带动作与条件。
 _CALLABLE_INDEX = _object({
     "goods": {"type": "array", "items": _INDEX_CATEGORY},
+    "online_goods": {"type": "array", "items": _ONLINE_GOODS_APP},
     "prefer_apps": {"type": "array", "uniqueItems": True, "items": _TEXT},
     "assistant_apps": {"type": "array", "items": _ASSISTANT_APP_ENTRY},
 }, optional=("assistant_apps",))
@@ -268,7 +281,8 @@ ENVIRONMENT_LAYER_SCHEMA: dict[str, Any] = {
         "palate": _object({"fatigued": _PALATE_NAMES, "familiar": _PALATE_NAMES}),
         "location": _object({"session_kind": {"enum": ["stay", "transit"]}, "name": _TEXT,
                              "travel_method": _TEXT}, optional=("travel_method",)),
-        "weather": {"enum": ["晴", "多云", "小雨", "大雨", "雪"]},
+        "weather": {"enum": list(WEATHER_LABELS.values())},
+        "temperature_c": {"type": "integer", "minimum": int(WEATHER_MIN_TEMP_C), "maximum": int(WEATHER_MAX_TEMP_C)},
         "duty": {"oneOf": [{"type": "null"}, _DUTY]},
         "tomorrow": _TOMORROW,
     }),
@@ -294,12 +308,14 @@ _CONTENTS_OMITTED = {"type": "string", "pattern": r"^还有 [1-9][0-9]* 条没�
 #: 搜索回答的一条商品报价行：指向商铺时同时告知评分；可以下单时 reason 为 null，否则是非空原因；
 #: 食品、零食、饮料与食材包的行可以在 product 之后带一个胃口短语 palate（七个写法之一）。
 _SEARCH_ROW = _reason_unless(_object({
-    "product": _TEXT, "palate": {"enum": list(palate_variants(PALATE_ROW_PHRASES))},
+    "product": _TEXT,
+    "summary": {"type": "string", "minLength": 1, "maxLength": PUSH_SUMMARY_MAX_CHARS},
+    "palate": {"enum": list(palate_variants(PALATE_ROW_PHRASES))},
     "route": {"enum": [*ROUTE_NAMES.values(), None]}, "store": _NULLABLE_TEXT,
     "rating": _STORE_RATING,
     "apps": {"type": "array", "uniqueItems": True, "items": _TEXT}, "price": _TEXT,
     "delivery_fee": _NULLABLE_TEXT, "expected_at": {**_TIME, "type": ["string", "null"]},
-    "now": {"enum": ["可以下单", "不可下单"]}, "reason": _NULLABLE_TEXT}, optional=("rating", "palate")),
+    "now": {"enum": ["可以下单", "不可下单"]}, "reason": _NULLABLE_TEXT}, optional=("rating", "palate", "summary")),
     {"now": {"const": "可以下单"}})
 _SEARCH_ROW["allOf"] = [{"if": {"properties": {"store": _TEXT}}, "then": {"required": ["rating"]},
                          "else": {"not": {"required": ["rating"]}}}]

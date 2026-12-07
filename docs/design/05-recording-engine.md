@@ -54,7 +54,7 @@ SHA-256，存储的正文是它的 zlib 流（见「冻结输入、检查点与�
 
 `callback_effect`、`callback_reminder`、`time_trigger`、`weather` 使用闭合字段合同。
 效果包含一项实际触发原因和完整类型化结果；收入支出方向与信封资金变化一致，未支付结果没有资金变化。
-独立时间事实不能伪装成上游事件的附加效果；`weather` 的 `data` 闭合字段为 `{kind, city_id, local_date, condition, speed_factor, scheduled_id}`，在本地午夜按目录已登记城市升序各记一条（`scheduled_id` 为 `weather-{city_id}-{local_date}`），天气条件与速度系数必须来自固定世界天气表。
+独立时间事实不能伪装成上游事件的附加效果；`weather` 的 `data` 闭合字段为 `{kind, city_id, local_date, condition, speed_factor, min_temp_c, max_temp_c, scheduled_id}`，在本地午夜按目录已登记城市升序各记一条（`scheduled_id` 为 `weather-{city_id}-{local_date}`），天气条件、速度系数与日极值必须来自冻结目录并满足物理约束。
 
 日、月、年回顾的登记事件 `memory_digest_generated` 同样使用闭合字段合同。信封是 `environment_event`，来源 `model`、可见性
 `system`、属于一个人物、没有资金变化，起因恰一项，是这一期最后一次模型响应；唤醒、动作与活动身份为 null。`data` 恰为
@@ -216,7 +216,7 @@ flowchart LR
 | `order_notification` | `occurred_at`、`order_ids`、`title`、`summary` | `order_notification` 事件；`activity_id` 为 null |
 
 `app_use` 是 app 真实在前台的区间，分两种来源。自带 app 的活动（`APP_BOUND_ACTIONS = ("interact", "search", "assistant")`），活动数据里有 `app_id`：人物点名使用的内容 app，区间是这项 interact 活动的正秒结算；
-搜索所在的 app（由开始时 `prefer` 锁定或完成结算按商品众数/随机流 `search-app:{action_id}` 归属），区间是这项 `search` 活动的执行区间，`data.app_id` 仍为空的搜索没有 `app_use` 行；人物咨询的个人助手 app（`assistant` 恒带真实个人助手 `app_id`，如 `"chatgpt"`、`"claude"`），区间是这项 `assistant` 活动的正秒结算执行区间；搜索与个人助手均不写 `app_foreground`。
+搜索所在的 app（由开始时 `prefer` 锁定，或完成结算按命中商品所属关联下单应用众数归属），区间是这项 `search` 活动的执行区间，`data.app_id` 为 `None` 的纯地点或纯到店搜索没有 `app_use` 行；人物咨询的个人助手 app（`assistant` 恒带真实个人助手 `app_id`，如 `"chatgpt"`、`"claude"`），区间是这项 `assistant` 活动的正秒结算执行区间；搜索与个人助手均不写 `app_foreground`。
 引擎代为打开的 app（导航、购买时下单的内容 app、支付 app；下单的内容 app 可以是人物在 `prefer` 里写的那个）由 `app_foreground` 投影：同一活动、同一 app 一行，字段与人物点名使用的行完全相同；
 `segments` 是这一对活动与 app 的全部前台区间，按时间升序，首尾相接的并成一段；`status` 是所属活动在导出截止时的状态；
 `source_event_id` 是最后一条贡献区间的 `app_foreground` 事件。
@@ -332,7 +332,7 @@ flowchart TD
 **搜索。**
 
 - 搜索意图取搜索活动私有数据的 `query`（见[状态与序列化](09-io-formats.md)「世界、人物与活动」）。
-- 搜索活动的 `data.app_id`（开始时由 `prefer` 锁定，或完成时按 `goods_rows` 众数/`search-app:{action_id}` 归属）不为空时在后面加「（<app 名>）」，为空时不写括号。
+- 搜索活动的 `data.app_id`（开始时由 `prefer` 锁定，或完成时按提交商品关联下单应用众数归属）不为空时在后面加「（<app 名>）」，为空时不写括号。
 - 搜索期间的 app 前台由这项搜索活动自己带着，不是一条手机事件，没有「app 前台 · …… · 搜索」这样的行，app 只出现在搜索这一行里。
 
 **个人助手。**
@@ -623,7 +623,7 @@ flowchart LR
 冻结清单的文件表必须包含全部必需文件、且不含必需与可选文件名以外的路径，目录摘要按文件表里的全部文件重算。
 清单保存原始字节摘要（含多人物 `persona_sha256s`）、五项环境身份、多模型档 `ModelIdentity` 元数据与非密模型参数。凭据正文不进入清单、事件或报告。
 
-检查点绑定准确事件前缀、共同世界（含 `AgentState.assistant_threads` 个人助手会话历史、`AgentState.suspended_loop` 无栈挂起载荷与 `AgentState.day_session` 日会话状态，`WORLD_SCHEMA_VERSION = 20`）和全体人物工作区素材。
+检查点绑定准确事件前缀、共同世界（含 `AgentState.assistant_threads` 个人助手会话历史、`AgentState.suspended_loop` 无栈挂起载荷与 `AgentState.day_session` 日会话状态，`WORLD_SCHEMA_VERSION = 21`）和全体人物工作区素材。
 运行宿主的每一步之后写一个共同检查点，只推进不唤醒的步也写（见[运行装配与决策循环](10-runtime.md)「时钟屏障与并发唤醒循环」）；检查点不更新、不删除，每一步都能恢复，恢复从失败的那一秒继续；反事实分支干预清空全部人物 `suspended_loop` 与 `day_session`（保留检查点前已提交的 `assistant_threads`）。
 检查点表的一行是 `(checkpoint_id, body, record_sha256)`：`body` 是 zlib 流（RFC 1950，压缩级别 1，头两字节 `78 01`），
 解压后恰为检查点载荷的规范 JSON 字节；`record_sha256` 是这些未压缩字节的 SHA-256。检查点记录、恢复分支写出的
@@ -657,9 +657,9 @@ gzip 头部固定为 `1f 8b 08 00 00 00 00 00 00 ff`：修改时刻为 0、不�
 
 ## 完整导出认证
 
-导出固定事件截止、摘要素材、活动、app 使用、购买、已核验经历、地点停留、日时间线及质量报告。
-导出清单的结构号 `EXPORT_SCHEMA_VERSION` 是 12（`purchases.jsonl` 的食品、零食与饮料收货行带胃口结论 `palate`；`activities.jsonl` 的活动带所用的食材包 `kit`，搜索与个人助手答案的商品行带胃口结论 `palate`）。`artifacts` 的键恰为 `events`、`activities`、`verified_experiences`、`purchases`、`app_usage`、`location_stays`，
-每个值是 `{path, rows, sha256}`，`location_stays` 的 `path` 是 `location-stays.jsonl`；
+导出固定事件截止、摘要素材、活动、app 使用、购买、已核验经历、地点停留、分城气象、日时间线及质量报告。
+导出清单的结构号 `EXPORT_SCHEMA_VERSION` 是 13（`artifacts` 新增分城气象投影 `weather`，其余维持 `purchases.jsonl` 胃口结论 `palate` 与 `activities.jsonl` 食材包 `kit`）。`artifacts` 的键恰为 `events`、`activities`、`verified_experiences`、`purchases`、`app_usage`、`location_stays`、`weather`，
+每个值是 `{path, rows, sha256}`，`location_stays` 的 `path` 是 `location-stays.jsonl`、`weather` 的 `path` 是 `weather.jsonl`（覆盖 `[daily_coverage[0] - 1 day, daily_coverage[-1] + 1 day]` 全城逐日气象，含 `{city_id, local_date, condition, weather_label, speed_factor, min_temp_c, max_temp_c}`，按 `(city_id, local_date)` 升序，由导出包内冻结环境资产投影）；
 结构号不符报 `Export manifest is not a committed supported version`，键集不符报 `Export artifact set is invalid`。
 app 的开关、订单通知和地点停留只进事件与这些工件，不进质量报告。
 质量报告 `quality.json` 的结构号是 13。它的 `input_warnings.code_counts` 的键恰为运行输入警告码闭集的两个值
@@ -753,6 +753,7 @@ app 的开关、订单通知和地点停留只进事件与这些工件，不进�
 | 停留的先后 | 恰一行 `run_start` 且是第一行，进入时刻等于运行开始；各行按时间先后互不重叠，只有最后一行的离开时刻可以为 null | `Location stays overlap or are out of order` |
 | 停留与出行 | 每个 `arrival` 对应一趟走完的出行：到达时刻、目的地相同，前一行的离开时刻和地点等于这趟出行的开始时刻和出发地；每个 `travel_ended_early` 的地点等于前一行的地点；每次离开对应一次被受理的出发 | `Location stay disagrees with its actual travel` |
 | 停留与最终检查点 | 各行与检查点世界状态里的停留会话逐一对应：身份、地点、开始时刻相同；离开时刻非空时等于会话的结束时刻，为 null 的那一行对应结束于运行截止的会话 | `Location stays disagree with the final checkpoint` |
+| 分城气象工件与事件 | `weather.jsonl` 与从冻结环境目录及配置种子投影的结果逐行相同，且 `events.jsonl` 中每条 `weather` 系统事件与之完全一致 | `Export weather facts disagree with frozen environment`、`Export weather events disagree with exported weather` |
 | 身体结算 | 每条 `body_settlement` 的「结算后」等于「结算前」逐项加减本事件的分录，只看能量、睡眠不足、放松需要、社交需要四项，容差 1e-9；越过上下界、四项之外的分录、别的主体的分录都算不成立 | `Body settlement after-state disagrees with its own resource flows` |
 
 `app_touch` 只剩回调足迹：`rule_id` 是冻结的 `catalog/callbacks.jsonl` 里登记的一条回调规则的身份，`step` 只取 `browse` 或 `payment`；
@@ -761,7 +762,7 @@ app 的开关、订单通知和地点停留只进事件与这些工件，不进�
 
 ## 运行比对
 
-两次运行是否给了人物同样的经历按记录比对。字段分类只在这里定义，`scripts/compare_runs.py` 照此实现（支持 `WORLD_SCHEMA_VERSION = 20`、`RUN_MANIFEST_SCHEMA_VERSION = 10`、`EXPORT_SCHEMA_VERSION = 12` 与 `quality.json` v13，移除已退场 `presentation_state` 与商品轮转检查）：
+两次运行是否给了人物同样的经历按记录比对。字段分类只在这里定义，`scripts/compare_runs.py` 照此实现（支持 `WORLD_SCHEMA_VERSION = 21`、`RUN_MANIFEST_SCHEMA_VERSION = 10`、`EXPORT_SCHEMA_VERSION = 13` 与 `quality.json` v13，并把 `weather.jsonl` 纳入导出 JSONL 比对清单）：
 
 质量报告的 `day_plan_metrics.<代码摘要>.external_constraints` 下，`source_event_ids`、
 `other_rejections.source_event_ids` 与 `missing_evidence_event_ids` 由报告生成器按随机事件身份排序。
@@ -787,4 +788,4 @@ app 的开关、订单通知和地点停留只进事件与这些工件，不进�
   不把头一侧的原始事件身份放入基一侧再查询，也不规范化已剪掉的历史条目；动作条目的其他字段和必留键检查保持不变。
   此顺序用于恢复点、日终、全部检查点、终态与导出清单中的检查点；原始输入里的 `<event:序号>` 仍不是合法事件身份。
 
-模型证据是录音应答运行的录音带：`model_request.data.request` 与 `model_response.data.response` 完整保存提供商原文，含推理，不得裁剪；`scripts/recorded_response_run.py` 兼容 `RunConfig` v5、`RUN_MANIFEST_SCHEMA_VERSION = 10`、`WORLD_SCHEMA_VERSION = 20`、`extra_body.prompt_cache_key`、日会话连续 `messages` 以及 `search_session`、`assistant_session` 子会话请求的逐字节比较。
+模型证据是录音应答运行的录音带：`model_request.data.request` 与 `model_response.data.response` 完整保存提供商原文，含推理，不得裁剪；`scripts/recorded_response_run.py` 兼容 `RunConfig` v5、`RUN_MANIFEST_SCHEMA_VERSION = 10`、`WORLD_SCHEMA_VERSION = 21`、`extra_body.prompt_cache_key`、日会话连续 `messages` 以及 `search_session`、`assistant_session` 子会话请求的逐字节比较。

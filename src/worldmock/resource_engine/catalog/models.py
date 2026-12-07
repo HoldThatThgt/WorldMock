@@ -13,7 +13,13 @@ from pydantic import Field, StrictBool, StrictInt, field_validator
 from worldmock.foundation.models import DeepFrozenModel, require_finite_number
 from worldmock.resource_engine.map.graph import Graph
 from worldmock.foundation.errors import reject_value
+from worldmock.exchange_engine.definitions.constants import (
+    PUSH_SUMMARY_MAX_CHARS,
+    WEATHER_MAX_TEMP_C,
+    WEATHER_MIN_TEMP_C,
+)
 from worldmock.exchange_engine.definitions.types import GoodsCategory, ReliefLevel
+from worldmock.exchange_engine.weather import DailyWeather, synthetic_daily_weather
 from worldmock.state.model.memory import MemoryCategory
 
 if TYPE_CHECKING:
@@ -24,11 +30,13 @@ _LOGGER = logging.getLogger(__name__)
 PositiveInteger = Annotated[StrictInt, Field(gt=0)]
 NonNegativeInteger = Annotated[StrictInt, Field(ge=0)]
 NonEmptyString = Annotated[str, Field(strict=True, pattern=r"\S")]
+GoodsSummary = Annotated[str, Field(strict=True, pattern=r"\S", max_length=PUSH_SUMMARY_MAX_CHARS)]
 NonEmptyTravelMethods = Annotated[tuple[NonEmptyString, ...], Field(min_length=1)]
 #: 功能 app 的动作绑定只有购买；出行绑定写在 travel_method_ids。
 FunctionAction = Literal["purchase"]
 Exertion = Literal["idle", "light", "moderate", "heavy"]
-#: 完成效果补能的档位，与同名商品类别同热量。
+#: 五类天气条件枚举。
+WeatherCondition = Literal["sunny", "cloudy", "light_rain", "heavy_rain", "snow"]
 FoodTier = Literal["snack", "meal"]
 #: 完成效果一次缓解的档位，与内容行顶层同名的缓解档位同一套，不收 none。
 ReliefTier = Literal["low", "medium", "high"]
@@ -56,7 +64,7 @@ class CatalogManifest(DeepFrozenModel):
     """@brief 目录版本、规则版本和完整文件集合的发布身份。"""
 
     #: 目录文件格式版本号。
-    format_version: Literal[8]
+    format_version: Literal[9]
     #: 环境包唯一身份。
     environment_id: NonEmptyString
     #: 环境包发布版本号。
@@ -73,6 +81,13 @@ def require_declared_category(value):
     """@brief 显式记忆类别必须是类别名；不覆盖只有省略这一种写法。"""
     if value is None:
         reject_value("A declared memory category must be a category name.")
+    return value
+
+
+def _require_declared_summary(value):
+    """@brief 显式商品摘要必须是非空字符串；不声明只有省略这一种写法。"""
+    if value is None:
+        reject_value("A declared goods summary must be a non-empty string.")
     return value
 
 
@@ -237,6 +252,11 @@ class Goods(DeepFrozenModel):
     app_ids: tuple[NonEmptyString, ...] = ()
     #: 是否为即时电子履约（仅线上商品可声明）。
     instant: StrictBool = False
+    #: 可选商品客观规格、场次、场馆或补充说明（省略表示无补充说明）。
+    summary: GoodsSummary | None = None
+
+    #: 显式商品摘要不得为 null，缺省才表示无补充说明。
+    _declared_summary = field_validator("summary", mode="before")(_require_declared_summary)
 
 
 class SummarySource(DeepFrozenModel):
@@ -402,6 +422,47 @@ class MapGraph(DeepFrozenModel):
     edges: tuple[MapEdge, ...]
 
 
+class WeatherRow(DeepFrozenModel):
+    """@brief 目录 weather.jsonl 单行分城每日天气与日极值温度合同。"""
+
+    #: 所属城市唯一身份。
+    city_id: NonEmptyString
+    #: 规范 ISO 本地日期（YYYY-MM-DD）。
+    local_date: NonEmptyString
+    #: 五类天气条件枚举之一。
+    condition: WeatherCondition
+    #: 当日最低摄氏温度（℃）。
+    min_temp_c: int | float
+    #: 当日最高摄氏温度（℃）。
+    max_temp_c: int | float
+
+    @field_validator("local_date", mode="before")
+    @classmethod
+    def require_canonical_date(cls, value):
+        """@brief 核对本地日期为标准往返相等的 ISO 日历日期串。"""
+        if not isinstance(value, str):
+            _LOGGER.error("Weather local_date must be a string, got %r", type(value).__name__)
+            reject_value("Weather local_date must be a canonical ISO date.")
+        try:
+            valid = date.fromisoformat(value).isoformat() == value
+        except ValueError:
+            valid = False
+        if not valid:
+            _LOGGER.error("Invalid weather local_date: %r", value)
+            reject_value("Weather local_date must be a canonical ISO date.")
+        return value
+
+    @field_validator("min_temp_c", "max_temp_c", mode="before")
+    @classmethod
+    def require_temperature_bounds(cls, value, info):
+        """@brief 温度必须为落在地球合理域 [-60.0, 55.0] 内的有限数字，拒绝布尔与非有限数。"""
+        number = require_finite_number(value, info.field_name)
+        if not WEATHER_MIN_TEMP_C <= number <= WEATHER_MAX_TEMP_C:
+            _LOGGER.error("Invalid %s: %r", info.field_name, value)
+            reject_value(f"{info.field_name} must be between {WEATHER_MIN_TEMP_C} and {WEATHER_MAX_TEMP_C}.")
+        return number
+
+
 @dataclass(frozen=True)
 class Catalog:
     """@brief 已登记对象、回调与冻结派生索引。"""
@@ -450,6 +511,23 @@ class Catalog:
     callback_rules: Mapping[str, CallbackRule]
     #: 按身份升序排列的全部个人助手 app 身份元组。
     assistant_app_ids: tuple[str, ...]
+    #: 已登记的全部城市身份集合。
+    cities: frozenset[str]
+    #: 未配置目录气象时用于分城合成气象的唯一种子摘要根。
+    weather_seed_root: str
+    #: 已声明的分城逐日实况气象映射；未配置或零行时为空。
+    declared_weather: Mapping[tuple[str, str], DailyWeather]
+    #: 已声明气象的连续起止本地日期闭区间；未配置或零行时为空。
+    weather_date_range: tuple[str, str] | None
+
+    def daily_weather(self, city_id: str, local_date: str) -> DailyWeather:
+        """@brief 返回指定城市指定本地日期的每日气象：非空目录读实况，空缺走确定性季节合成。"""
+        if self.declared_weather:
+            return self.declared_weather[(city_id, local_date)]
+        if city_id not in self.cities:
+            _LOGGER.error("Weather lookup requested unknown city %s", city_id)
+            raise KeyError(city_id)
+        return synthetic_daily_weather(self.weather_seed_root, city_id, local_date)
 
     def food_states(self) -> frozenset[str]:
         """@brief 食品状态：至少被一条 completion_effects.food 不为空的内容凭着的回调状态。"""

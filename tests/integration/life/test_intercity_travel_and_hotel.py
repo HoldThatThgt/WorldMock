@@ -21,22 +21,22 @@ from tests.life.conftest import (
 from tests.life.current_world import stage_moment
 from tests.life.environment_inputs import catalog_rows, copy_environment, write_catalog_rows
 from tests.life.environment_runtime import act, events, finish_activity, observe_only, reach
-from worldmock.exchange_engine.definitions.constants import WEATHER_FACTORS
-from worldmock.foundation.randomness import random_stream
+from worldmock.exchange_engine.definitions.constants import WEATHER_FACTORS, WEATHER_LABELS
+from worldmock.exchange_engine.weather import synthetic_daily_weather
 from worldmock.simulation_engine.observation.wording.content_prerequisite import time_phrase
-from worldmock.simulation_engine.scheduling.clock.weather import WEATHER_LABELS, current_weather
+from worldmock.simulation_engine.scheduling.clock.weather import current_temperature_c, current_weather
 
 
 def _weather_for(seed: int, city_id: str, day: str) -> str:
-    """@brief 按生产唯一随机键 weather:{city_id}:{day} 计算指定城市当日天气。"""
+    """@brief 按唯一合成气象入口计算指定城市当日天气。"""
     rstate = hashlib.sha256(f"random:{seed}".encode("utf-8")).hexdigest()
-    return random_stream(rstate, f"weather:{city_id}:{day}").choice(tuple(WEATHER_FACTORS))
+    return synthetic_daily_weather(rstate, city_id, day).condition
 
 
 def _intercity_seed(day: str = "2026-01-05") -> int:
     """@brief 查找使 test-city 为晴、city-b 为大雨、且两城系数存在严格差别的确定性种子。"""
     return next(
-        seed for seed in range(1, 500)
+        seed for seed in range(0, 500)
         if _weather_for(seed, "test-city", day) == "sunny" and _weather_for(seed, "city-b", day) == "heavy_rain"
     )
 
@@ -294,8 +294,9 @@ def test_intercity_weather_uses_min_factor_freezes_and_switches_environment(engi
     t2340 = int(datetime.fromisoformat("2026-01-05T23:40:00+08:00").timestamp())
     stage_moment(engine, t2340, "station-a")
     state0 = engine.context.state
-    assert current_weather(state0, "test-city") == "sunny"
-    assert current_weather(state0, "city-b") == "heavy_rain"
+    catalog = engine.context.catalog
+    assert current_weather(catalog, state0, "test-city") == "sunny"
+    assert current_weather(catalog, state0, "city-b") == "heavy_rain"
 
     obs0 = observe_only(engine, "obs-before-inter")
     assert obs0["environment_layer"]["weather"] == WEATHER_LABELS["sunny"]
@@ -316,7 +317,9 @@ def test_intercity_weather_uses_min_factor_freezes_and_switches_environment(engi
 
     obs_after = observe_only(engine, "obs-city-b")
     assert obs_after["environment_layer"]["weather"] == WEATHER_LABELS[
-        engine.context.state.weather_by_date["2026-01-06"]["city-b"]]
+        catalog.daily_weather("city-b", "2026-01-06").condition]
+    assert obs_after["environment_layer"]["temperature_c"] == current_temperature_c(
+        catalog, engine.context.state, "city-b")
 
 
 def test_hotel_lodging_stays_0600_daycut_reuse_nap_and_second_home(engine_factory, tmp_path):

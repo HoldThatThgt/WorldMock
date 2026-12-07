@@ -19,7 +19,7 @@ def _candidate():
     """@brief 构造当前候选形状，完整日的实际生成由独立整日入口验证。"""
     return {"persona_sha256s": {"1": "a" * 64}, "config_sha256": "f" * 64, "seed": 20260106,
             "environment_identity": {"environment_id": "artificial-test", "environment_version": "4",
-                                     "rules_version": 9, "catalog_content_sha256": "1" * 64,
+                                     "rules_version": 10, "catalog_content_sha256": "1" * 64,
                                      "map_sha256": "2" * 64},
             "summary": {"artifacts": {"events.jsonl": "b" * 64},
                         "checkpoints_sha256": "c" * 64, "run_assets": [["d" * 64, 12]]}}

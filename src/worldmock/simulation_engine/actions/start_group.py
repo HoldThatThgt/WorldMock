@@ -287,7 +287,7 @@ class StartGroups:
             )
             self.event_drafts.append(draft)
         factor = trip_weather_factor(
-            state, catalog.locations[trip.origin_id].city_id, catalog.locations[trip.destination_id].city_id,
+            catalog, state, catalog.locations[trip.origin_id].city_id, catalog.locations[trip.destination_id].city_id,
         )
         data = travel_activity_data(trip, method, factor)
         params = ActivityStartParams("travel", trip.duration_seconds, row["object_id"], method.travel_method_id, data)

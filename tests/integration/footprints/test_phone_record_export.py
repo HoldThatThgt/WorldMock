@@ -95,13 +95,13 @@ def of_kind(events, kind):
 
 def test_day_with_every_phone_record_exports_six_artifacts_and_certifies(phone_export):
     manifest, events = phone_export["manifest"], phone_export["events"]
-    assert manifest["schema_version"] == 12 and manifest["experiment_completed"] is True
+    assert manifest["schema_version"] == 13 and manifest["experiment_completed"] is True
     assert set(manifest["artifacts"]) == {"events", "activities", "verified_experiences", "purchases", "app_usage",
-                                          "location_stays"}
+                                          "location_stays", "weather"}
     directory, ids = phone_export["directory"], phone_export["activities"]
     assert sorted(path.name for path in directory.glob("*.jsonl")) == [
         "activities.jsonl", "app-usage.jsonl", "asset-index.jsonl", "events.jsonl", "location-stays.jsonl",
-        "purchases.jsonl", "verified-experiences.jsonl"]
+        "purchases.jsonl", "verified-experiences.jsonl", "weather.jsonl"]
     usage = artifact_rows(directory, "app_usage")
     kinds = {row["activity_id"]: row["activity_type"] for row in phone_export["rows"]}
     uses = [row for row in usage if row["fact_kind"] == "app_use"]

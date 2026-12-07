@@ -65,7 +65,7 @@ async def test_native_environment_manifest_contains_full_declared_service_identi
             *(f"catalog/{name}" for name in listed),
         }
         assert manifest["environment_identity"] == {
-            "environment_id": "artificial-test", "environment_version": "4", "rules_version": 9,
+            "environment_id": "artificial-test", "environment_version": "4", "rules_version": 10,
             "catalog_content_sha256": frozen.catalog.manifest.catalog_content_sha256,
             "map_sha256": frozen.catalog.map_sha256,
         }

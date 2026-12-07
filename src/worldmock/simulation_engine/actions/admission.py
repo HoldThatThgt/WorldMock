@@ -158,7 +158,7 @@ def planned_trip(context: Context, row: Mapping[str, Any]) -> Trip:
     origin, destination = context.state.agents[context.agent_id].location_id, row["object_id"]
     catalog = context.inputs.catalog
     method = travel_method(catalog, row["selected_action"]["travel_method_id"])
-    factor = trip_weather_factor(context.state, catalog.locations[origin].city_id,
+    factor = trip_weather_factor(catalog, context.state, catalog.locations[origin].city_id,
                                  catalog.locations[destination].city_id)
     return plan_trip(catalog.graph, origin, destination, method, factor)
 

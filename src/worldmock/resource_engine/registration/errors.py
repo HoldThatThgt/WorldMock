@@ -43,6 +43,10 @@ REGISTRATION_REASONS = {
     "MAP_DISTANCE_CONTRADICTED": "A declared distance is longer than a route through other declared distances.",
     "MAP_ROUTE_TOO_LONG":
         "Two places are farther apart than the slowest travel method can cover in one day in the worst weather.",
+    "WEATHER_COVERAGE_INVALID":
+        "Declared weather rows must cover every registered city across one contiguous window enclosing the run.",
+    "WEATHER_TEMPERATURE_CONFLICT":
+        "A declared weather condition conflicts with its daily temperature bounds.",
 }
 
 

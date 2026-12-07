@@ -32,6 +32,7 @@ from worldmock.agents.protocol.agent_loop import LoopToolCall
 from worldmock.foundation.errors import ProtocolError
 from worldmock.state.interaction.requests import REQUEST_MODELS, StartMainActivityRequest
 from worldmock.agents.prompt.prompt_schemas import validate_layer
+from worldmock.simulation_engine.scheduling.clock.weather import current_weather
 
 
 from tests.life.environment_runtime import act, act_group, events, observe_only, reach
@@ -76,7 +77,7 @@ def test_each_travel_method_uses_complete_path_actual_departure_fare_and_arrival
     """夹具的家到公司是 1,353 米、当天小雨（系数 0.85）：四种出行方式的用时按各自速度乘天气系数上取整，车费取较大值。"""
     engine = engine_factory()
     action = identity
-    assert engine.context.state.weather_by_date == {"2026-01-05": {"test-city": "light_rain"}}
+    assert current_weather(engine.context.catalog, engine.context.state, "test-city") == "light_rain"
     _, result = act(engine, f"trip-{action}", travel("公司", method))
     assert result.status == "in_progress", result.error_code
     assert result.activity_id == f"activity-{action_identity(f'trip-{action}')}"

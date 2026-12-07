@@ -111,8 +111,18 @@ flowchart LR
 | 用时（秒） | `ceil(distance_meters ÷ (speed_meters_per_second × 天气系数))` |
 | 车费（分） | `max(start_price_fen, ceil(price_per_km_fen × distance_meters ÷ 1000))` |
 
-天气系数表 `WEATHER_FACTORS` 由外卖路程、步行和数据集定义的全部出行方式共用（无论 `city_wide` 为真或为假，均不设天气豁免）：晴、多云为 1.0，小雨为 0.85，大雨为 0.7，雪为 0.6。
-每日天气按城市与本地日期独立生成（见[模拟引擎](04-simulation-engine.md)「唤醒、日计划与个人事务」与[配置](08-configuration.md)「唯一种子与随机键」）：外卖取所在城市的当天天气系数；所有出行方式（含同城与跨城出行）的行程天气系数统一取起点城市与终点城市当天天气系数的较小值 `min(weather_factor(origin_city), weather_factor(destination_city))`，并在出发受理时冻结。
+天气系数表 `WEATHER_FACTORS` 与中文标签表 `WEATHER_LABELS`（`exchange_engine/definitions/constants.py`）由外卖路程、步行和数据集定义的全部出行方式共用（无论 `city_wide` 为真或为假，均不设天气豁免）：晴（`sunny`）、多云（`cloudy`）为 1.0，小雨（`light_rain`）为 0.85，大雨（`heavy_rain`）为 0.7，雪（`snow`）为 0.6。
+每日天气由冻结目录按城市与本地日期提供（优先读取 `catalog/weather.jsonl` 声明的分城逐日实况；未配置或零行时由 `Catalog` 按种子确定性合成，见[资源引擎](03-resource-engine.md)「环境目录文件」与[配置](08-configuration.md)「唯一种子与随机键」）：外卖取所在城市的当天天气系数；所有出行方式（含同城与跨城出行）的行程天气系数统一取起点城市与终点城市当天天气系数的较小值 `min(weather_factor(origin_city), weather_factor(destination_city))`，并在出发受理时冻结。
+
+### 分城气象物理约束、合成每日气象与跨零点连续气温
+
+`exchange_engine/weather.py` 作为唯一气象与昼夜温度纯函数归属（只依赖标准库与基础随机流），供资源引擎准入、模拟引擎观察与记录引擎导出投影共同复用：
+
+- **物理域与雪天门禁**：气温合法闭区间为 `[WEATHER_MIN_TEMP_C, WEATHER_MAX_TEMP_C] = [-60.0, 55.0]`（单位 `℃`），要求 `min_temp_c <= max_temp_c`；当天气条件为 `"snow"` 时要求日最低气温 `min_temp_c <= SNOW_MAX_MIN_TEMP_C`（`2.0 ℃`），拦截春夏季高温下雪等物理冲突，同时兼容北方春季晨雪午晴的日内回温实况。
+- **未配置 `weather.jsonl` 时的分城季节与温度门控合成**：以 `Catalog` 加载期随机根 `random_root = sha256(f"random:{seed}")`、城市 `city_id` 与公历本地日期 `local_date`（年积日 `y` 在 `1..366`）计算北半球温带季节年周期基线 `T_season = 15.0 - 13.0 * cos(2π * (y - 20) / 365)`，叠加分城常驻冷暖偏移（随机键 `weather-city:{city_id}`，均匀分布于 `[-6.0, +6.0]`）与逐日微扰（随机键 `weather:{city_id}:{local_date}`，均匀分布于 `[-3.0, +3.0]`）得当日中枢气温 `T_mean`；当日 `T_mean <= 4.5 ℃` 时按 `{sunny: 0.35, cloudy: 0.35, light_rain: 0.10, snow: 0.20}` 抽取条件，高于 `4.5 ℃` 时 `snow` 权重为 `0` 并按 `{sunny: 0.40, cloudy: 0.32, light_rain: 0.20, heavy_rain: 0.08}` 抽取条件；再按条件固定日较差（晴 `10.0`、多云 `7.0`、小雨 `5.0`、大雨 `4.0`、雪 `5.0 ℃`）对称给出保留一位小数的 `(min_temp_c, max_temp_c)` 并钳位至 `[-60.0, 55.0]`。
+- **跨零点分段半余弦昼夜温度插值**：在本地时区 `ZoneInfo(timezone)` 下，每日本地 `05:00:00` 锚定当日 `min_temp_c`、`15:00:00` 锚定当日 `max_temp_c`；任意时刻 `t` 按其左右紧邻的两个锚点 `(t_0, T_0)` 与 `(t_1, T_1)`（`00:00–05:00` 取昨日 `15:00` 至今日 `05:00`、`05:00–15:00` 取今日 `05:00` 至今日 `15:00`、`15:00–24:00` 取今日 `15:00` 至明日 `05:00`，转换为 UTC 纪元秒保证跨夏令时单调递增）执行半余弦插值，并按 `floor(T_c(t) + 0.5)` 进位为整数摄氏度 `temperature_c`（不采用银行家舍入）。**气温仅作为环境观察事实呈现，不参与身体能量消耗、睡眠或放松/社交需要计算，也不因气温拒绝任何活动**。
+
+$$T_c(t) = \frac{T_0 + T_1}{2} - \frac{T_1 - T_0}{2}\cos\!\left(\pi \cdot \frac{t - t_0}{t_1 - t_0}\right), \qquad T_{\text{int}}(t) = \left\lfloor T_c(t) + 0.5 \right\rfloor$$
 用时沿用十进制精确算法：速度为整数时原样取，为小数时取它的最短十进制写法，先精确相乘，再整数化上取整。
 车费全程整数运算，即 `max(start_price_fen, (price_per_km_fen * distance_meters + 999) // 1000)`，与天气无关；两个价格都是 0 的方式免费。
 车费在出发受理时支付给 `external:scenario`，为 0 时不动余额。天气与功能 app 选择不改变资金守恒规则。

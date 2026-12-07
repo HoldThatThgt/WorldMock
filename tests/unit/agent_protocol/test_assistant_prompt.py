@@ -181,13 +181,14 @@ def test_life_prompt_and_layer_schemas_support_dynamic_assistant_surface() -> No
     gate = {"main_slot_busy": False, "side_slot_busy": False, "sleeping": False,
             "in_transit": False, "pending_conclusions": []}
     validate_layer({"layer": "工具层", "gate": gate, "targets": [],
-                    "callable_index": {"goods": [], "prefer_apps": []}})
+                    "callable_index": {"goods": [], "online_goods": [], "prefer_apps": []}})
     validate_layer({
         "layer": "工具层",
         "gate": gate,
         "targets": [],
         "callable_index": {
             "goods": [],
+            "online_goods": [],
             "prefer_apps": ["美团"],
             "assistant_apps": [
                 {"app": "ChatGPT", "session": "未开启对话"},

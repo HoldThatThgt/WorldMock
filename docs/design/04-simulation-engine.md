@@ -2,7 +2,7 @@
 
 ## 世界与请求
 
-一个运行承载一名或多名数字人（由 `personas/*.toml` 声明）、一个全局离散时钟和一份唯一已提交世界 `WorldState`（结构版本 `WORLD_SCHEMA_VERSION = 20`）。加载完整环境并验证全部被 `[model_routing]` 引用的模型档案实际服务元数据后才创建运行资产。
+一个运行承载一名或多名数字人（由 `personas/*.toml` 声明）、一个全局离散时钟和一份唯一已提交世界 `WorldState`（结构版本 `WORLD_SCHEMA_VERSION = 21`）。加载完整环境并验证全部被 `[model_routing]` 引用的模型档案实际服务元数据后才创建运行资产。
 公开引擎创建入口 `LifeEngine.create` 与恢复入口 `LifeEngine.open` 逐项核对环境身份 `environment_identity`、配置摘要 `config_sha256`、多人物 `persona_sha256s` 以及运行清单 `RUN_MANIFEST_SCHEMA_VERSION = 10` 中冻结的模型档案与路由表（`ModelIdentity.profiles` 与 `routing`，含 `compact_trigger_tokens`、`prompt_cache_key` 及可选 `assistant`、`assistant_apps` 路由）；派生及核对完整 `ModelIdentity`（含按个人助手启用状态条件冻结的提示指纹 `prompt_sha256s`、工具指纹 `tool_schema_sha256s`）与代码指纹 `code_sha256` 则在运行装配边界（`setup.py` 与 `runner.py`）执行，确保 `simulation_engine` 不反向导入 `agents`。
 结构合法但与实际输入不同的模型、端点、容量、预算、人物集合或提示工具身份同样拒绝；拒绝发生在创建任何运行文件之前。
 运行开始时的初始 `session_open` 唤醒仅提供正常决策：那一刻没有一段睡眠结束，不触发唤醒类别回调；`run_start` 回调只执行一次。
@@ -102,7 +102,7 @@ flowchart LR
 - `location`：当前城市全部地点及当前地点一步直达的异地枢纽，按直达可达性与显示名称排序；
 - `app`：目录全部内容应用（`app.role == "content"` 且目录含对应内容），按应用名称排序；
 - `product`：当前城市在售店铺商品（`discovery.product_bindings(layer)`），按商品名称排序；
-- `kind is None`：按 `("location", "app", "product")` 顺序合并并按 `keyword`（忽略大小写子串匹配名称、类别、动作描述或时段摘要）过滤后分页切片 `[offset : offset + limit]`。
+- `kind is None`：按 `("location", "app", "product")` 顺序合并并按 `keyword`（忽略大小写子串匹配名称、类别、商品 `summary`、动作描述或时段摘要）过滤后分页切片 `[offset : offset + limit]`。
 返回 `{"ok": true, "result": {"total": total, "has_more": offset + len(targets) < total, "next_offset": ..., "targets": [...], "loaded_count": len(targets)}}`（每项由 `_binding_target` 叠加 `intrinsic_refusal` 与 `compact_render` 压缩构造，严禁出现 `location_id`、`app_id`、`goods_id` 等黑名单键）；`AgentSandbox` 将命中条目的 `(kind, object_id)` 有序去重并入 `self._loaded_target_keys` 并同步刷新沙盒基准 `tool_layer`（持久化到 `DaySessionState.loaded_target_keys`，直至日内 Compaction 或跨日重置清零）。`search_world` 保持绝对正交：占副槽位、消耗 180–420 秒并执行 `LLM Search Session` 与 `Fact Guard`。
 沙盒为每次开始动作登记一条请求，同一开始组的动作成一组，在同一个沙盒世界副本上整组核验。
 
@@ -533,7 +533,7 @@ flowchart TD
 每一项用 app 的活动都有内容，活动数据的 `content_id` 不为空；登记了内容而此刻都不合格的 app 不可用。
 打开 app 的结果不带商品。想找这个 app 卖的东西或同城门店，用原生工具 `search_world` 搜索，用 `start_side_activity(purchase)` 加 `prefer` 买。
 
-核心常驻工具层仅保留上述锚点地点、进行中与待收尾活动、当前地点内容单元（凭状态未开放或 `repeatable: false` 已耗尽的单元除外）、当前具备有效内容或含置顶推送（`pinned_push_content(...) is not None`）的内容 app，以及通过 `lookup_targets` 显式载入 `DaySessionState.loaded_target_keys` 的目标。已彻底删除商品轮转窗口（原 `rotation.py`、`presentation.py`、`ObservationBuilder._product_window` 及 `pending_presentation`）：工具层不再主动列出静态商品窗口，仅保留 `loaded_target_keys` 中的商品与 `callable_index` 汇总；全量 `catalog_bindings` 仍保留在内部观察证据中，支持人物按完整名称直接调用。
+核心常驻工具层仅保留上述锚点地点、进行中与待收尾活动、当前地点内容单元（凭状态未开放或 `repeatable: false` 已耗尽的单元除外）、当前具备有效内容或含置顶推送（`pinned_push_content(...) is not None`）的内容 app，以及通过 `lookup_targets` 显式载入 `DaySessionState.loaded_target_keys` 的目标。已彻底删除商品轮转窗口（原 `rotation.py`、`presentation.py`、`ObservationBuilder._product_window` 及 `pending_presentation`）：工具层不再主动列出静态商品窗口，仅保留 `loaded_target_keys` 中的商品与 `callable_index` 汇总（其中 `goods` 按品类汇总当前城市在售门店商品，`online_goods` 按下单 app 固定汇总冻结目录 `catalog.goods_by_app` 内的线上在售商品品类与例名，跨唤醒与跨城保持恒定，不增加日内 `callable_index` 差量）；全量 `catalog_bindings` 仍保留在内部观察证据中，支持人物按完整名称直接调用。
 
 ### 搜索（`search_world` 与 `LLM Search Session`）
 
@@ -565,7 +565,7 @@ flowchart TD
 | 提前结束：人物在提前唤醒中用 `conclude_activity` 取消 | `cancelled`，`interruption_reason` 为 `agent_cancelled` | 结束的那一秒 | 已让出 | 没有（且立刻清空 `suspended_loop`，不调用搜索子模型） |
 | 被截断：运行截止 | `truncated`，`interruption_reason` 为 `experiment_end` | 空 | 运行已结束 | 没有 |
 
-`search_world` 搜索的计划结束是离散时钟边界。时钟推进至 `planned_end_at` 且活动仍处于 `ACTIVE` 时，`RunHost` 通过 `LifeEngine.due_searches()` 在最新已提交世界状态上绑定只读 `SearchCatalogView`（按 `SearchTaskSpec` 仅注入本次 `query`、锁定的 `scoped_app_id`、当前停留地点与所属城市 `city_id`、当地时刻、当前城市天气标签与目录品类概览；人物人设、记忆与余额绝不进入子会话），并发运行隔离上下文的 `LLM Search Session`。
+`search_world` 搜索的计划结束是离散时钟边界。时钟推进至 `planned_end_at` 且活动仍处于 `ACTIVE` 时，`RunHost` 通过 `LifeEngine.due_searches()` 在最新已提交世界状态上绑定只读 `SearchCatalogView`（按 `SearchTaskSpec` 仅注入本次 `query`、锁定的 `scoped_app_id`、当前停留地点与所属城市 `city_id`、当地时刻、当前城市天气标签、当前整数摄氏气温 `temperature_c` 与目录品类概览；人物人设、记忆与余额绝不进入子会话），并发运行隔离上下文的 `LLM Search Session`。
 
 子会话使用纯内存确定性只读工具集（`search_goods`、`inspect_goods_offers`、`search_places`、`submit_search_results`，见[人物](06-agent.md)），并仅在**当前停留城市（`store.city_id == current_city`）**范围内检索门店商品，在**当前停留城市与从当前地点存在跨城声明边直达的异地枢纽（`_place_in_scope`）**范围内检索地点（绑定 `app_ids` 的线上商品含 `instant: true` 电子凭证全图可检索）。`build_search_task` 不再读取模型档静态 `max_react_turns`，而是调用 `search_scope_counts` 统计当次搜索作用域内的可达商品数 $G_{\text{scope}}$（当前城市门店商品与全图线上商品并集，若指定 `scoped_app_id` 则收缩至该应用可售范围）与可达地点数 $L_{\text{scope}}$（当前城市全部地点与当前位置直达异地枢纽并集），按对数公式确定性派生 `SearchTaskSpec.turn_budget = clamp(4 + ceil(2 * log2(1 + G_scope / 25)) + ceil(1.5 * log2(1 + L_scope / 8)), 6, 32)`。子会话每轮只读查询回执末尾均附带 `remaining_turns`（执行完本轮后仅剩 1 轮时额外标记 `wrap_up_required: true`），引导模型在预算内经 `submit_search_results(goods_ids, place_ids, summary)` 交回候选身份清单（至多 20 个 `goods_id` 与 10 个地点 `location_id`）。若在预算用尽前未能通过提交，直接抛出 `ProtocolError("Search session turn budget exhausted")` 并由 `record_failed_evidence` 将占位时间戳对齐至 `state.current_time` 后保留完整子会话交互证据，**严禁静默回退旧版静态截断列表**。
 
@@ -573,9 +573,9 @@ flowchart TD
 
 随后 `LifeEngine.complete_searches(outcomes)` 在单次主线程事务内完成确定性结算：
 
-- **`Fact Guard` 事实投影**：对子会话提交的 `goods_ids` 与 `place_ids` 执行二次白名单核验（校验门店商品在当前城市有售、地点属于当前城市或从当前地点直达的异地枢纽、线上商品与店铺商品均符合 `scoped_app_id` 约束），按搜索结束那一秒的实时 `WorldState` 调用 `quote_goods` 统一生成结构化商品报价行 `goods_rows`（与实时购买报价共用价格、商铺评分、当前城市当天天气一半延长与同城不可下单原因口径；`instant: true` 线上商品走 `fulfillment="instant"` 即时到账、`store_id=None`、`delivery_fee_fen=0`、`rating=None`；搜索恰在本地日期切换时完结则按当前城市新一天的天气报价）和地点行 `place_rows`（含营业状态、当日营业时段、商铺评分、已过滤未开放及已耗尽状态的当前可点名地点单元及从当前位置出发受 `city_wide` 与 `MapEdge` 限制的可行出行方式概览）；子会话自身不被允许输出价格、运费、评分、时长或可买状态。
+- **`Fact Guard` 事实投影**：对子会话提交的 `goods_ids` 与 `place_ids` 执行二次白名单核验（校验门店商品在当前城市有售、地点属于当前城市或从当前地点直达的异地枢纽、线上商品与店铺商品均符合 `scoped_app_id` 约束），按搜索结束那一秒的实时 `WorldState` 调用 `quote_goods` 与 `project_goods_row` 统一生成结构化商品报价行 `goods_rows`（与实时购买报价共用价格、商铺评分、当前城市当天天气一半延长与同城不可下单原因口径；`Goods.summary` 参与关键词匹配，并仅在目录行声明时在 `inspect_goods_offers`、`goods_rows` 与记忆卡片全文 `format_card_lines` 中原样透传；`instant: true` 线上商品走 `fulfillment="instant"` 即时到账、`store_id=None`、`delivery_fee_fen=0`、`rating=None`；搜索恰在本地日期切换时完结则按当前城市新一天的天气报价）和地点行 `place_rows`（含营业状态、当日营业时段、商铺评分、已过滤未开放及已耗尽状态的当前可点名地点单元及从当前位置出发受 `city_wide` 与 `MapEdge` 限制的可行出行方式概览）；子会话自身不被允许输出价格、运费、评分、时长或可买状态。
 - **胃口结论**：生成 `goods_rows` 之后，按搜索结束那一秒对本人口味表只读换算（[交换引擎](02-exchange-engine.md)「吃腻与吃顺口」），给每一行写机器键 `palate`。只对食品商品判断（类别是 `meal`、`snack`、`drink` 的商品与食材包，定义见[人物](06-agent.md#agent-记忆的类别)「记忆的类别」），其余行为 null；对食品商品依次取第一个成立的：这件商品的行腻为 `fatigued`；这一行有实际卖出商铺 `store_id` 且这家店的行腻为 `store_fatigued`；这件商品的行顺口为 `familiar`；口味表里没有这件商品的行为 `untried`；都不成立为 null。只读，不写口味表，也不改别的结算。子会话的 `search_goods` 与 `inspect_goods_offers` 回执用的是同一个报价行构造，不带 `palate`；结论只在完结结算交还人物时附加，交给人物的短语写法见[人物](06-agent.md)「进度、待办与记忆」。
-- **`app_use` 归属结算**：若开始时 `data.app_id` 已由 `prefer` 锁定，沿用该 `app_id`；若开始时 `data.app_id` 为 `None`（`prefer` 为空或未匹配到合法下单应用），完成阶段按返回 `goods_rows` 中可下单商品所属 `selling_app_id` 的众数归属 `data.app_id`（平手按字典序取最小）；若仍没有任何可下单 `selling_app_id` 可归属，则通过 `random_stream(random_state, f"search-app:{action_id}")` 从当前范围可用下单应用中确定性抽取并写入 `data.app_id`（无可用应用时保持 `None`）。凡 `data.app_id` 非空者，按该 `search` 活动执行区间登记 `app_use` 足迹（不写 `app_foreground`）。
+- **`app_use` 归属结算**：若开始时 `data.app_id` 已由 `prefer` 锁定，沿用该 `app_id`；若开始时 `data.app_id` 为 `None`（`prefer` 为空或未匹配到合法下单应用），完成阶段按提交的 `goods_ids` 所属当前城市及线上关联下单应用（`local_selling_app_ids(catalog, gid, current_city)`）多数票归属 `data.app_id`（平手按 `app_id` 字典序取最小）；若未提交商品或所提商品仅支持纯线下到店无关联下单 app，不再抽取随机流兜底，直接保持 `app_use = None`（`data.app_id = None`）。凡 `data.app_id` 非空者，按该 `search` 活动执行区间登记 `app_use` 足迹（不写 `app_foreground`）；`data.app_id` 仍为 `None` 的纯地点或纯线下搜索不写 `app_use` 行。
 - **释放副槽位与安排恢复唤醒**：同时写入 `ended_at = current_time` 与 `concluded_at = current_time` 立刻释放副槽位，置 `agent.next_decision_at = current_time`。在同日恢复（`day_session` 非 `None`）时，`BarrierMerger._resume_search_payload` 直接以 `day_session.last_observed_layers` 为基准调用 `ObservationBuilder.layer_changes(day_session.last_observed_layers, obs)` 生成 `{"ok": true, "result": public_result(...), "search": search_details(...), "boundary": ..., "changes": ...}` 并经 `pending_tool_call_id` 对应的 `role: "tool"` 消息恢复原挂起上下文；若搜索跨越本地零点在 `D+1` 完成恢复（此时 `decide_midnight_rhythm` 已将 `day_session` 置为 `None`），则以当日纯净 `[system, init_user]` 开启新日会话（`进度层` 已直接包含本次完成的搜索结果），不追加孤立的 `role: "tool"` 消息。
 
 人在路上不能搜索，发起或挂起的搜索未结束前也不能出发：
@@ -589,7 +589,7 @@ flowchart TD
 
 搜索的活动名是「搜索」加搜索意图与开始时刻；受理 `search_world` 不触发任何动作回调，见「回调事务」。答案的机器形式见[状态与序列化](09-io-formats.md)「世界、人物与活动」；
 人物读到的形状见[人物](06-agent.md)「进度、待办与记忆」；导出里这几分钟的 `app_use` 行见[记录引擎](05-recording-engine.md)「数字足迹」；
-三个随机键（搜索时长、搜索默认下单 app 归属、搜索候选次序）见[配置](08-configuration.md#configuration-随机键)；代谢当量见[交换引擎](02-exchange-engine.md)「身体共同结算」。
+两个随机键（搜索时长、搜索候选次序）见[配置](08-configuration.md#configuration-随机键)；代谢当量见[交换引擎](02-exchange-engine.md)「身体共同结算」。
 
 <a name="simulation-engine-个人助手"></a>
 ### 个人助手（`ask_assistant` 与 `AssistantSessionRunner`）
@@ -806,12 +806,12 @@ stateDiagram-v2
 同一边界同一类别只计一次，`planned_end` 与 `session_open` 同属 `time_boundary`，
 按类别订阅的回调只执行一次。`rejection_feedback` 出现在跨人物资源冲突被 `BarrierMerger` 回滚后同刻再唤醒时（沙盒内业务拒绝直接在当前 `AgentLoop` 内部纠偏）。
 
-天气只来自世界按本地日期与城市生成的事实：`WorldState.weather_by_date` 为 `dict[str, dict[str, str]]`，映射 `local_date -> {city_id: condition}`。
-新建世界（起始日）与每个实际本地午夜，按目录已登记的全部 `city_id` 升序各自独立以随机键 `weather:{city_id}:{local_date}` 抽取当日天气；午夜事件对每个升序 `city_id` 分别写出一条 `environment_event`（`kind = "weather"`，`scheduled_id = weather-{city_id}-{local_date}`，封闭字段集 `{kind, city_id, local_date, condition, speed_factor, scheduled_id}`）。
+天气与气温由冻结 `Catalog` 统一提供（优先读取 `catalog/weather.jsonl` 声明的分城逐日实况；未配置或零行时由 `Catalog` 按种子确定性合成），`WorldState` 不再保存 `weather_by_date`。
+各运行入口通过 `Catalog.daily_weather(city_id, local_date)` 读取当日条件与极值，并通过[交换引擎](02-exchange-engine.md)的跨零点分段半余弦插值求出整数当前气温 `temperature_c`（在途时人物主循环`环境层`锚定出发城并随到达提交切换目的城，而`个人助手子会话`在途即按 `resolve_anchor_location` 前瞻锚定目的城）。每个实际本地午夜，按目录已登记的全部 `city_id` 升序各自写出一条 `environment_event`（`kind = "weather"`，`scheduled_id = weather-{city_id}-{local_date}`，封闭字段集 `{kind, city_id, local_date, condition, speed_factor, min_temp_c, max_temp_c, scheduled_id}`）。
 日历同样在实际本地午夜登记，时间回调只在数据集声明的时间登记；
 绝对时钟在夏令时变化时仍单调推进。停止时先完成真实结算和正常 run_end 回调，再写终态。
 
-零点边界（不是运行终点）的推进提交之后依次执行：日回顾、月回顾（每月第一个零点）、年回顾（每年第一个零点）、零点计划，随后 `LifeEngine.decide_midnight_rhythm()` 在提交新一天世界状态时将全员 `agent.day_session` 置为 `None` 完成跨日重置（各人物手机应用内的 `agent.assistant_threads` 个人助手会话历史原样保留跨日延续）；`prepare_plan_day` 与 `memory_digest` 均不使用 `sort_keys=True`，保留静态字段前置、动态字段置后的构造顺序以配合网关前缀缓存。
+零点边界（不是运行终点）的推进提交之后依次执行：日回顾、月回顾（每月第一个零点）、年回顾（每年第一个零点）、零点计划（`plan_inputs._persona` 在保持日内 `人设层` 剥离 `situation` 且整次运行不变的同时，向零点计划 `人物` 段注入 `本周事务`、`近期关注` 以及非空的 `日常习惯` 与 `常用媒介`），随后 `LifeEngine.decide_midnight_rhythm()` 在提交新一天世界状态时将全员 `agent.day_session` 置为 `None` 完成跨日重置（各人物手机应用内的 `agent.assistant_threads` 个人助手会话历史原样保留跨日延续）；`prepare_plan_day` 与 `memory_digest` 均不使用 `sort_keys=True`，保留静态字段前置、动态字段置后的构造顺序以配合网关前缀缓存。
 最后判定这一秒的唤醒与下一次唤醒时间，所以这一秒的第一次唤醒看得到刚登记的回顾与计划；运行宿主每次提交共同检查点之后（新建运行的初始检查点、反事实分支的干预检查点与每一步的检查点），以及普通恢复启动时、首次唤醒之前，
 按同一次序补做（触发点见[运行装配与决策循环](10-runtime.md)「时钟屏障与并发唤醒循环」）；运行到终点时都不做。回顾与计划都不是决策、不经人物，规则见[人物](06-agent.md#agent-日月年回顾)
 「日、月、年回顾」与[人物](06-agent.md#agent-零点计划)「零点计划」。
@@ -865,7 +865,7 @@ B_D 只有时钟到达 D 日零点之后才确定，在那之前读取是完整�
 `AgentSandbox` 为每位就绪人物持有深拷贝沙盒世界（候选世界）：活动与已处理动作两个集合各换一个新容器，与当前世界共享没有变的条目，其余部分完整复制，并通过 `lookup_targets`、`compact_snapshot` 与 `finish_wakeup` 同步接口维护 `_loaded_target_keys` 与 `_delivered_layers`（仅在初始化、`lookup_targets`、非终结 `dispatch_world_tool` 与 Compaction 时更新，终结边界工具不覆盖）。
 候选世界改动条目一律换成新条目、从不原地修改（见[状态与序列化](09-io-formats.md)「世界、人物与活动」），所以沙盒尝试
 被丢弃、冲突回滚或正常提交，已提交世界都保持原样，推进与提交前后的比较（阈值回调、导航前台、购买前台区间、停留进出）总能看到真实的
-提交前世界。`ObservationBuilder.layer_changes(before, after)` 将内部观察键 `("environment_layer", "memory_layer", "todo_layer", "progress_layer", "tool_layer")` 映射为公开层键 `("环境层", "记忆层", "待办层", "进度层", "工具层")` 计算精细子键级差量（全等层完全省略）：`环境层` 逐键比对 `observed_at`、`body`（仅含发生分级变化的体感子键）、`palate`（变了整份输出）、`location`、`weather`、`duty`、`tomorrow`；`记忆层` 比对 `可查`、`近三天` 与 `今天`（严格前缀追加输出 `今天_append`，同日搜索或个人助手恢复尾部覆写输出 `今天_tail`）；`待办层` 逐键比对 `paused_activities`、`errands`、`orders`、`day_plan`；`进度层` 逐键比对 `session_started_at`、`events`（严格前缀追加输出 `events_append`）与 `rejected_today`（严格前缀追加输出 `rejected_today_append`）；`工具层` 比对 `gate`、`callable_index` 并按 `(kind, name)` 对比 `targets` 生成 `group_deltas`（对 `added`/`updated` 显式调用 `tool_groups.compact` 压缩并省去空列表键）。
+提交前世界。`ObservationBuilder.layer_changes(before, after)` 将内部观察键 `("environment_layer", "memory_layer", "todo_layer", "progress_layer", "tool_layer")` 映射为公开层键 `("环境层", "记忆层", "待办层", "进度层", "工具层")` 计算精细子键级差量（全等层完全省略）：`环境层` 逐键比对 `observed_at`、`body`（仅含发生分级变化的体感子键）、`palate`（变了整份输出）、`location`、`weather`、`temperature_c`、`duty`、`tomorrow`；`记忆层` 比对 `可查`、`近三天` 与 `今天`（严格前缀追加输出 `今天_append`，同日搜索或个人助手恢复尾部覆写输出 `今天_tail`）；`待办层` 逐键比对 `paused_activities`、`errands`、`orders`、`day_plan`；`进度层` 逐键比对 `session_started_at`、`events`（严格前缀追加输出 `events_append`）与 `rejected_today`（严格前缀追加输出 `rejected_today_append`）；`工具层` 比对 `gate`、`callable_index` 并按 `(kind, name)` 对比 `targets` 生成 `group_deltas`（对 `added`/`updated` 显式调用 `tool_groups.compact` 压缩并省去空列表键）。
 
 各人物在 `AgentLoop` 内部仅把草稿缓存在私有沙盒 `AgentSandbox` 内，待并发协程全部退出后交由 `BarrierMerger` 处理：
 - `BarrierMerger._build_wakeup`：从只读存储预装配 `AgentWakeupInput`（含 `run_id`、`local_date`、`day_session`、`boundary_delta_payload`、`resume_result_payload` 与 `settled_day_events`），若检测到 `agent.day_session` 存在且 `local_date != 当前本地日期`，一律按过期会话丢弃置为 `None`。

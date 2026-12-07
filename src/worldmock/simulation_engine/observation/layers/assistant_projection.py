@@ -34,11 +34,12 @@ def assistant_details(snapshot: Mapping[str, Any], inputs: EnvironmentInputs) ->
 
 def format_card_lines(goods_rows: Sequence[Mapping[str, Any]], place_rows: Sequence[Mapping[str, Any]]) -> list[str]:
     """@brief 将商品与地点 Fact Guard 行格式化为供当时查到与当时咨询共用的紧凑摘要行列表。"""
-    lines = [
-        f"{row['name']} {row.get('price', compact_money_phrase(row['price_fen']))}"
-        f"{'' if row.get('available', True) else '，当时不可买'}"
-        for row in goods_rows
-    ]
+    lines: list[str] = []
+    for row in goods_rows:
+        summary = f"（{row['summary']}）" if row.get("summary") else ""
+        price = row.get("price", compact_money_phrase(row["price_fen"]))
+        unavail = "" if row.get("available", True) else "，当时不可买"
+        lines.append(f"{row['name']}{summary} {price}{unavail}")
     for row in place_rows:
         hours = row.get("today_hours", "")
         joined = "、".join(hours) if isinstance(hours, list) else str(hours)

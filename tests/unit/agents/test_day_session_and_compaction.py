@@ -112,7 +112,7 @@ def _observation(clock: str = "08:00", today_entries: list[dict[str, Any]] | Non
                          "今天": today_entries or []},
         "todo_layer": {"layer": "待办层", "paused_activities": [], "errands": [], "orders": [], "day_plan": None},
         "tool_layer": {"layer": "工具层", "gate": _gate(), "targets": [],
-                       "callable_index": {"goods": [], "prefer_apps": []}},
+                       "callable_index": {"goods": [], "online_goods": [], "prefer_apps": []}},
         "environment_layer": {
             "layer": "环境层", "observed_at": f"2026-01-05T{clock}:00+08:00",
             "body": {k: v[0] for k, v in BODY_LEVELS.items()},
@@ -202,7 +202,7 @@ def test_tool_groups_and_schemas_enforce_gate_and_reject_count_line():
                          "price": None, "duration": None, "quantity": None, "note": None}],
             "tools": [],
         }],
-        "callable_index": {"goods": [], "prefer_apps": []},
+        "callable_index": {"goods": [], "online_goods": [], "prefer_apps": []},
     }
     validate_layer(layer)
     compact = compact_tool_layer(layer)
@@ -323,7 +323,7 @@ async def test_cross_midnight_resume_search_starts_fresh_day_session_and_search_
     task = SearchTaskSpec(
         action_id="a1", agent_id=1, activity_id="act1", origin_wakeup_id="w1",
         query="咖啡", prefer=None, current_location_id="home", location_name="家",
-        opened_at_clock="09:00", local_date="2026-01-05", weather_label="晴", turn_budget=1,
+        opened_at_clock="09:00", local_date="2026-01-05", weather_label="晴", temperature_c=22, turn_budget=1,
     )
     await SearchSessionRunner().run(
         task, catalog, _binding(search_client, thinking=False, prompt_cache_key=True, max_turns=1),
@@ -355,7 +355,9 @@ async def test_in_day_compaction_tail_splitting_and_wakeup_hook(monkeypatch):
         {"role": "user", "content": json.dumps([
             {"layer": "人设层", "identity": {"name": "林舟"}},
             {"layer": "记忆层", "可查": {"最早日期": "2026-01-04"}, "近三天": {}, "今天": []},
-            {"layer": "待办层"}, {"layer": "工具层", "gate": _gate(), "targets": [], "callable_index": {"goods": [], "prefer_apps": []}},
+            {"layer": "待办层"},
+            {"layer": "工具层", "gate": _gate(), "targets": [],
+             "callable_index": {"goods": [], "online_goods": [], "prefer_apps": []}},
             {"layer": "环境层"}, {"layer": "进度层", "events": []},
         ], ensure_ascii=False)},
     ]

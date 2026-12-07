@@ -250,21 +250,18 @@ def test_app_use_attribution_covers_prefer_lock_majority_tie_break_and_empty_dra
     )])
     assert tie_engine.context.state.activities[t_tie.activity_id].data["app_id"] == "eleme"
 
-    # 分支 D：未设 prefer 且无命中或所选商品仅到店无下单 app -> random_stream(search-app:{action_id}) 抽取可用下单 app
+    # 分支 D：未设 prefer 且无命中或所选商品仅到店无下单 app -> app_id 保持 None，不随机伪造下单 app
     empty_engine = engine_factory(environment_root=_closed_cafe_environment(tmp_path))
     act(empty_engine, "draw", search_world("随便逛逛"))
     advance_next(empty_engine)
     [(t_empty, _)] = empty_engine.due_searches()
     activity = empty_engine.context.state.activities[t_empty.activity_id]
-    apps = order_app_ids(empty_engine.context.inputs.catalog)
-    expected_app = random_stream(empty_engine.context.state.random_state,
-                                 f"search-app:{activity.origin_action_id}").choice(apps)
     empty_engine.complete_searches([SearchSessionOutcome(
         action_id=t_empty.action_id, agent_id=1, activity_id=t_empty.activity_id,
         goods_ids=(), place_ids=("cafe",), summary="打烊了",
     )])
     empty_done = empty_engine.context.state.activities[t_empty.activity_id]
-    assert empty_done.data["app_id"] == expected_app
+    assert empty_done.data["app_id"] is None
     # 不可买商品（cafe 打烊导致 lemon-tea 当时不可买）在 search_details 与记忆中同样保留状态且不写虚构店铺
     unavailable_engine = engine_factory(environment_root=_closed_cafe_environment(tmp_path, "closed-cafe-unavail"))
     act(unavailable_engine, "unavail", search_world("柠檬茶"))
@@ -286,10 +283,8 @@ def test_app_use_attribution_covers_prefer_lock_majority_tie_break_and_empty_dra
     (line,) = [row for e in today.entries for row in e.lines if row.kind == "search"]
     assert "柠檬茶 12元，当时不可买" in line.answers
     assert any("三杯咖啡（cafe" in item and "今日休息" in item for item in line.answers)
-    assert Counter(["bilibili", "eleme", "meituan"]) == Counter(apps)
-    assert attribute_search_app(
-        unavailable_engine.context.inputs, unavailable_engine.context.state.random_state, activity, (),
-    ) == expected_app
+    assert Counter(["bilibili", "eleme", "meituan"]) == Counter(order_app_ids(unavailable_engine.context.inputs.catalog))
+    assert attribute_search_app(unavailable_engine.context.inputs, activity, ()) is None
     pub = public_result({"occurred_at": unavail_done.ended_at, "status": "completed", "message": "ok",
                          "data": {"activity": unavail_done.model_dump(mode="json")}},
                         unavailable_engine.context.inputs)

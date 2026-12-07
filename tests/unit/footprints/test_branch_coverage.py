@@ -746,7 +746,7 @@ def test_export_includes_event_artifact_refs_in_asset_index(tmp_path):
     store.commit(store.state, {"version": 1, "current_time": 110}, [EventDraft(
         event_type="observation", occurred_at=110, artifact_refs=[reference])])
     manifest = export_run(store, 1, tmp_path / "export")
-    assert export_module.EXPORT_SCHEMA_VERSION == 12 and manifest["schema_version"] == 12
+    assert export_module.EXPORT_SCHEMA_VERSION == 13 and manifest["schema_version"] == 13
     assert reference.sha256 in [row["sha256"] for row in
                                 [json.loads(line) for line in
                                  (tmp_path / "export" / "asset-index.jsonl").read_text(encoding="utf-8").splitlines()]]

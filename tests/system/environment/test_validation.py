@@ -269,6 +269,7 @@ def test_package_with_or_without_optional_catalog_files_is_valid(published_envir
     ({"rules_version": 6}, "RULES_VERSION_MISMATCH", "The environment was published for a different rules version."),
     ({"rules_version": 7}, "RULES_VERSION_MISMATCH", "The environment was published for a different rules version."),
     ({"rules_version": 8}, "RULES_VERSION_MISMATCH", "The environment was published for a different rules version."),
+    ({"rules_version": 9}, "RULES_VERSION_MISMATCH", "The environment was published for a different rules version."),
     ({"rules_version": 6, "format_version": 5}, "RULES_VERSION_MISMATCH",
      "The environment was published for a different rules version."),
     ({"rules_version": 7, "format_version": 7}, "RULES_VERSION_MISMATCH",
@@ -283,7 +284,7 @@ def test_package_published_for_the_previous_rules_version_is_refused(published_e
 
 def test_previous_manifest_format_is_refused_after_the_rules_version_matches(published_environment):
     path = published_environment / "catalog/manifest.json"
-    manifest = {**json.loads(path.read_bytes()), "format_version": 7}
+    manifest = {**json.loads(path.read_bytes()), "format_version": 8}
     path.write_bytes(json.dumps(manifest, separators=(",", ":")).encode() + b"\n")
     error = catalog_error(published_environment, "ENVIRONMENT_KIND_INVALID")
     assert error["reason"].startswith("A declared kind is outside the fixed set. ") and "format_version" in error["reason"]

@@ -277,7 +277,7 @@ def test_memory_view_identity_is_the_card_text_rendered_from_the_persona_table(t
 
 
 def test_midnight_plan_input_reads_the_persona_table(tmp_path, engine_factory):
-    """@brief 零点计划这一处：真实引擎装配的计划输入里，人物段的背景、午饭、下班、到家、晚饭、就寝时段是
+    """@brief 零点计划这一处：真实引擎装配的计划输入里，人物段的背景、本周事务、近期关注、习惯、常用媒介与时段是
     persona.toml 的原值，分钟与人设层相同；没有写的下班、到家、健康习惯与社交风格不出现。"""
     from worldmock.simulation_engine.scheduling.plans.day_plan_inputs import plan_inputs
 
@@ -285,12 +285,29 @@ def test_midnight_plan_input_reads_the_persona_table(tmp_path, engine_factory):
     engine = engine_factory(environment_root=_declared_environment(tmp_path, **DECLARED, background_story=story,
                                                                    health_habits="晚饭后不喝咖啡"))
     planned = plan_inputs(engine.context, engine.observations, engine.midnight_rhythm_pending, 1).payload["人物"]
-    assert planned == {"名字": "林舟", "背景": story, "健康习惯": "晚饭后不喝咖啡", "午饭时段": "11:45–12:45",
-                       "下班时段": "18:00–18:30", "到家时段": "18:15–18:45", "晚饭时段": "19:00–20:00",
-                       "就寝时段": "23:30–00:30"}
+    expected_habits = [
+        "下班到家：公园慢跑半小时（19:00–20:00）",
+        "睡前：读几页小说（22:30–23:00）",
+    ]
+    assert planned == {
+        "名字": "林舟",
+        "背景": story,
+        "本周事务": "新版上线收尾",
+        "近期关注": "父母的体检结果",
+        "日常习惯": expected_habits,
+        "常用媒介": ["长视频", "短视频"],
+        "健康习惯": "晚饭后不喝咖啡",
+        "午饭时段": "11:45–12:45",
+        "下班时段": "18:00–18:30",
+        "到家时段": "18:15–18:45",
+        "晚饭时段": "19:00–20:00",
+        "就寝时段": "23:30–00:30",
+    }
     plain = engine_factory()
     fixture = plan_inputs(plain.context, plain.observations, plain.midnight_rhythm_pending, 1).payload["人物"]
-    assert set(fixture) == {"名字", "背景", "午饭时段", "晚饭时段", "就寝时段"}
+    assert set(fixture) == {
+        "名字", "背景", "本周事务", "近期关注", "日常习惯", "常用媒介", "午饭时段", "晚饭时段", "就寝时段",
+    }
     assert (fixture["午饭时段"], fixture["晚饭时段"], fixture["就寝时段"]) == (
         "12:00–13:00", "18:30–19:30", "23:00–00:00")
 
@@ -298,8 +315,7 @@ def test_midnight_plan_input_reads_the_persona_table(tmp_path, engine_factory):
 def test_body_reads_meal_windows_sleep_rhythm_and_social_growth_from_the_persona_table(tmp_path, engine_factory):
     """@brief 身体这一处：真实引擎的饭点窗口、困意用的睡眠中点、欠觉用的睡眠需要和社交需要增长率都是 persona.toml
     的原值；饭点加成恰在写的午饭、晚饭时段里出现，清醒一小时社交需要长的就是写的那个量。"""
-    from worldmock.simulation_engine.body.body import felt
-    from worldmock.simulation_engine.body.body import settle_shared_body
+    from worldmock.simulation_engine.body.body import felt, last_flows, settle_shared_body
     from worldmock.simulation_engine.body.body_config import assemble_body_config
 
     engine = engine_factory(environment_root=_declared_environment(tmp_path, **DECLARED))
@@ -311,6 +327,7 @@ def test_body_reads_meal_windows_sleep_rhythm_and_social_growth_from_the_persona
     body = engine.context.state.agents[1].body
     assert (body.chronotype_midsleep, body.sleep_need_hours, body.social_need_growth_per_hour) == (4.1, 7.6, 0.09)
     settled = settle_shared_body(body, (), 3600, engine.context.bodies[1]).after
+    last_flows()
     assert settled.social_need == pytest.approx(body.social_need + 0.09)
     assert settled.sleep_deficit_hours == pytest.approx(body.sleep_deficit_hours + 7.6 / (24 - 7.6))
 

@@ -4,7 +4,7 @@ from types import MappingProxyType
 
 
 
-RULES_VERSION = 9
+RULES_VERSION = 10
 #: 引擎自带的步行：保留的身份与名称，数据集的出行方式行不得使用；其余出行方式的数值都来自数据集。
 WALKING_TRAVEL_METHOD_ID = "walking"
 WALKING_TRAVEL_METHOD_NAME = "步行"
@@ -44,8 +44,17 @@ MAP_MIN_NODES = 2
 MAP_EDGE_LENGTH_M = (200, 2000)
 #: 任何一次出行的用时上限，也是地图上任意两地在最差天气下必须走得到的时限。
 TRAVEL_MAX_SECONDS = 86400
-#: 固定等概率天气及其对全部出行方式的速度系数。
+#: 五类天气及其对全部出行方式与外卖配送的速度系数。
 WEATHER_FACTORS = {"sunny": 1.0, "cloudy": 1.0, "light_rain": 0.85, "heavy_rain": 0.7, "snow": 0.6}
+#: 人物与导出所见五类天气中文标签。
+WEATHER_LABELS = MappingProxyType({"sunny": "晴", "cloudy": "多云", "light_rain": "小雨", "heavy_rain": "大雨", "snow": "雪"})
+#: 摄氏气温物理合理上下界与降雪日最低温上限阈值。
+WEATHER_MIN_TEMP_C = -60.0
+WEATHER_MAX_TEMP_C = 55.0
+SNOW_MAX_MIN_TEMP_C = 2.0
+#: 昼夜温度谷值与峰值锚点所在的本地整点小时。
+TEMPERATURE_MIN_HOUR_LOCAL = 5
+TEMPERATURE_MAX_HOUR_LOCAL = 15
 PUSH_HOURS_LOCAL = range(8, 22)
 PUSH_SUMMARY_MAX_CHARS = 200
 def MAP_EXTRA_EDGES(node_count: int) -> int:

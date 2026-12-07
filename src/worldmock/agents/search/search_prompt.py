@@ -59,6 +59,7 @@ def search_user_message(task: SearchTaskSpec) -> dict[str, str]:
         "opened_at_clock": task.opened_at_clock,
         "local_date": task.local_date,
         "weather_label": task.weather_label,
+        "temperature_c": task.temperature_c,
         "open_apps": list(task.open_apps),
         "category_overview": dict(task.category_overview),
         "turn_budget": task.turn_budget,

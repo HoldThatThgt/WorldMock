@@ -184,7 +184,7 @@ def test_barrier_dtos_and_resume_validation() -> None:
         "MAX_ASSISTANT_THREAD_TURNS", "SandboxOutcome", "SearchCommitReceipt", "SearchSessionOutcome",
         "SearchTaskSpec", "StateModel", "SuspendedLoopState", "ToolDispatchResult",
     }
-    assert WORLD_SCHEMA_VERSION == 20
+    assert WORLD_SCHEMA_VERSION == 21
     assert MAX_ASSISTANT_THREAD_TURNS == 12
     assert "presentation_state" not in WorldState.model_fields
     assert "pending_presentation" not in AgentWakeupInput.model_fields
@@ -274,7 +274,7 @@ def test_barrier_dtos_and_resume_validation() -> None:
     spec = SearchTaskSpec(
         action_id="act-1", agent_id=1, activity_id="activity-1", origin_wakeup_id="w-1",
         query="无糖乌龙茶", current_location_id="home", location_name="家",
-        opened_at_clock="08:05", local_date="2026-01-05", weather_label="晴",
+        opened_at_clock="08:05", local_date="2026-01-05", weather_label="晴", temperature_c=22,
         open_apps=("meituan",), category_overview={"饮料": 12}, turn_budget=6,
     )
     session_out = SearchSessionOutcome(

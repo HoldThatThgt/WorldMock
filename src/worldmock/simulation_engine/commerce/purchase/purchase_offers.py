@@ -157,7 +157,7 @@ def delivery_offer(inputs, state: WorldState, goods, route: tuple[str, str], her
     store, app = route
     meters = catalog.shortest_m(store, here)
     city_id = catalog.locations[store].city_id
-    delay = delivery_weather_delay_seconds(meters, city_weather_factor(state, city_id))
+    delay = delivery_weather_delay_seconds(meters, city_weather_factor(catalog, state, city_id))
     expected = state.current_time + delivery_seconds(meters) + delay // 2
     return Offer(goods.goods_id, store, app, here, expected,
                  "delivery", delivery_fee_fen(), here, catalog.graph.path(store, here),

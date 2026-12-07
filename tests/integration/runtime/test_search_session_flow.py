@@ -70,7 +70,7 @@ async def test_search_duration_uses_seeded_stream_and_start_fills_app_id_only_wh
 @pytest.mark.asyncio
 async def test_complete_searches_attribution_majority_tie_break_and_seeded_fallback(engine_factory):
     """unscoped 搜索完结归因：prefer 未命中时按命中商品 selling_app_id 多数票归因（同票字典序小者）；
-    空提交按 search-app:{action_id} 确定性抽样；Fact Guard 严格压制 summary 中的虚假报价文本。"""
+    空提交保持 app_id 为 None（不伪造 app_use）；Fact Guard 严格压制 summary 中的虚假报价文本。"""
     engine = engine_factory()
     stage_day_plan(engine)
     await decide(engine, "unscoped", [
@@ -99,7 +99,7 @@ async def test_complete_searches_attribution_majority_tie_break_and_seeded_fallb
     prices = {row["product"]: row["price"] for row in projected["goods_rows"]}
     assert prices == {"柠檬茶": "12 元", "牛肉面": "28 元"}
 
-    # 并列平票时字典序取最小 ("eleme" < "meituan")，空商品列表走 search-app:{action_id} 流
+    # 并列平票时字典序取最小 ("eleme" < "meituan")，空商品列表保持 None
     tie_engine = engine_factory()
     stage_day_plan(tie_engine)
     await decide(tie_engine, "tie-sw", [
@@ -130,11 +130,8 @@ async def test_complete_searches_attribution_majority_tie_break_and_seeded_fallb
     }, ensure_ascii=False))])
     out_empty = await SearchSessionRunner().run(t_empty, c_empty, resolved_binding(m_empty, frozen=empty_engine.context.inputs, stage="search"))
     empty_engine.complete_searches([out_empty])
-    expected_draw = random_stream(empty_engine.context.state.random_state, f"search-app:{empty_act.origin_action_id}").choice(
-        ["eleme", "meituan"],
-    )
-    assert empty_engine.context.state.activities[empty_act.activity_id].data["app_id"] == expected_draw
-    assert attribute_search_app(empty_engine.context.inputs, empty_engine.context.state.random_state, empty_act, ()) == expected_draw
+    assert empty_engine.context.state.activities[empty_act.activity_id].data["app_id"] is None
+    assert attribute_search_app(empty_engine.context.inputs, empty_act, ()) is None
 
 
 @pytest.mark.asyncio

@@ -702,8 +702,8 @@ def _matches_lookup_keyword(catalog: Any, row: dict[str, Any], target: dict[str,
     if row["kind"] == "location":
         fields.append(catalog.locations[row["object_id"]].kind)
     elif row["kind"] == "supply":
-        category = catalog.goods[row["object_id"]].category
-        fields.extend((category, GOODS_CATEGORY_LABELS.get(category, "")))
+        goods = catalog.goods[row["object_id"]]
+        fields.extend((goods.category, GOODS_CATEGORY_LABELS.get(goods.category, ""), goods.summary or ""))
     for action in target.get("actions", ()):
         for key in ("action", "detail", "note", "reason"):
             value = action.get(key)

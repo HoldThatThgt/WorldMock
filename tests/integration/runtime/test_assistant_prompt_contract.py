@@ -101,7 +101,7 @@ async def test_hidden_mode_preserves_zero_intrusion_across_prompt_tools_identity
     assert len(rules) == 23
     assert ASSISTANT_SYSTEM_RULE not in rules
     assert ASSISTANT_TOOL not in sys_msg["content"]
-    assert life_prompt_sha256(False) == "5cf9cf428fdfcd32d23ec2bac44a20b5edfe605bec202174fcaef1d51fba7266"
+    assert life_prompt_sha256(False) == "7cac0b2a0136ec761a63738abe24352aac540f5fd4246358cd8d441d778864ec"
 
     # 模型身份只含 action 与 search 两个阶段指纹，不含 assistant。
     mi = model_identity(frozen.config, frozen.model_metadata)

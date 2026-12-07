@@ -123,7 +123,7 @@ def _local_stores(catalog, goods_id: str, current_city: str) -> tuple[str, ...]:
                  if goods_id in catalog.goods_by_store[sid] and catalog.locations[sid].city_id == current_city)
 
 
-def _local_selling_app_ids(catalog, goods_id: str, current_city: str) -> tuple[str, ...]:
+def local_selling_app_ids(catalog, goods_id: str, current_city: str) -> tuple[str, ...]:
     """@brief 线上 app 登记或当前城市售卖门店登记的下单 app，按身份升序。"""
     local = set(_local_stores(catalog, goods_id, current_city))
     return tuple(
@@ -138,7 +138,7 @@ def _goods_in_scope(catalog, goods_id: str, current_city: str, scoped_app_id: st
     local = _local_stores(catalog, goods_id, current_city)
     if not catalog.goods[goods_id].app_ids and not local:
         return False
-    return scoped_app_id is None or scoped_app_id in _local_selling_app_ids(catalog, goods_id, current_city)
+    return scoped_app_id is None or scoped_app_id in local_selling_app_ids(catalog, goods_id, current_city)
 
 
 def _place_in_scope(catalog, here: str, loc_id: str) -> bool:
@@ -194,7 +194,7 @@ def _matching_goods_rows(inputs: EnvironmentInputs, state: WorldState,
         goods = catalog.goods[goods_id]
         if not _goods_in_scope(catalog, goods_id, current_city, scoped):
             continue
-        sellers = _local_selling_app_ids(catalog, goods_id, current_city)
+        sellers = local_selling_app_ids(catalog, goods_id, current_city)
         if app_filter is not None and app_filter not in sellers:
             continue
         if store_filter is not None and goods_id not in catalog.goods_by_store.get(store_filter, ()):
@@ -226,13 +226,14 @@ def _matches_goods_category(goods, category: str | None) -> bool:
 
 
 def _matches_goods_keywords(catalog, goods, keywords: tuple[str, ...] | list[str], current_city: str) -> bool:
-    """@brief 关键词空时全部通过，否则商品名、类别或当前城市售卖店名至少命中一条不区分大小写子串。"""
+    """@brief 关键词空时全部通过，否则商品名、摘要、类别或当前城市售卖店名至少命中一条不区分大小写子串。"""
     if not keywords:
         return True
     stores = " ".join(
         catalog.locations[sid].display_name for sid in _local_stores(catalog, goods.goods_id, current_city)
     )
-    haystack = " ".join((goods.name, GOODS_CATEGORY_LABELS.get(goods.category, goods.category), stores)).casefold()
+    parts = (goods.name, goods.summary or "", GOODS_CATEGORY_LABELS.get(goods.category, goods.category), stores)
+    haystack = " ".join(parts).casefold()
     return any(kw.casefold() in haystack for kw in keywords)
 
 
@@ -247,7 +248,7 @@ def _unavailable_reason(
     agent_id, anchor_id = _unpack_origin(state, origin)
     catalog = inputs.catalog
     current_city = _anchor_city(catalog, anchor_id)
-    sellers = _local_selling_app_ids(catalog, goods_id, current_city)
+    sellers = local_selling_app_ids(catalog, goods_id, current_city)
     if scoped_app_id is not None and scoped_app_id not in sellers:
         return "这个 app 里没有"
     here = admission.present_location(state, agent_id)
@@ -296,7 +297,7 @@ def project_goods_row(
     catalog = inputs.catalog
     goods = catalog.goods[goods_id]
     current_city = _anchor_city(catalog, anchor_id)
-    sellers = _local_selling_app_ids(catalog, goods_id, current_city)
+    sellers = local_selling_app_ids(catalog, goods_id, current_city)
     base: dict[str, Any] = {
         "goods_id": goods_id, "name": goods.name, "category": goods.category,
         "category_label": GOODS_CATEGORY_LABELS.get(goods.category, goods.category),
@@ -304,6 +305,8 @@ def project_goods_row(
         "app_ids": list(sellers), "selling_app_ids": list(sellers),
         "selling_apps": [catalog.apps[aid].name for aid in sellers],
     }
+    if goods.summary is not None:
+        base["summary"] = goods.summary
     try:
         offer = quote_goods(inputs, state, agent_id, goods_id, scoped_app_id)
     except BusinessRuleError:
@@ -406,7 +409,7 @@ def _travel_options(inputs: EnvironmentInputs, state: WorldState,
     if origin == destination:
         return []
     weather = trip_weather_factor(
-        state, inputs.catalog.locations[origin].city_id, inputs.catalog.locations[destination].city_id,
+        inputs.catalog, state, inputs.catalog.locations[origin].city_id, inputs.catalog.locations[destination].city_id,
     )
     options: list[dict[str, Any]] = []
     for method in travel_methods(inputs.catalog):

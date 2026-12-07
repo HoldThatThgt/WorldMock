@@ -163,19 +163,19 @@ def test_readonly_commit_is_identical_across_python_hash_seeds(tmp_path: Path) -
 
 
 def test_world_state_schema_is_twenty_and_the_previous_version_is_refused() -> None:
-    """世界状态结构版本是 20；结构号 19 及更旧的世界状态由严格字面量拒绝，不迁移、不读取。"""
+    """世界状态结构版本是 21；结构号 20 及更旧的世界状态与已删除字段 weather_by_date 均被拒绝。"""
     import pytest
     from pydantic import ValidationError
 
-    assert WORLD_SCHEMA_VERSION == 20
+    assert WORLD_SCHEMA_VERSION == 21
     payload = _world_state().model_dump(mode="json")
-    payload["weather_by_date"] = {"2026-01-05": {"test-city": "sunny"}}
     payload["agents"]["1"]["lodging_stays"] = {"hotel-1": 1767672000}
     validated = WorldState.model_validate(payload)
-    assert validated.schema_version == 20
-    assert validated.weather_by_date == {"2026-01-05": {"test-city": "sunny"}}
+    assert validated.schema_version == 21
     assert validated.agents[1].lodging_stays == {"hotel-1": 1767672000}
-    for retired in (19, 18, 17, "20", None):
+    with pytest.raises(ValidationError, match="weather_by_date"):
+        WorldState.model_validate({**payload, "weather_by_date": {"2026-01-05": {"test-city": "sunny"}}})
+    for retired in (20, 19, 18, 17, "21", None):
         with pytest.raises(ValidationError, match="schema_version"):
             WorldState.model_validate({**payload, "schema_version": retired})
     missing = {key: value for key, value in payload.items() if key != "schema_version"}

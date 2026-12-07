@@ -54,9 +54,12 @@ def apply_scheduled_effect(state: WorldState, event: ScheduledEvent, context) ->
     if event.kind == ScheduledKind.WEATHER:
         date = event.data["local_date"]
         city_id = event.data["city_id"]
-        condition = state.weather_by_date[date][city_id]
-        data = {"city_id": city_id, "local_date": date, "condition": condition,
-                "speed_factor": WEATHER_FACTORS[condition]}
+        daily = context.catalog.daily_weather(city_id, date)
+        data = {
+            "city_id": city_id, "local_date": date, "condition": daily.condition,
+            "speed_factor": WEATHER_FACTORS[daily.condition],
+            "min_temp_c": daily.min_temp_c, "max_temp_c": daily.max_temp_c,
+        }
         return ScheduledOutcome(state, data)
     return ScheduledOutcome(state, dict(event.data))
 

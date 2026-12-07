@@ -25,7 +25,7 @@ from worldmock.state.planning.schedule import WAKE_TRIGGERS
 _RULES = (
     ("人设层写你的身份、作息与习惯；记忆层写已经过去的事；待办层写暂停活动、个人事务、在途订单和今日计划；"
      "工具层用 gate 声明全局门禁（槽位占用、睡眠、在途与待收尾活动）并列出核心常驻对象、动作、固有条件与代价；"
-     "环境层写身体感觉、位置、天气和工作安排；进度层写此刻还没了结的事：进行中或待收尾的活动、"
+     "环境层写身体感觉、位置、天气、气温和工作安排；进度层写此刻还没了结的事：进行中或待收尾的活动、"
      "上次决策之后新到的结果与消息、这段停留或路程里查到的答案，以及今天被拒绝的请求。"),
     ("记忆层按饮食、工作、生活三类记已经过去的事。「今天」按时刻列出今天已完成提交的唤醒，一次唤醒一条，写明类别；"
      "一次唤醒提交后，下一次唤醒就能看到它的条目，同日经搜索挂起再恢复后提交的动作也会归并到那次唤醒；"
@@ -47,7 +47,7 @@ _RULES = (
     ("拿不准时可以先看记忆再定：选吃什么，看看最近几顿吃了什么、当时觉得怎样；接着做工作，看看前几个工作日做到哪里；"
      "想照以前的某个看法或习惯做，先看看它是哪天的回顾写到的、后来有没有变，近三天以外的用 search_memory 查。"
      "记忆只说明过去发生了什么、你当时怎么想，不替你决定；照旧、重复还是换一换都可以，照人设层的习惯和你现在的想法选。"),
-    "天气只以环境层给出的事实为准，不用记忆、常识或外部服务猜测天气。",
+    "天气与气温只以环境层给出的事实为准，不用记忆、常识或外部服务猜测。",
     ("一次唤醒里可以连续调用工具处理事务：控制请求（report_status、pause_activity、conclude_activity、"
      "revise_day_plan）、只读查询（search_memory、recall_task_summary、lookup_targets）与被拒绝的请求都在"
      "当前唤醒沙盒内立刻结算，结果与层变化直接回传，供你接着决定；lookup_targets 零耗时且不留足迹；"
@@ -67,8 +67,9 @@ _RULES = (
     ("start_side_activity 开始占槽位 2 的活动，填 action、target、prefer 三项，target 始终是名称数组："
      "purchase 是购买，逐份写商品名，同一个名称写两次就是两份，全部商品共用一个购买过程，"
      "prefer 写想用来下单的 app；interact 是用内容 app，数组里只写一个内容 app 名称，prefer 写 null。"
-     "只须查找核心工具层未展出的地点、内容 app 或在售商品名与固有条件时用 lookup_targets（零耗时且不留足迹）；"
-     "不确定买什么、想比价选店或找陌生去处时单独调用 search_world，填 query 与 prefer，prefer 照工具层 prefer_apps "
+     "工具层 callable_index 里 goods 汇总当前城市线下门店在售品类，online_goods 按下单 app 汇总线上在售品类与例名；"
+     "只须查找核心工具层未展出的地点、内容 app 或同城门店商品名与固有条件时用 lookup_targets（零耗时且不留足迹）；"
+     "想挑线上商品、不确定买什么、想比价选店或找陌生去处时单独调用 search_world，填 query 与 prefer，prefer 照工具层 prefer_apps "
      "写想限定的下单 app 名称，没有想法写 null。"),
     ("名称要写完整。核心工具层只常驻当前地点、生活锚点、当前可达或含推送的内容 app 与已载入目标，"
      "不滚动展示随机商品；其余地点、商品和内容 app 可用 lookup_targets 检索后或凭记忆直接按完整名称调用，"
@@ -134,9 +135,10 @@ _RULES = (
 
 #: 记忆与日会话核心条目、讲胃口的第二十三条的 len 与 UTF-8 编码 SHA-256。
 _NEW_RULE_DIGESTS = {
-    0: (189, "8fcc06fbaa72695cdee07b6f1837fd532bd63e9e38730fbe6309ae7fcf290ce7"),
+    0: (192, "a84e075973c020a29b64a1bae6888c7413f4e01b5ba79d4816d8965175ff171d"),
     1: (796, "c3536a962d627d2c76c064c5cd1bd517a9f2589d476a8dd5faa1e0d6bfc853aa"),
     2: (170, "c1b35ffa989aca497c9b1083f0d008a1386dd1b9220bf3fcb846e973ca813023"),
+    3: (33, "55c16bfba3c919e5e7d9479ca0815597db64421ea9653c392fd268a091fbb400"),
     15: (141, "c9536d64fe6dc081e4a33d4ff9844c88c0914d23b70cd39faf79c305b316e923"),
     21: (131, "4c197d20aa4ef911c9bedf65f9c520d3e53d366084cae0bfca7ead9afec6793d"),
     22: (282, "2ce7333b7daa6d255a17e39c9c2f43ba3557e880f385276b32ae29ca0bb276dd"),
@@ -199,8 +201,8 @@ def test_new_rules_are_the_proposal_text_byte_for_byte():
 def test_action_rules_and_the_whole_list_match_their_digests():
     """行动规则与整表摘要与现行定稿一致。"""
     rules = LIFE_SYSTEM_LAYER["rules"]
-    assert _digest([*rules[3:15], *rules[16:21]]) == "b13452eac7c75c64779b49b11ef0b3a15726d78ee0f270f67ad32ca03c1adc7a"
-    assert _digest(rules) == "4f242438fd01e1a0a6488d3e454774bb0d7e1ea2c2220c162a43e03eb3ee26a9"
+    assert _digest([*rules[3:15], *rules[16:21]]) == "9cbf1daebbc359b57b01948a8aaf522fefdd7b397d8f3e1050ae6104a76698ea"
+    assert _digest(rules) == "af8fe7e892f5db1706074768e9a0406df48271ed61d1a3529549753113c0aaca"
 
 
 def test_the_palate_rule_is_appended_last_without_numbers_or_retired_words():
@@ -273,16 +275,16 @@ def test_prompt_fingerprint_binds_only_the_life_system_layer_and_the_layer_schem
     template = {"life": LIFE_SYSTEM_LAYER, "layer_schemas": LAYER_SCHEMAS}
     encoded = json.dumps(template, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
     assert life_prompt_sha256() == hashlib.sha256(encoded).hexdigest()
-    assert life_prompt_sha256() == "5cf9cf428fdfcd32d23ec2bac44a20b5edfe605bec202174fcaef1d51fba7266"
-    assert life_prompt_sha256(True) == "f4b74b0a334378ee115e3134595bb380934ba4f3a882d2f78b16c3f4640b51a8"
+    assert life_prompt_sha256() == "7cac0b2a0136ec761a63738abe24352aac540f5fd4246358cd8d441d778864ec"
+    assert life_prompt_sha256(True) == "318a30ede822d20a700fa9012cc8ded612355946b70051ad166bfc503b752017"
 
 
 def test_the_life_system_layer_bytes_and_the_tool_fingerprint_are_unchanged():
     """生活决策无助手默认模式的 system 消息正文摘要与 11 工具指纹不变，启用助手模式产出独立摘要与 12 工具指纹。"""
     content = system_message()["content"]
     assert hashlib.sha256(content.encode()).hexdigest() == (
-        "a8c3d6358de556fa7cf900b56089cbe3b4a608d71725e7e3078f9c243c8fb5b0")
+        "d675ad3b40a7e913b49ac6ac342337d8daba960a024e9d5620f44896fbb9ca31")
     assert hashlib.sha256(system_message(True)["content"].encode()).hexdigest() == (
-        "14782c17295c3bc01459a03e0474bfa802f9d6f1130da0defd5e17c349665129")
+        "24b45c978857a6aecb4a619285f4561650e4270f8226ee05eebf38f81c5885cd")
     assert life_tool_schema_sha256() == "2be1732fa26a3b8bc17cb1593b3aa2d8abe6b085742c5e305f415b46b80cb8eb"
     assert life_tool_schema_sha256(True) == "e5c728962b4ea4929f6740365e971b52adf1f9ca8b9910fc4c8ef040417e6003"

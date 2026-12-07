@@ -11,6 +11,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from worldmock.configuration.inputs.environment import EnvironmentInputs
+from worldmock.exchange_engine.definitions.constants import WEATHER_LABELS
 from worldmock.exchange_engine.definitions.types import GOODS_CATEGORY_LABELS
 from worldmock.foundation.errors import ProtocolError
 from worldmock.foundation.randomness import random_stream
@@ -23,13 +24,14 @@ from worldmock.simulation_engine.activities.lifecycle import activity_control, s
 from worldmock.simulation_engine.activities.lifecycle.activities import ActivityStartParams, start_activity
 from worldmock.simulation_engine.activities.search.search_catalog import (
     SearchCatalogView,
+    local_selling_app_ids,
     project_goods_row,
     project_place_row,
     search_scope_counts,
     validate_fact_ids,
 )
 from worldmock.simulation_engine.body.palate import goods_palate
-from worldmock.simulation_engine.commerce.purchase.order_apps import order_app_ids, preferred_app_id, selling_app_ids
+from worldmock.simulation_engine.commerce.purchase.order_apps import order_app_ids, preferred_app_id
 from worldmock.simulation_engine.evidence.actions import (
     _activity_terminal_draft,
     require_origin_action,
@@ -40,7 +42,7 @@ from worldmock.simulation_engine.observation.wording.activity_titles import (
     title_index,
 )
 from worldmock.simulation_engine.observation.wording.guidance import Refusal
-from worldmock.simulation_engine.scheduling.clock.weather import WEATHER_LABELS, current_weather
+from worldmock.simulation_engine.scheduling.clock.weather import current_temperature_c, current_weather
 from worldmock.simulation_engine.world.context import EngineContext
 from worldmock.simulation_engine.world.world_updates import _activity_origin, _put_activity, place_names
 from worldmock.state.decisions.barrier import SearchCommitReceipt, SearchSessionOutcome, SearchTaskSpec
@@ -74,21 +76,19 @@ def search_seconds(random_state: str, action_id: str) -> int:
     return random_stream(random_state, f"search-duration:{action_id}").randint(SEARCH_SECONDS_MIN, SEARCH_SECONDS_MAX)
 
 
-def attribute_search_app(inputs: EnvironmentInputs, random_state: str,
+def attribute_search_app(inputs: EnvironmentInputs,
                          activity: ActivityState, goods_ids: tuple[str, ...]) -> str | None:
-    """@brief 确定性归因搜索占用 app：起始已定向则保持，否则按命中商品多数票归因或按 search-app 流抽取。"""
+    """@brief 确定性归因搜索占用 app：起始已定向则保持，否则按命中商品多数票归因，无关联下单 app 时返回 None。"""
     if activity.data.get("app_id") is not None:
         return activity.data["app_id"]
+    current_city = inputs.catalog.locations[activity.location_id].city_id
     counts: Counter[str] = Counter()
     for gid in goods_ids:
-        for app_id in selling_app_ids(inputs.catalog, (gid,)):
+        for app_id in local_selling_app_ids(inputs.catalog, gid, current_city):
             counts[app_id] += 1
     if counts:
         return min(counts, key=lambda app_id: (-counts[app_id], app_id))
-    apps = order_app_ids(inputs.catalog)
-    if not apps:
-        return None
-    return random_stream(random_state, f"search-app:{activity.origin_action_id}").choice(apps)
+    return None
 
 
 def start_search(context: EngineContext, state: WorldState,
@@ -157,7 +157,8 @@ def build_search_task(inputs: EnvironmentInputs, state: WorldState,
         location_name=inputs.catalog.locations[loc_id].display_name,
         opened_at_clock=iso_time(activity.started_at, state.timezone),
         local_date=local_date(state.current_time, state.timezone),
-        weather_label=WEATHER_LABELS[current_weather(state, inputs.catalog.locations[loc_id].city_id)],
+        weather_label=WEATHER_LABELS[current_weather(inputs.catalog, state, inputs.catalog.locations[loc_id].city_id)],
+        temperature_c=current_temperature_c(inputs.catalog, state, inputs.catalog.locations[loc_id].city_id),
         open_apps=tuple(inputs.catalog.apps[aid].name for aid in order_app_ids(inputs.catalog)),
         category_overview=overview, turn_budget=turn_budget,
     )
@@ -231,7 +232,7 @@ def _apply_one_search(context: EngineContext, staged: WorldState, activity: Acti
                                    activity.data.get("app_id"))
     place_rows = [project_place_row(context.inputs, staged, (activity.agent_id, activity.location_id), pid)
                   for pid in outcome.place_ids]
-    app_use = attribute_search_app(context.inputs, staged.random_state, activity, tuple(outcome.goods_ids))
+    app_use = attribute_search_app(context.inputs, activity, tuple(outcome.goods_ids))
     answer = {
         "query": activity.data["query"], "prefer": activity.data.get("prefer"),
         "scoped": activity.data.get("scoped", False), "app_use": app_use,

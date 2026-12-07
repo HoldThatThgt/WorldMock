@@ -33,14 +33,14 @@ def frozen_display_names(root: Path, frozen: dict) -> DisplayNames:
     @param frozen 运行清单（导出时是 frozen_run_manifest），取 environment_assets。
     @throws IntegrityError 素材缺失、字节或集合与清单不符，或某一行不合当前的行模型（带文件名与行号）。
     """
-    inputs, _ = _frozen_inputs(root, frozen["environment_assets"])
+    inputs, _ = frozen_inputs(root, frozen["environment_assets"])
     rows = [parse_catalog_lines(inputs.get(f"catalog/{name}", b""), name, model) for name, model in _NAME_CATALOGS]
     return display_names(*rows)
 
 
 def validate_frozen_environment(root: Path, frozen: dict, activities: list[dict], events: list[dict]) -> None:
     """@brief 核对冻结多人物人设、配置和目录文件，并核对系统 app 事实与回调足迹匹配冻结目录。"""
-    inputs, manifest = _frozen_inputs(root, frozen["environment_assets"])
+    inputs, manifest = frozen_inputs(root, frozen["environment_assets"])
     _validate_persona_and_config(inputs, frozen)
     identity = frozen["environment_identity"]
     for key in ("environment_id", "environment_version", "rules_version", "catalog_content_sha256"):
@@ -87,7 +87,7 @@ def _validate_persona_and_config(inputs: dict[str, bytes], frozen: dict) -> None
         _invalid("Frozen environment input identity disagrees with its run manifest")
 
 
-def _frozen_inputs(root: Path, assets: dict) -> tuple[dict, dict]:
+def frozen_inputs(root: Path, assets: dict) -> tuple[dict, dict]:
     """@brief 先读冻结清单：素材名字恰为三个固定名字、至少一份 personas/*.toml 加文件表登记的每个目录文件。"""
     if "catalog/manifest.json" not in assets:
         _invalid("Frozen environment asset set is invalid")

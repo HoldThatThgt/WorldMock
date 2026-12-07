@@ -10,7 +10,8 @@ from tests.life.environment_runtime import act, conclude_app_use, finish_activit
 #: 导出清单 artifacts 的键与各自的文件名。
 ARTIFACT_FILES = {"events": "events.jsonl", "activities": "activities.jsonl",
                   "verified_experiences": "verified-experiences.jsonl", "purchases": "purchases.jsonl",
-                  "app_usage": "app-usage.jsonl", "location_stays": "location-stays.jsonl"}
+                  "app_usage": "app-usage.jsonl", "location_stays": "location-stays.jsonl",
+                  "weather": "weather.jsonl"}
 
 
 def short_window(persona, config):

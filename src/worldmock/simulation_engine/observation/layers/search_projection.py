@@ -50,6 +50,8 @@ def public_goods_row(row: Mapping[str, Any]) -> dict[str, Any]:
     available = bool(row.get("available"))
     fee_fen = row.get("delivery_fee_fen")
     item: dict[str, Any] = {"product": row["name"]}
+    if row.get("summary") is not None:
+        item["summary"] = row["summary"]
     if row["palate"] is not None:
         item["palate"] = palate_words(PALATE_ROW_PHRASES[row["palate"]], row["category"])
     item.update({"route": ROUTE_NAMES.get(row.get("fulfillment")), "store": store})

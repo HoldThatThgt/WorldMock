@@ -78,7 +78,7 @@ class _Engine:
                 action_id=f"act:{agent_id}", agent_id=agent_id, activity_id=f"search:{agent_id}",
                 origin_wakeup_id=f"wake:{agent_id}", query="coffee", prefer=None, scoped_app_id=None,
                 current_location_id="loc-1", location_name="Home", opened_at_clock="08:00",
-                local_date="2026-01-05", weather_label="晴", open_apps=("AppA",),
+                local_date="2026-01-05", weather_label="晴", temperature_c=22, open_apps=("AppA",),
                 category_overview={"drink": 1}, turn_budget=4,
             )
             tasks.append((spec, SimpleNamespace(kind="catalog", agent_id=agent_id)))

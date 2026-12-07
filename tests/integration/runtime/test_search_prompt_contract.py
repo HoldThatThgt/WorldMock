@@ -87,7 +87,7 @@ async def test_search_session_prompt_is_strictly_isolated_with_thinking_disabled
     user_payload = json.loads(first["messages"][1]["content"])
     assert set(user_payload) == {
         "query", "prefer", "scoped_app_id", "location_name", "opened_at_clock",
-        "local_date", "weather_label", "open_apps", "category_overview", "turn_budget",
+        "local_date", "weather_label", "temperature_c", "open_apps", "category_overview", "turn_budget",
     }
     wire_text = json.dumps(model.requests, ensure_ascii=False)
     for forbidden in (

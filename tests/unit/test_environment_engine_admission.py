@@ -267,7 +267,7 @@ def test_assistant_call_claims_second_slot_and_allows_in_transit_or_departure(en
     from worldmock.simulation_engine.actions.admission import assistant_refusal, present_location
     from worldmock.state.interaction.actions import ASSISTANT_TOOL
 
-    assert WORLD_SCHEMA_VERSION == 20
+    assert WORLD_SCHEMA_VERSION == 21
     assistant_call = Call(ASSISTANT_TOOL, "assistant")
     assert assistant_call.slot == "second"
 

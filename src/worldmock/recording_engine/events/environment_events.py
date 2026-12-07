@@ -5,6 +5,7 @@ import re
 from datetime import date
 
 from worldmock.exchange_engine.definitions.constants import WEATHER_FACTORS
+from worldmock.exchange_engine.weather import check_weather_physics
 from worldmock.recording_engine.events.callback_contract import (
     ConsumeOnStartResult,
     StateDeltaResult,
@@ -47,7 +48,10 @@ def validate_environment_event(event) -> None:
         if data["key"] not in TIME_KEYS or not _text(data["scheduled_id"]) or event.caused_by:
             _invalid("Time trigger must be an independent actual scheduled fact")
     elif kind == "weather":
-        _system_source(event, {"kind", "city_id", "local_date", "condition", "speed_factor", "scheduled_id"})
+        _system_source(
+            event,
+            {"kind", "city_id", "local_date", "condition", "speed_factor", "min_temp_c", "max_temp_c", "scheduled_id"},
+        )
         _weather(data)
     elif kind == "callback_reminder":
         if (set(data) != {"kind", "rule_id", "app_id", "text"} or event.source_kind != "environment"
@@ -181,7 +185,8 @@ def _weather(data: dict) -> None:
                           if _text(data["city_id"]) and valid_date else None)
     if (not _text(data["city_id"]) or not valid_date or not isinstance(data["condition"], str)
             or data["condition"] not in WEATHER_FACTORS or type(factor) not in (int, float)
-            or factor != WEATHER_FACTORS[data["condition"]] or data["scheduled_id"] != expected_scheduled):
+            or factor != WEATHER_FACTORS[data["condition"]] or data["scheduled_id"] != expected_scheduled
+            or check_weather_physics(data["condition"], data["min_temp_c"], data["max_temp_c"]) is not None):
         _invalid("Weather fact disagrees with the actual environment weather")
 
 

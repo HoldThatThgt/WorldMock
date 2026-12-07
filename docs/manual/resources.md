@@ -15,7 +15,7 @@ flowchart LR
 
 ## 目录文件清单与格式铁律
 
-`catalog/` 里用四个必需文件搭起“地点、app、商品、内容”四张基础表，用三个可选文件按需补充“声明距离、出行方式、动态回调”，最后由 `manifest.json` 锁住真实字节身份。
+`catalog/` 里用四个必需文件搭起“地点、app、商品、内容”四张基础表，用四个可选文件按需补充“声明距离、出行方式、动态回调、分城每日气象”，最后由 `manifest.json` 锁住真实字节身份。
 
 | 文件 | 是否必需 | 在世界里管什么 | 省略时怎么表现 | 行排序键 |
 | --- | --- | --- | --- | --- |
@@ -27,8 +27,9 @@ flowchart LR
 | `map.jsonl` | 可选 | 显式固定两地直达距离、跨城通行方式、发车时段与票证消耗 | 同城按种子随机生成街区边，不生成跨城边 | `(a, b)` 升序 |
 | `travel-method.jsonl` | 可选 | 步行之外的交通方式、速度、计价与是否全城通用 | 人物只能使用自带的步行 | `travel_method_id` 升序 |
 | `callbacks.jsonl` | 可选 | 可消耗状态声明与动态回调规则 | 没有状态，也没有回调 | 状态行在前按 `state` 升序，规则行在后按 `rule_id` 升序 |
+| `weather.jsonl` | 可选 | 分城逐日天气枚举与日最低/最高摄氏温度（整表全有或全无） | 由引擎按季节曲线、分城常驻温差与温度门控确定性合成 | `(city_id, local_date)` 升序 |
 
-可选文件“不放”等于零行：没有自定义距离或跨城连接就不放 `map.jsonl`，只用步行就不放 `travel-method.jsonl`，不需要状态和回调就不放 `callbacks.jsonl`。放一个零字节空文件虽然在运行效果上和“不放”完全一样，但 `manifest.json` 的文件表和目录摘要会不同。
+可选文件“不放”等于零行：没有自定义距离或跨城连接就不放 `map.jsonl`，只用步行就不放 `travel-method.jsonl`，不需要状态和回调就不放 `callbacks.jsonl`，不提供历史实况气象就不放 `weather.jsonl`（若放置非空 `weather.jsonl`，须覆盖 `location.jsonl` 全部已登记城市且连续包含运行活跃日前后各扩一天，不允许半截回退）。放一个零字节空文件虽然在运行效果上和“不放”完全一样，但 `manifest.json` 的文件表和目录摘要会不同。
 
 | 格式铁律 | 具体要求 |
 | --- | --- |
@@ -37,7 +38,7 @@ flowchart LR
 | JSONL 结构 | 每行恰是一个完整 JSON 对象；禁止空行、纯空白行、跨行 JSON 或 `NaN`、`Infinity` |
 | 主键与引用数组 | 行与行按主键升序无重复；`app_ids`、`city_ids`、`location_kinds`、`store_kinds`、`travel_method_ids`、`reset_on_goods`、`gain_on_goods` 等数组按 ASCII 字符串升序无重复 |
 | 省略优于 `null` | 除了 `Location.branch_label`、`Content.series`、`SummarySource.url`、`SummarySource.notice` 四个明确允许 `null` 的字段外，不声明某项可选功能就直接省略该键（或按字段要求填布尔值或空数组）；写 `null` 会触发 `ENVIRONMENT_KIND_INVALID` |
-| 规则与格式版本 | `manifest.json` 的 `format_version` 写 `8`，`rules_version` 写 `9` |
+| 规则与格式版本 | `manifest.json` 的 `format_version` 写 `9`，`rules_version` 写 `10` |
 
 字段完整定义与加载校验顺序见[资源引擎](../design/03-resource-engine.md)。
 
@@ -220,6 +221,9 @@ app 行只管身份、名称、角色、可选 `memory_category` 和两项功能
 | `price_fen` | 是 | 严格正整数 | 全世界统一单价（分） |
 | `store_kinds` / `app_ids` | 二选一 | 恰有一侧非空且升序去重；另一侧省略或为空数组 | `store_kinds` 绑定到具体店铺地点类型；`app_ids` 绑定为线上商品（快递或即时电子履约） |
 | `instant` | 否 | 严格布尔（缺省 `false`，禁止写 `null`；仅允许 `app_ids` 非空且 `store_kinds` 为空的商品声明） | 为 `true` 时走即时电子履约（`0` 运费、付款完成当秒直接收货并触发回调，不走驿站），适用于车票、机票、房晚与电子券 |
+| `summary` | 否 | 1 至 200 字非空白字符串（省略表示无补充说明，禁止写 `null`） | 可选商品客观规格、场次、场馆或补充说明；参与 `search_world` / `lookup_targets` 关键词匹配并透传至搜索与助手商品卡片 |
+
+所有直接绑定 `app_ids` 的线上商品会按 app 自动汇总到人物工具层 `callable_index.online_goods` 货架索引，便于经 `search_world` 检索并通过 `purchase` 配合 `prefer` 下单。
 
 ```json
 {"category":"meal","goods_id":"beef-noodles","name":"牛肉面","price_fen":2800,"store_kinds":["restaurant"]}
@@ -469,8 +473,8 @@ flowchart LR
     {"path": "merchant-catalog.jsonl", "sha256": "da2bd690cfa439798b6afd7ead121c35645c581fd59e18e05cde7a7c067a91ec", "size_bytes": 851},
     {"path": "travel-method.jsonl", "sha256": "ef3ed0fd547b63c2a668f04a513dd8c4c734266384aca3063413e05e49ce397c", "size_bytes": 415}
   ],
-  "format_version": 8,
-  "rules_version": 9
+  "format_version": 9,
+  "rules_version": 10
 }
 ```
 
@@ -492,7 +496,7 @@ worldmock validate --environment D:/datasets/my-world
 
 | 报错或警告码 | 说明哪里出了问题 | 怎么改 |
 | --- | --- | --- |
-| `RULES_VERSION_MISMATCH` | 清单的 `rules_version` 不是 `9` | 把 `manifest.json` 的 `rules_version` 改成 `9`（`format_version` 仍写 `8`），按当前格式修正目录并刷新清单 |
+| `RULES_VERSION_MISMATCH` | 清单的 `rules_version` 不是 `10` | 把 `manifest.json` 的 `rules_version` 改成 `10`（`format_version` 写 `9`），按当前格式修正目录并刷新清单 |
 | `ENVIRONMENT_STALE_FILE` | 环境根目录（如残留旧式 `persona.toml`）、`personas/` 子目录或 `catalog/` 里出现了约定以外的文件、目录或链接 | 删除详情路径里指出的多余文件、`persona.toml` 或非 `.toml` 杂项 |
 | `ENVIRONMENT_FILE_UNLISTED` | `manifest.json` 漏记了必需文件，或目录里多放了可选文件却没进清单 | 运行 `refresh_manifest_identity` 重新写入清单文件表 |
 | `ENVIRONMENT_IDENTITY_MISMATCH` | 实际文件字节大小或 SHA-256 与清单不一致，或存在符号链接 | 确认没有链接后重新运行 `refresh_manifest_identity` |
@@ -510,6 +514,7 @@ worldmock validate --environment D:/datasets/my-world
 | `CONTENT_PREREQUISITE_INVALID` / `CONTENT_SERIES_INVALID` / `CONTENT_SUMMARY_TOO_LONG` / `CONTENT_SOURCE_URL_MISSING` | 地点内容误写 `prerequisite` 或 `city_ids`/`location_kinds`/`opens` 全空、同系列各集容器/集号/`repeatable`/`consumes_state`/`memory_category` 不符合要求、摘要超 `200` 字或 `real` 来源缺 `url` | 删掉地点内容上的前提，对齐同系列容器/`repeatable`/`consumes_state`/`memory_category`（app 系列允许每集独立 `prerequisite`），缩短摘要或补齐 `url` |
 | `CALLBACK_STATE_UNREGISTERED` / `CALLBACK_FOOTPRINT_EMPTY` / `CALLBACK_NOTIFY_MISMATCH` | 回调引用了未登记状态、足迹链步骤或 app 池为空，或 `notify` 与效果类型不配对 | 状态行放前部先声明，足迹池非空升序，并让 `StateReminder` 配 `state_delta`、`VisibleHint` 配 `footprint_chain` |
 | `MAP_DISTANCE_CONTRADICTED` / `MAP_ROUTE_TOO_LONG` / `MAP_DISCONNECTED` | 某条直达边长于绕行总长、同城自由图或跨城受限边在雪天单程超过一天，或跨城声明边未将全部城市连成连通全图 | 缩短矛盾边长或调整绕行边、缩小同城过长距离、为跨城边配齐高速方式，并在 `map.jsonl` 补齐跨城连通边 |
+| `WEATHER_COVERAGE_INVALID` / `WEATHER_TEMPERATURE_CONFLICT` | 非空 `weather.jsonl` 未覆盖全部城市、存在日期断档、未包含运行活跃日前后各扩一天，或降雪日 `min_temp_c > 2.0 ℃` | 补齐全城同一连续区间且覆盖扩窗日期的气象记录，并修正物理矛盾的雪天低温，或整表删去改走合成模式 |
 | `CONTENT_EMPTY_WITH_MEDIA_TASTES`（警告） | 没有任何内容 app 绑定内容，但某份 `personas/*.toml` 写了媒体口味或带“看、刷、听”的习惯 | 警告不阻断运行；按需要为媒体 app 补内容，或精简对应人设媒体习惯 |
 | `LOCATION_NAME_SUSPICIOUS`（警告） | 地点显示名包含经纬度或 `sim-01` 类标识符 | 警告不阻断运行；改成自然的真实地名以防人物对话生硬 |
 

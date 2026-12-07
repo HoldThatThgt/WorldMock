@@ -37,12 +37,12 @@ def real_export(engine_factory, tmp_path):
 def test_actual_purchase_content_and_current_artifacts_are_authenticated(real_export):
     manifest, activities = validate_export(real_export)
     events = artifact_rows(real_export, "events")
-    assert manifest["schema_version"] == 12
-    assert manifest["checkpoint"]["state"]["schema_version"] == 20
+    assert manifest["schema_version"] == 13
+    assert manifest["checkpoint"]["state"]["schema_version"] == 21
     assert {name: row["path"] for name, row in manifest["artifacts"].items()} == {
         "events": "events.jsonl", "activities": "activities.jsonl",
         "verified_experiences": "verified-experiences.jsonl", "purchases": "purchases.jsonl",
-        "app_usage": "app-usage.jsonl", "location_stays": "location-stays.jsonl"}
+        "app_usage": "app-usage.jsonl", "location_stays": "location-stays.jsonl", "weather": "weather.jsonl"}
     assert all(set(row) == {"path", "rows", "sha256"} for row in manifest["artifacts"].values())
     # 地点停留每段一行：运行开始时已在便利店的那一段排最前；截止时还在的那一段没有离开时刻。
     stays = artifact_rows(real_export, "location_stays")
@@ -90,13 +90,13 @@ def test_actual_purchase_content_and_current_artifacts_are_authenticated(real_ex
     ("extra_artifact", "Export artifact set is invalid"),
 ])
 def test_retired_schema_is_rejected_before_consumption(real_export, version, reason):
-    """上一版导出清单（11）、上一版世界状态结构（19）、上一版运行清单（9），以及没有地点停留的五份工件集合，各自在读取前
+    """上一版导出清单（12）、上一版世界状态结构（20）、上一版运行清单（9），以及缺少工件的六份工件集合，各自在读取前
     被拒绝，原因各是各的。"""
     manifest, _ = read_export(real_export)
     if version == "export":
-        manifest["schema_version"] = 11
+        manifest["schema_version"] = 12
     elif version == "world":
-        manifest["checkpoint"]["state"]["schema_version"] = 19
+        manifest["checkpoint"]["state"]["schema_version"] = 20
     elif version == "five_artifacts":
         del manifest["artifacts"]["location_stays"]
     elif version == "extra_artifact":
@@ -166,7 +166,7 @@ def test_rehashed_sources_and_projections_cannot_invent_real_behavior(real_expor
 
 
 @pytest.mark.parametrize("artifact", ["activities", "verified_experiences", "purchases", "app_usage",
-                                      "location_stays"])
+                                      "location_stays", "weather"])
 def test_rehashed_projection_cannot_disagree_with_actual_events(real_export, artifact):
     manifest, _ = read_export(real_export)
     write_rows(real_export, manifest, artifact, [{"invented": True}])
@@ -244,11 +244,11 @@ def test_one_order_over_two_delivery_groups_exports_with_a_single_payment(engine
         validate_export(tmp_path / "one-order")
 
 
-@pytest.mark.parametrize("rules_version", [5, 6, 7, 8, 10, "9", True])
+@pytest.mark.parametrize("rules_version", [5, 6, 7, 8, 9, 11, "10", True])
 def test_export_frozen_under_another_rules_version_is_rejected_before_consumption(real_export, rules_version):
     """@brief 冻结运行清单里的规则版本不是当前规则版本时，导出在读取工件之前被拒绝。"""
     manifest, _ = read_export(real_export)
-    assert manifest["frozen_run_manifest"]["environment_identity"]["rules_version"] == 9
+    assert manifest["frozen_run_manifest"]["environment_identity"]["rules_version"] == 10
     manifest["frozen_run_manifest"]["environment_identity"]["rules_version"] = rules_version
     (real_export / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(IntegrityError, match="^Export frozen run manifest or environment identity is invalid$"):

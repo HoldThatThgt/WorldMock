@@ -79,12 +79,7 @@ class EngineContext:
         validate_app_pushes(self.state, self.catalog)
 
     def _validate_world_keys(self) -> None:
-        """@brief 恢复和校验拒绝未登记城市的天气键、未登记地点的住宿租约键或越界的个人助手会话键。"""
-        catalog_cities = {place.city_id for place in self.catalog.locations.values()}
-        for local_date, cities in self.state.weather_by_date.items():
-            if not set(cities).issubset(catalog_cities):
-                _LOGGER.error("Weather city keys for %s are not registered in catalog", local_date)
-                raise IntegrityError(f"Weather city keys for {local_date} are not registered in catalog")
+        """@brief 恢复和校验拒绝未登记地点的住宿租约键或越界的个人助手会话键。"""
         assistant_ids = set(self.catalog.assistant_app_ids)
         for agent in self.state.agents.values():
             if not set(agent.lodging_stays).issubset(self.catalog.locations):

@@ -5,7 +5,8 @@ from worldmock.foundation.time.readable import iso_time
 from worldmock.resource_engine.catalog.travel_methods import travel_method
 from worldmock.simulation_engine.activities.lifecycle import sessions
 from worldmock.simulation_engine.body.palate import palate_lists
-from worldmock.simulation_engine.scheduling.clock.weather import WEATHER_LABELS, current_weather
+from worldmock.exchange_engine.definitions.constants import WEATHER_LABELS
+from worldmock.simulation_engine.scheduling.clock.weather import current_temperature_c, current_weather
 from worldmock.state.world.kinds import ActivityKind, SessionKind
 
 _BODY_KEYS = ("appetite", "sleepiness", "relaxation", "social")
@@ -18,7 +19,9 @@ def environment_layer(context, levels: dict[str, str]) -> dict:
             "body": {key: levels[key] for key in _BODY_KEYS},
             "palate": palate_lists(context.agent, context.catalog, context.state.current_time),
             "location": _location(context),
-            "weather": WEATHER_LABELS[current_weather(context.state, city_id)], "duty": _duty(context),
+            "weather": WEATHER_LABELS[current_weather(context.catalog, context.state, city_id)],
+            "temperature_c": current_temperature_c(context.catalog, context.state, city_id),
+            "duty": _duty(context),
             "tomorrow": _tomorrow(context)}
 
 

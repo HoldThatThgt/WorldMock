@@ -13,6 +13,7 @@ from worldmock.configuration.inputs.models import resolve_assistant_profile_id
 from worldmock.configuration.persona.persona_card import persona_card
 from worldmock.configuration.persona.persona_text import render_card
 from worldmock.configuration.persona.work_schedule import duty, tomorrow
+from worldmock.exchange_engine.definitions.constants import WEATHER_LABELS
 from worldmock.exchange_engine.definitions.types import GOODS_CATEGORY_LABELS
 from worldmock.foundation.errors import ProtocolError
 from worldmock.foundation.randomness import random_stream
@@ -48,7 +49,7 @@ from worldmock.simulation_engine.observation.wording.activity_titles import (
     title_index,
 )
 from worldmock.simulation_engine.observation.wording.guidance import Refusal
-from worldmock.simulation_engine.scheduling.clock.weather import WEATHER_LABELS, current_weather
+from worldmock.simulation_engine.scheduling.clock.weather import current_temperature_c, current_weather
 from worldmock.simulation_engine.scheduling.plans import errands
 from worldmock.simulation_engine.world.context import EngineContext
 from worldmock.simulation_engine.world.world_updates import _activity_origin, _put_activity, place_names
@@ -315,7 +316,8 @@ def _environment_snapshot(
     return {
         "observed_at": iso_time(state.current_time, tz),
         "local_date": local_date(state.current_time, tz),
-        "weather": WEATHER_LABELS[current_weather(state, city_id)],
+        "weather": WEATHER_LABELS[current_weather(catalog, state, city_id)],
+        "temperature_c": current_temperature_c(catalog, state, city_id),
         "position": _position_snapshot(state, catalog, agent_id, anchor_id, in_transit),
         "duty": None if persona.work_schedule is None else duty(persona.work_schedule, state.current_time, tz, places),
         "tomorrow": tomorrow(persona.work_schedule, state.current_time, tz, places),

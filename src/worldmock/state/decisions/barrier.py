@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, StrictInt, model_validator
+
+from worldmock.exchange_engine.definitions.constants import WEATHER_MAX_TEMP_C, WEATHER_MIN_TEMP_C
 
 from worldmock.state.decisions.assistant_thread import (
     MAX_ASSISTANT_THREAD_TURNS,
@@ -179,6 +181,8 @@ class SearchTaskSpec(StateModel):
     local_date: str = Field(min_length=1)
     #: 当前城市中文天气标签。
     weather_label: str = Field(min_length=1)
+    #: 当前城市四舍五入后的整数摄氏气温。
+    temperature_c: StrictInt = Field(ge=int(WEATHER_MIN_TEMP_C), le=int(WEATHER_MAX_TEMP_C))
     #: 可下单应用显示名称元组。
     open_apps: tuple[str, ...] = ()
     #: 商品品类中文名到商品数量的概览映射。

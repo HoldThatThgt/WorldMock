@@ -259,7 +259,7 @@ def _export(export: Path, records: tuple[list[dict], dict[int, dict]], manifest:
     (export / "assets").mkdir(parents=True)
     files = {"events.jsonl": b"".join(_bytes(event) + b"\n" for event in events)}
     rows = {"activities.jsonl": [], "verified-experiences.jsonl": [], "purchases.jsonl": [], "app-usage.jsonl": [],
-            "location-stays.jsonl": [], **extra.get("rows", {})}
+            "location-stays.jsonl": [], "weather.jsonl": [], **extra.get("rows", {})}
     for name, values in rows.items():
         files[name] = b"".join(_bytes(row) + b"\n" for row in values)
     references = list(manifest["environment_assets"].values())
@@ -274,7 +274,7 @@ def _export(export: Path, records: tuple[list[dict], dict[int, dict]], manifest:
         (export / name).write_bytes(content)
     keys = {"events.jsonl": "events", "activities.jsonl": "activities", "verified-experiences.jsonl":
             "verified_experiences", "purchases.jsonl": "purchases", "app-usage.jsonl": "app_usage",
-            "location-stays.jsonl": "location_stays"}
+            "location-stays.jsonl": "location_stays", "weather.jsonl": "weather"}
     document = {"schema_version": 7, "committed": True, "run_id": manifest["run_id"],
                 "source_group_id": manifest["source_group_id"], "source_run_ids": manifest["source_run_ids"],
                 "artifacts": {key: {"path": name, "rows": files[name].count(b"\n"), "sha256": _digest(files[name])}
