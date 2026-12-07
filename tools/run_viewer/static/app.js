@@ -1,0 +1,722 @@
+/** @brief 运行查看器前端入口：顶栏定位、实时串行同步控制器、快捷键与三面板协同联动。 */
+
+import * as api from './api.js';
+import { InspectorDrawer, escapeHtml } from './drawer.js';
+import { DEFAULT_LABEL_WIDTH, TimelineCanvasRenderer } from './tracks.js';
+import { PRESET_SPANS, TimeViewport } from './viewport.js';
+import { DiagnosticsView, EventsSqlView } from './views.js';
+
+export const SYNC_INTERVAL_MS = 2500;
+
+/** @brief 判断当前数据源是否处于可实时盯盘的运行状态。 */
+export function isLiveCapable(meta) {
+  const status = meta?.liveness?.liveness;
+  return meta?.source_kind === 'run' && (status === 'running' || status === 'waiting_for_model');
+}
+
+/** @brief 解析全局直达输入：#序号 / wakeup_id / 关键词。 */
+export function parseJumpTarget(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return null;
+  const seqMatch = text.match(/^#?(\d+)$/);
+  if (seqMatch) {
+    return { kind: 'seq', seq: Number(seqMatch[1]) };
+  }
+  if (/^(wk|wakeup)[-_]/i.test(text) || /:wake:/i.test(text)) {
+    return { kind: 'wakeup', wakeupId: text };
+  }
+  return { kind: 'query', q: text };
+}
+
+/** @brief 构造运行身份、分支谱系、目录缺失与运行输入警告弹框内容。 */
+export function buildLineageHtml(meta) {
+  if (!meta) return '<div class="empty-state">暂无元信息</div>';
+  const lineage = Array.isArray(meta.lineage) ? meta.lineage : [];
+  const lineageRows = lineage.length
+    ? lineage
+        .map(
+          (item) => `<tr>
+            <td class="mono-meta">${escapeHtml(item.run_id)}</td>
+            <td class="mono-meta">${escapeHtml(item.checkpoint_id || '—')}</td>
+            <td>${escapeHtml(item.end_reason || '—')}</td>
+            <td class="mono-meta">${escapeHtml(item.discarded_events ?? 0)}</td>
+            <td class="mono-meta">${escapeHtml(item.branched_at || '—')}</td>
+          </tr>`,
+        )
+        .join('')
+    : '<tr><td colspan="5" class="empty-state">无上游分支谱系</td></tr>';
+
+  const missingAssets = meta.catalog?.missing_assets || [];
+  const warnings = meta.input_warnings?.items || [];
+  const counts = Object.entries(meta.event_type_counts || {})
+    .map(([k, v]) => `<span class="badge badge-muted">${escapeHtml(k)}: ${escapeHtml(v)}</span>`)
+    .join(' ');
+
+  return `
+    <div class="kv-grid" style="margin-bottom:12px;">
+      <div class="kv-item"><div class="kv-label">运行身份</div><div class="kv-value">${escapeHtml(meta.run_id)}</div></div>
+      <div class="kv-item"><div class="kv-label">源类型</div><div class="kv-value">${escapeHtml(meta.source_kind)}</div></div>
+      <div class="kv-item"><div class="kv-label">时区</div><div class="kv-value">${escapeHtml(meta.timezone)}</div></div>
+      <div class="kv-item"><div class="kv-label">完成状态</div><div class="kv-value">${meta.experiment_completed ? '已完结' : '未完结'}</div></div>
+    </div>
+    <div class="mono-meta" style="margin-bottom:10px;">路径：${escapeHtml(meta.source_path || '—')}</div>
+    ${missingAssets.length ? `<div class="error-banner" style="margin-bottom:8px;">缺失冻结目录：${escapeHtml(missingAssets.join(', '))}</div>` : ''}
+    ${warnings.length ? `<div class="error-banner" style="margin-bottom:8px;">输入警告 (${escapeHtml(meta.input_warnings?.status)}): ${escapeHtml(JSON.stringify(warnings))}</div>` : ''}
+    <h4 style="margin:8px 0 4px;">分支谱系 (lineage)</h4>
+    <table class="data-table">
+      <thead><tr><th>父运行</th><th>检查点</th><th>结束原因</th><th>丢弃事件</th><th>分支时刻</th></tr></thead>
+      <tbody>${lineageRows}</tbody>
+    </table>
+    <h4 style="margin:10px 0 4px;">事件类型计数</h4>
+    <div style="display:flex;flex-wrap:wrap;gap:4px;">${counts || '<span class="mono-meta">无</span>'}</div>
+  `;
+}
+
+/** @brief 创建 2500 ms 串行防重入实时同步控制器。 */
+export function createSyncController({
+  fetchMetaFn = api.fetchMeta,
+  onMeta = () => {},
+  onError = () => {},
+  intervalMs = SYNC_INTERVAL_MS,
+  setIntervalFn = (...args) => globalThis.setInterval(...args),
+  clearIntervalFn = (id) => globalThis.clearInterval(id),
+} = {}) {
+  let timerId = null;
+  let enabled = false;
+  let inFlight = false;
+
+  async function tick(forceSync = true) {
+    if (inFlight) return null;
+    inFlight = true;
+    try {
+      const meta = await fetchMetaFn({ sync: forceSync });
+      onMeta(meta);
+      return meta;
+    } catch (err) {
+      if (err?.code !== 'ABORTED') onError(err);
+      return null;
+    } finally {
+      inFlight = false;
+    }
+  }
+
+  function start() {
+    if (timerId !== null) return;
+    enabled = true;
+    timerId = setIntervalFn(() => {
+      if (enabled) tick(true);
+    }, intervalMs);
+  }
+
+  function stop() {
+    enabled = false;
+    if (timerId !== null) {
+      clearIntervalFn(timerId);
+      timerId = null;
+    }
+  }
+
+  function setEnabled(next) {
+    if (next) start();
+    else stop();
+  }
+
+  return {
+    start,
+    stop,
+    tick,
+    setEnabled,
+    isRunning: () => enabled && timerId !== null,
+    isInFlight: () => inFlight,
+  };
+}
+
+function formatRangeText(start, end, timezone) {
+  try {
+    const fmt = new Intl.DateTimeFormat('zh-CN', {
+      timeZone: timezone || 'UTC',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    });
+    return `${fmt.format(new Date(start * 1000))} – ${fmt.format(new Date(end * 1000))}`;
+  } catch {
+    return `${start} – ${end}`;
+  }
+}
+
+/** @brief 初始化运行查看器工作台并绑定全页事件与同步逻辑。 */
+export async function initApp(doc = globalThis.document, deps = {}) {
+  if (!doc) return null;
+  const fetchFns = { ...api, ...deps };
+
+  const state = {
+    meta: null,
+    activeTab: 'timeline',
+    selectedAgentId: null,
+    onlyAnomalies: false,
+    indexedThroughSeq: 0,
+    minimapLoadedForSeq: -1,
+    activeWakeupId: null,
+    includeFullAudit: false,
+    collapsedAgents: new Set(),
+    hoveredTooltipItem: null,
+  };
+
+  const viewport = new TimeViewport({ minTime: 0, maxTime: 86400, widthPx: 1000 });
+
+  const el = {
+    runIdLabel: doc.getElementById('run-id-label'),
+    sourceKindBadge: doc.getElementById('source-kind-badge'),
+    livenessBadge: doc.getElementById('liveness-badge'),
+    toggleLiveSync: doc.getElementById('toggle-live-sync'),
+    btnSyncNow: doc.getElementById('btn-sync-now'),
+    watermarkLabel: doc.getElementById('watermark-label'),
+    presetBar: doc.getElementById('preset-bar'),
+    btnStepPrev: doc.getElementById('btn-step-prev'),
+    btnStepNext: doc.getElementById('btn-step-next'),
+    windowRangeLabel: doc.getElementById('window-range-label'),
+    lodBadge: doc.getElementById('lod-badge'),
+    agentFilterBar: doc.getElementById('agent-filter-bar'),
+    jumpForm: doc.getElementById('jump-form'),
+    jumpInput: doc.getElementById('jump-input'),
+    statusBanner: doc.getElementById('status-banner'),
+    minimapCanvas: doc.getElementById('minimap-canvas'),
+    timelineCanvas: doc.getElementById('timeline-canvas'),
+    timelineWrap: doc.getElementById('timeline-canvas-wrap'),
+    timelineTooltip: doc.getElementById('timeline-tooltip'),
+    btnExpandAll: doc.getElementById('btn-expand-all'),
+    btnCollapseAll: doc.getElementById('btn-collapse-all'),
+    btnZoomIn: doc.getElementById('btn-zoom-in'),
+    btnZoomOut: doc.getElementById('btn-zoom-out'),
+    diagnosticsRoot: doc.getElementById('diagnostics-root'),
+    eventsSqlRoot: doc.getElementById('events-sql-root'),
+    drawerAside: doc.getElementById('inspector-drawer'),
+    drawerContent: doc.getElementById('drawer-content'),
+    drawerResizer: doc.getElementById('drawer-resizer'),
+    btnDrawerCollapse: doc.getElementById('btn-drawer-collapse'),
+    btnLineage: doc.getElementById('btn-lineage'),
+    lineageDialog: doc.getElementById('lineage-dialog'),
+    lineageBody: doc.getElementById('lineage-body'),
+    btnCloseLineage: doc.getElementById('btn-close-lineage'),
+  };
+
+  function showError(err) {
+    if (!el.statusBanner) return;
+    if (!err) {
+      el.statusBanner.classList?.add('hidden');
+      el.statusBanner.textContent = '';
+      return;
+    }
+    el.statusBanner.textContent = err.message || String(err);
+    el.statusBanner.classList?.remove('hidden');
+  }
+
+  function ensureDrawerOpen() {
+    el.drawerAside?.classList?.remove('collapsed');
+  }
+
+  async function openWakeup(
+    wakeupId,
+    includeFull = state.includeFullAudit,
+    { persistIncludeFull = false, preserveTab = false } = {},
+  ) {
+    if (!wakeupId) return;
+    ensureDrawerOpen();
+    state.activeWakeupId = wakeupId;
+    if (persistIncludeFull) {
+      state.includeFullAudit = Boolean(includeFull);
+      drawer.includeFullAudit = state.includeFullAudit;
+    }
+    drawer.setLoading(`正在加载唤醒 ${wakeupId}...`);
+    try {
+      const payload = await fetchFns.fetchWakeupDetail(wakeupId, { include_full: includeFull ? 1 : 0 });
+      drawer.setWakeup(payload, { preserveTab: preserveTab || Boolean(includeFull) });
+      showError(null);
+    } catch (err) {
+      if (err?.code !== 'ABORTED') {
+        drawer.setError(err.message);
+        showError(err);
+      }
+    }
+  }
+
+  async function openEvent(seq, fallbackWakeupId = null) {
+    if (fallbackWakeupId && !seq) {
+      await openWakeup(fallbackWakeupId);
+      return;
+    }
+    if (!Number.isFinite(Number(seq))) return;
+    ensureDrawerOpen();
+    drawer.setLoading(`正在加载事件 #${seq}...`);
+    try {
+      const payload = await fetchFns.fetchEventDetail(seq);
+      if (payload?.wakeup_id) {
+        await openWakeup(payload.wakeup_id);
+      } else {
+        drawer.setEventDetail(payload);
+      }
+      showError(null);
+    } catch (err) {
+      if (err?.code !== 'ABORTED') {
+        drawer.setError(err.message);
+        showError(err);
+      }
+    }
+  }
+
+  const drawer = new InspectorDrawer(el.drawerContent, {
+    includeFullAudit: state.includeFullAudit,
+    onNavigateWakeup: (wid) => openWakeup(wid, state.includeFullAudit),
+    onRequestFullAudit: (wid) => openWakeup(wid || state.activeWakeupId, true, { preserveTab: true }),
+    onToggleIncludeFull: (flag) => {
+      state.includeFullAudit = Boolean(flag);
+      if (state.activeWakeupId && state.includeFullAudit && !drawer.wakeupPayload?.full_audit) {
+        openWakeup(state.activeWakeupId, true, { persistIncludeFull: true, preserveTab: true });
+      }
+    },
+    onToggleAnomalies: (flag) => {
+      state.onlyAnomalies = Boolean(flag);
+    },
+    onSelectEvent: (seq) => openEvent(seq),
+  });
+
+  const diagnosticsView = new DiagnosticsView(el.diagnosticsRoot, {
+    onOpenWakeup: (wid) => openWakeup(wid, state.includeFullAudit),
+    onOpenEvent: (seq) => openEvent(seq),
+    onOpenEventId: async (eid) => {
+      try {
+        const res = await fetchFns.fetchEvents({ q: eid, limit: 1 });
+        const hit = res?.items?.[0];
+        if (hit && Number.isFinite(Number(hit.event_seq))) {
+          await openEvent(hit.event_seq, hit.wakeup_id || null);
+          return;
+        }
+      } catch (err) {
+        if (err?.code === 'ABORTED') return;
+      }
+      await switchTabAndFilterEvents(eid);
+    },
+    onJumpQuery: (q) => switchTabAndFilterEvents(q),
+    onLoadMoreCommerce: async (cursor) => {
+      try {
+        const next = await fetchFns.fetchCommerce({
+          start: viewport.viewStart,
+          end: viewport.viewEnd,
+          agent_id: state.selectedAgentId,
+          cursor,
+        });
+        diagnosticsView.setData({ commerce: next, appendCommerce: true });
+      } catch (err) {
+        if (err?.code !== 'ABORTED') showError(err);
+      }
+    },
+  });
+
+  const eventsSqlView = new EventsSqlView(el.eventsSqlRoot, {
+    onFilterEvents: async ({ types, q }) => {
+      try {
+        const res = await fetchFns.fetchEvents({
+          start: viewport.viewStart,
+          end: viewport.viewEnd,
+          agent_id: state.selectedAgentId,
+          types,
+          q,
+          cursor: 0,
+        });
+        eventsSqlView.setEventsPage(res, { append: false });
+      } catch (err) {
+        if (err?.code !== 'ABORTED') showError(err);
+      }
+    },
+    onLoadMoreEvents: async ({ types, q, cursor }) => {
+      try {
+        const res = await fetchFns.fetchEvents({
+          start: viewport.viewStart,
+          end: viewport.viewEnd,
+          agent_id: state.selectedAgentId,
+          types,
+          q,
+          cursor,
+        });
+        eventsSqlView.setEventsPage(res, { append: true });
+      } catch (err) {
+        if (err?.code !== 'ABORTED') showError(err);
+      }
+    },
+    onOpenEvent: (seq, wid) => openEvent(seq, wid),
+    onOpenWakeup: (wid) => openWakeup(wid, state.includeFullAudit),
+    onRunSql: async ({ sql, target }) => {
+      try {
+        const res = await fetchFns.postSql({ sql, target });
+        eventsSqlView.setSqlResult(res);
+      } catch (err) {
+        if (err?.code !== 'ABORTED') eventsSqlView.setSqlError(err.message);
+      }
+    },
+  });
+
+  const renderer = new TimelineCanvasRenderer({
+    minimapCanvas: el.minimapCanvas,
+    timelineCanvas: el.timelineCanvas,
+    viewport,
+    onToggleAgent: (agentId) => {
+      if (state.collapsedAgents.has(agentId)) state.collapsedAgents.delete(agentId);
+      else state.collapsedAgents.add(agentId);
+      renderer.setCollapsedAgents(state.collapsedAgents);
+    },
+    onSelect: async (item) => {
+      if (!item) return;
+      if (item.wakeupId) {
+        await openWakeup(item.wakeupId, state.includeFullAudit);
+        return;
+      }
+      if (Number.isFinite(item.seq)) {
+        await openEvent(item.seq);
+        return;
+      }
+      const queryTs = item.startTs ?? item.t;
+      if (Number.isFinite(queryTs)) {
+        try {
+          const wkList = await fetchFns.fetchWakeups({
+            start: Math.floor(queryTs) - 1800,
+            end: Math.ceil(item.endTs ?? queryTs) + 1800,
+            agent_id: item.agentId ?? state.selectedAgentId,
+            only_anomalies: state.onlyAnomalies ? 1 : 0,
+            limit: 10,
+          });
+          const nearest = wkList?.items?.[0];
+          if (nearest?.wakeup_id) await openWakeup(nearest.wakeup_id, state.includeFullAudit);
+        } catch (err) {
+          if (err?.code !== 'ABORTED') showError(err);
+        }
+      }
+    },
+    onHover: (item, clientX, clientY) => {
+      if (!el.timelineTooltip) return;
+      if (!item || !item.tooltip) {
+        el.timelineTooltip.classList?.add('hidden');
+        return;
+      }
+      el.timelineTooltip.textContent = item.tooltip;
+      el.timelineTooltip.style.left = `${Math.min((globalThis.innerWidth || 1200) - 390, clientX + 12)}px`;
+      el.timelineTooltip.style.top = `${Math.max(50, clientY + 12)}px`;
+      el.timelineTooltip.classList?.remove('hidden');
+    },
+  });
+
+  function updateRangeHeader() {
+    if (el.windowRangeLabel) {
+      el.windowRangeLabel.textContent = formatRangeText(viewport.viewStart, viewport.viewEnd, viewport.timezone);
+    }
+    if (el.lodBadge) {
+      el.lodBadge.textContent = viewport.lod;
+    }
+    if (el.presetBar?.querySelectorAll) {
+      const isAll = viewport.viewStart <= viewport.minTime && viewport.viewEnd >= viewport.maxTime;
+      for (const btn of el.presetBar.querySelectorAll('[data-preset]')) {
+        const key = btn.dataset?.preset;
+        const presetSpan = PRESET_SPANS[key];
+        const matched =
+          key === 'all'
+            ? isAll
+            : !isAll && Number.isFinite(presetSpan) && Math.abs(viewport.span - presetSpan) <= 2;
+        btn.classList?.toggle('active', matched);
+      }
+    }
+  }
+
+  let refreshTimer = null;
+  async function refreshActiveTab({ immediate = false, preserveEventsLimit = false } = {}) {
+    updateRangeHeader();
+    if (!state.meta) return;
+    const run = async () => {
+      const common = {
+        start: viewport.viewStart,
+        end: viewport.viewEnd,
+        agent_id: state.selectedAgentId,
+      };
+      try {
+        if (state.activeTab === 'timeline') {
+          const includeMinimap = state.minimapLoadedForSeq !== state.indexedThroughSeq ? 1 : 0;
+          const [tl, sr] = await Promise.all([
+            fetchFns.fetchTimeline({ ...common, width_px: viewport.widthPx, include_minimap: includeMinimap }),
+            fetchFns.fetchSeries({ ...common, width_px: viewport.widthPx }),
+          ]);
+          if (includeMinimap) state.minimapLoadedForSeq = state.indexedThroughSeq;
+          renderer.setData({ timelineData: tl, seriesData: sr });
+        } else if (state.activeTab === 'diagnostics') {
+          const [overview, memories, commerce] = await Promise.all([
+            fetchFns.fetchOverview(common),
+            fetchFns.fetchMemories(common),
+            fetchFns.fetchCommerce({ ...common, cursor: 0 }),
+          ]);
+          diagnosticsView.setData({ overview, memories, commerce });
+        } else if (state.activeTab === 'events-sql') {
+          const evRes = await fetchFns.fetchEvents({
+            ...common,
+            types: eventsSqlView.typesFilter,
+            q: eventsSqlView.queryFilter,
+            cursor: 0,
+            limit: preserveEventsLimit ? Math.max(100, eventsSqlView.events.length) : 100,
+          });
+          eventsSqlView.setEventsPage(evRes, { append: false });
+        }
+        showError(null);
+      } catch (err) {
+        if (err?.code !== 'ABORTED') showError(err);
+      }
+    };
+
+    if (immediate) {
+      if (refreshTimer) clearTimeout(refreshTimer);
+      await run();
+      return;
+    }
+    if (refreshTimer) clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(run, 60);
+  }
+
+  function renderAgentsBar(agents) {
+    if (!el.agentFilterBar) return;
+    const allActive = state.selectedAgentId === null ? 'active' : '';
+    const pills = [
+      `<button type="button" class="agent-pill ${allActive}" data-agent-id="">全部</button>`,
+      ...(agents || []).map(
+        (a) => `<button type="button" class="agent-pill ${state.selectedAgentId === a.agent_id ? 'active' : ''}" data-agent-id="${escapeHtml(a.agent_id)}">
+          <i class="agent-dot" style="background:${escapeHtml(a.color || '#58a6ff')}"></i>
+          <span>${escapeHtml(a.name)}</span>
+        </button>`,
+      ),
+    ];
+    el.agentFilterBar.innerHTML = pills.join('');
+  }
+
+  function applyMeta(meta, { initial = false } = {}) {
+    if (!meta) return;
+    const prevSeq = state.indexedThroughSeq;
+    state.meta = meta;
+    state.indexedThroughSeq = Number(meta.indexed_through_seq || 0);
+
+    const tz = meta.timezone || 'UTC';
+    viewport.setTimezone(tz);
+    drawer.setTimezone(tz);
+    diagnosticsView.setTimezone(tz);
+    eventsSqlView.setTimezone(tz);
+    eventsSqlView.setSourceKind(meta.source_kind);
+
+    if (el.runIdLabel) el.runIdLabel.textContent = meta.run_id || '—';
+    if (el.sourceKindBadge) el.sourceKindBadge.textContent = meta.source_kind || '—';
+    if (el.watermarkLabel) {
+      el.watermarkLabel.textContent = `seq ${state.indexedThroughSeq}/${meta.total_events ?? state.indexedThroughSeq}`;
+    }
+
+    const liveStatus = meta.liveness?.liveness || (meta.source_kind === 'export' ? 'export' : 'unknown');
+    if (el.livenessBadge) {
+      el.livenessBadge.textContent = liveStatus;
+      el.livenessBadge.className = `badge ${
+        liveStatus === 'running' || liveStatus === 'waiting_for_model'
+          ? 'badge-ok'
+          : liveStatus === 'stale'
+            ? 'badge-warn'
+            : 'badge-muted'
+      }`;
+    }
+
+    const minAt = meta.data_range?.first_at ?? meta.window?.start ?? 0;
+    const maxAt = Math.max(minAt + 60, meta.data_range?.last_at ?? meta.window?.end ?? minAt + 86400);
+
+    if (initial) {
+      renderAgentsBar(meta.agents || []);
+      viewport.setBounds(minAt, maxAt);
+      if (maxAt - minAt > 86400) viewport.applyPreset('day', maxAt - 43200);
+      else viewport.applyPreset('all');
+
+      const liveDefault = isLiveCapable(meta);
+      if (el.toggleLiveSync) el.toggleLiveSync.checked = liveDefault;
+      syncController.setEnabled(liveDefault);
+      refreshActiveTab({ immediate: true });
+    } else if (state.indexedThroughSeq > prevSeq) {
+      const wasAtRight = viewport.isAtRightEdge();
+      viewport.setBounds(minAt, maxAt, { extendRight: wasAtRight });
+      refreshActiveTab({ immediate: true, preserveEventsLimit: true });
+    }
+  }
+
+  const syncController = createSyncController({
+    fetchMetaFn: fetchFns.fetchMeta,
+    onMeta: (meta) => applyMeta(meta, { initial: false }),
+    onError: (err) => showError(err),
+  });
+
+  async function switchTab(tabName) {
+    state.activeTab = tabName;
+    if (doc.querySelectorAll) {
+      for (const btn of doc.querySelectorAll('.stage-tab')) {
+        const active = btn.dataset.tab === tabName;
+        btn.classList?.toggle('active', active);
+        btn.setAttribute?.('aria-selected', String(active));
+      }
+      for (const panel of doc.querySelectorAll('.stage-panel')) {
+        panel.classList?.toggle('active', panel.id === `panel-${tabName}`);
+      }
+    }
+    await refreshActiveTab({ immediate: true });
+  }
+
+  async function switchTabAndFilterEvents(query) {
+    eventsSqlView.queryFilter = String(query || '');
+    await switchTab('events-sql');
+  }
+
+  async function handleJump(raw) {
+    const target = parseJumpTarget(raw);
+    if (!target) return;
+    if (target.kind === 'seq') {
+      await openEvent(target.seq);
+    } else if (target.kind === 'wakeup') {
+      await openWakeup(target.wakeupId, state.includeFullAudit);
+    } else {
+      await switchTabAndFilterEvents(target.q);
+    }
+  }
+
+  // 绑定视口监听、按钮与快捷键
+  viewport.subscribe(() => {
+    renderer.render();
+    refreshActiveTab();
+  });
+
+  if (el.presetBar?.addEventListener) {
+    el.presetBar.addEventListener('click', (ev) => {
+      const btn = ev.target?.closest?.('[data-preset]');
+      if (!btn) return;
+      for (const b of el.presetBar.querySelectorAll('[data-preset]')) b.classList?.remove('active');
+      btn.classList?.add('active');
+      viewport.applyPreset(btn.dataset.preset);
+    });
+  }
+
+  el.btnStepPrev?.addEventListener?.('click', () => viewport.panByFraction(-0.5));
+  el.btnStepNext?.addEventListener?.('click', () => viewport.panByFraction(0.5));
+  el.btnZoomIn?.addEventListener?.('click', () => viewport.zoomAt(viewport.widthPx / 2, 0.6));
+  el.btnZoomOut?.addEventListener?.('click', () => viewport.zoomAt(viewport.widthPx / 2, 1.5));
+  el.btnExpandAll?.addEventListener?.('click', () => {
+    state.collapsedAgents.clear();
+    renderer.setCollapsedAgents(state.collapsedAgents);
+  });
+  el.btnCollapseAll?.addEventListener?.('click', () => {
+    for (const a of state.meta?.agents || []) state.collapsedAgents.add(a.agent_id);
+    renderer.setCollapsedAgents(state.collapsedAgents);
+  });
+
+  el.agentFilterBar?.addEventListener?.('click', (ev) => {
+    const btn = ev.target?.closest?.('[data-agent-id]');
+    if (!btn) return;
+    const raw = btn.dataset.agentId;
+    state.selectedAgentId = raw === '' ? null : Number(raw);
+    renderAgentsBar(state.meta?.agents || []);
+    refreshActiveTab({ immediate: true });
+  });
+
+  el.toggleLiveSync?.addEventListener?.('change', (ev) => {
+    syncController.setEnabled(Boolean(ev.target.checked));
+  });
+  el.btnSyncNow?.addEventListener?.('click', () => syncController.tick(true));
+
+  el.jumpForm?.addEventListener?.('submit', (ev) => {
+    ev.preventDefault();
+    handleJump(el.jumpInput?.value);
+  });
+
+  if (doc.querySelectorAll) {
+    for (const tabBtn of doc.querySelectorAll('.stage-tab')) {
+      tabBtn.addEventListener?.('click', () => switchTab(tabBtn.dataset.tab));
+    }
+  }
+
+  el.btnDrawerCollapse?.addEventListener?.('click', () => {
+    el.drawerAside?.classList?.toggle('collapsed');
+    const wrapW = el.timelineWrap?.clientWidth || 1200;
+    viewport.setWidth(Math.max(200, wrapW - DEFAULT_LABEL_WIDTH));
+  });
+
+  if (el.drawerResizer?.addEventListener && typeof globalThis.window !== 'undefined') {
+    let resizing = false;
+    el.drawerResizer.addEventListener('mousedown', () => {
+      resizing = true;
+    });
+    globalThis.window.addEventListener('mousemove', (ev) => {
+      if (!resizing || !el.drawerAside) return;
+      const newW = Math.max(280, Math.min(900, (globalThis.innerWidth || 1400) - ev.clientX));
+      el.drawerAside.style.width = `${newW}px`;
+      const wrapW = el.timelineWrap?.clientWidth || 1000;
+      viewport.setWidth(Math.max(200, wrapW - DEFAULT_LABEL_WIDTH));
+    });
+    globalThis.window.addEventListener('mouseup', () => {
+      resizing = false;
+    });
+  }
+
+  el.btnLineage?.addEventListener?.('click', () => {
+    if (el.lineageBody) el.lineageBody.innerHTML = buildLineageHtml(state.meta);
+    el.lineageDialog?.showModal?.();
+  });
+  el.btnCloseLineage?.addEventListener?.('click', () => el.lineageDialog?.close?.());
+
+  const onKeyDown = (ev) => {
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    const tag = ev.target?.tagName?.toUpperCase?.();
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (viewport.handleKey(ev.key, { shiftKey: ev.shiftKey })) {
+      ev.preventDefault?.();
+    }
+  };
+  doc.addEventListener?.('keydown', onKeyDown);
+
+  const onResize = () => {
+    const wrapW = el.timelineWrap?.clientWidth || 1200;
+    viewport.setWidth(Math.max(200, wrapW - DEFAULT_LABEL_WIDTH));
+  };
+  if (typeof globalThis.window !== 'undefined') {
+    globalThis.window.addEventListener?.('resize', onResize);
+  }
+  onResize();
+
+  try {
+    const initialMeta = await fetchFns.fetchMeta({ sync: false });
+    applyMeta(initialMeta, { initial: true });
+  } catch (err) {
+    if (err?.code !== 'ABORTED') showError(err);
+  }
+
+  return {
+    state,
+    viewport,
+    drawer,
+    diagnosticsView,
+    eventsSqlView,
+    renderer,
+    syncController,
+    openWakeup,
+    openEvent,
+    handleJump,
+    switchTab,
+    applyMeta,
+    refreshActiveTab,
+    destroy: () => {
+      syncController.stop();
+      renderer.destroy?.();
+      doc.removeEventListener?.('keydown', onKeyDown);
+      if (typeof globalThis.window !== 'undefined') {
+        globalThis.window.removeEventListener?.('resize', onResize);
+      }
+    },
+  };
+}
+
+if (typeof document !== 'undefined' && document.getElementById('app-shell')) {
+  initApp(document);
+}

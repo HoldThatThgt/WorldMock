@@ -275,7 +275,7 @@ python -m pytest tests
 交给 `scripts/freeze_rrs_baseline.py`；两份候选逐项相等且身份合法才写入，否则目标文件保留原字节，
 先查明不确定性的来源，不重试到相等为止。`tests/` 不计入代码身份，提交基线不会让它再次失效。
 `scripts/render_day.py` 不计入代码身份，但导出的一天时间线由它生成并进基线摘要，改它同样要重冻。
-查看器录制样例 `tests/fixtures/viewer-context.json` 基于无个人助手应用的 `dataset-environment` 隐藏模式录制，逐字记着系统层、11 个原生工具定义（启用个人助手的环境为 12 个）、用户层的层序、`工具层.gate`、日会话连续 `messages` 序列及沙盒/跨唤醒 `role: "tool"` 差量 `changes` 的键，改了其中任何一样都要用真实宿主重录。
+查看器录制样例 `tests/fixtures/viewer-context.json` 基于无个人助手应用的 `dataset-environment` 隐藏模式录制，逐字记着系统层、11 个原生工具定义（启用个人助手的环境为 12 个）、用户层的层序、`工具层.gate`、日会话连续 `messages` 序列及沙盒/跨唤醒 `role: "tool"` 差量 `changes` 的键，改了其中任何一样都要用真实宿主重录。本地只读运行查看器 `tools/run_viewer/`（`python -m tools.run_viewer`）严格遵守单向只读边界：仅单向导入 `worldmock` 的只读公开接口（运行状态监控、观察分件解码、分页常量、显示写法与工具层展开等），绝不被 `src/worldmock/` 反向导入，不改变 `runtime_code_sha256` 与两份完整日基线；打开目标运行目录（`?mode=ro` 与 `PRAGMA query_only=ON`）或导出目录时绝对零写入，派生观察索引统一落盘在目录外 `.work/viewer-cache/`，其唤醒七层与差量审计逻辑及显示写法直接由 `tests/fixtures/viewer-context.json` 与 `tests/fixtures/display-wording-cases.json` 校验。
 模型提供商、平台能力和长期人物行为必须由对应真实运行证明，离线测试不能替代。
 
 引擎优化指声明不改变人物经历、只改成本或记录形式的变更。证明它的工具有三项，都在 `scripts/`，不计入代码身份：

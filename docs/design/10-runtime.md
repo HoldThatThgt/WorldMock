@@ -153,9 +153,9 @@ runner 在运行的事件循环里、驱动心跳之内，从运行清单冻结�
 `replay` 从同一认证检查点构造干预分支，清除 `suspended_loop` 与 `day_session`、保留检查点前已提交的 `assistant_threads` 并沿用冻结模型与输入身份；只读历史查询不访问生成服务。
 `run`、`resume`、`replay` 启动命令已彻底删除废弃的 `--same-second-continuation` 参数；成功后写 `result.json`，其中 `token_stats` 是数组，每个模型一行 `{model, responses, responses_with_usage, input_tokens, cached_input_tokens, uncached_input_tokens, cache_hit_ratio, output_tokens, total_tokens}`，由已落盘的模型响应累计（`cached_input_tokens` 兼容汇总 `prompt_cache_hit_tokens` 与 `prompt_tokens_details.cached_tokens`，全部缺失时返回 `None`；`uncached_input_tokens` 与 `cache_hit_ratio` 同理），与 `worldmock status` 的 `observed_model_usage` 是同一个函数的结果，含零点的日计划、回顾、搜索子会话与个人助手子会话；恢复与重放的数字覆盖分支库的整段历史，含继承自父运行的响应。
 
-运行中可以执行 `worldmock status`、`scripts/inspect_run.py` 与 `scripts/render_day.py`：它们不开长读事务（各类事件条数
+运行中可以执行 `worldmock status`、`python -m tools.run_viewer <运行目录>`、`scripts/inspect_run.py` 与 `scripts/render_day.py`：它们不开长读事务（各类事件条数
 走类型表达式索引，墙钟时间取第一条与最后一条事件，`inspect_run.py` 按事件序号窗口分页），最长的一条语句是 `status`
-的模型用量合计，只读经类型索引找到的模型响应。引擎的足迹库连接遇到读者持锁时最多等 120 秒再提交，而不是 5 秒后失败；
+的模型用量合计，只读经类型索引找到的模型响应。其中 `python -m tools.run_viewer <运行目录>` 与 `worldmock status` 共同复用 `status.py`（`worldmock.runtime.monitoring.status`）的只读监控能力（`read_status`、`event_type_counts`、`HEARTBEAT_INTERVAL_SECONDS` 与 `HEARTBEAT_STALE_INTERVALS`）报告运行活性与心跳年龄，并严格遵循 `EVENT_PAGE_SIZE = 256` 锁安全分页窗口与 `?mode=ro`、`PRAGMA query_only=ON` 只读连接增量同步事件（页间立即释放读锁，观察索引建在目录外 `.work/viewer-cache/`，不向目标运行目录写入任何字节），仅当 `liveness` 为 `running` 或 `waiting_for_model` 时默认激活前端实时定时同步。引擎的足迹库连接遇到读者持锁时最多等 120 秒再提交，而不是 5 秒后失败；
 日志模式仍是回滚日志，运行结束后运行库是一个自足的文件。
 恢复与重放怎样复制父库见[记录引擎](05-recording-engine.md)「冻结输入、检查点与分支」。
 
