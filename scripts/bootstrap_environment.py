@@ -13,20 +13,8 @@ import sys
 from pathlib import Path
 
 PROFILE_ENV = "WORLDMOCK_ENVIRONMENT_PROFILE"
-MISSING_NODE = "Node.js with working node:sqlite is unavailable for the dev environment profile"
+MISSING_NODE = "Node.js is unavailable for the dev environment profile"
 ROOT = Path(__file__).resolve().parents[1]
-
-# 与查看器相同，真实执行绑定写入和两种 JSON 查询，不以模块名或版本代替能力。
-_NODE_SQLITE_PROBE = (
-    "const assert = require('node:assert/strict'); "
-    "const {DatabaseSync} = require('node:sqlite'); "
-    "const database = new DatabaseSync(':memory:'); "
-    "database.exec('CREATE TABLE probe(body TEXT NOT NULL)'); "
-    "database.prepare('INSERT INTO probe(body) VALUES (?)').run(JSON.stringify({values: [7]})); "
-    "const rows = database.prepare(\"SELECT json_extract(probe.body, '$.values[0]') AS extracted, "
-    "item.value AS expanded FROM probe, json_each(probe.body, '$.values') AS item\").all(); "
-    "assert.deepEqual(rows.map(row => [row.extracted, row.expanded]), [[7, 7]]); database.close();"
-)
 
 
 def file_sha256(path: Path) -> str:
@@ -97,6 +85,7 @@ def install_requirements(python: Path, requirements: Path, wheelhouse: Path | No
     if use_uv:
         binary = shutil.which("uv")
         if binary is None:
+            logging.error("uv was explicitly requested but is not installed")
             raise RuntimeError("uv was explicitly requested but is not installed")
         command = [binary, "pip", "install", "--python", str(python)]
     else:
@@ -112,6 +101,7 @@ def install_source(python: Path, source: Path, use_uv: bool = False) -> None:
     if use_uv:
         binary = shutil.which("uv")
         if binary is None:
+            logging.error("uv was explicitly requested but is not installed")
             raise RuntimeError("uv was explicitly requested but is not installed")
         command = [binary, "pip", "install", "--python", str(python)]
     else:
@@ -121,34 +111,32 @@ def install_source(python: Path, source: Path, use_uv: bool = False) -> None:
 
 
 def _node_status() -> tuple[str | None, bool]:
-    """@brief 记录实际 Node 版本，并以真实内存数据库读写核对 SQLite 能力。"""
+    """@brief 记录实际 Node 版本，并核对普通 Node.js 运行时可正常启动退出。"""
     node = shutil.which("node")
     node_version = None
     if node is None:
-        logging.error("Node.js with working node:sqlite is unavailable")
+        logging.error("Node.js is unavailable")
         return node_version, False
     try:
         result = subprocess.run([node, "--version"], capture_output=True, text=True, check=True)
         node_version = result.stdout.strip()
-        result = subprocess.run([node, "-e", _NODE_SQLITE_PROBE], capture_output=True, text=True,
+        result = subprocess.run([node, "-e", "process.exit(0)"], capture_output=True, text=True,
                                 timeout=30, check=False)
     except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
-        logging.error("Node.js SQLite capability check failed: %s", error)
+        logging.error("Node.js runtime check failed: %s", error)
         return node_version, False
     if result.returncode != 0:
-        logging.error("Node.js SQLite read/write probe failed: %s", result.stderr.strip())
+        logging.error("Node.js runtime probe failed: %s", result.stderr.strip())
     return node_version, result.returncode == 0
 
 
-
-
 def component_status(root: Path) -> dict:
-    """@brief 核对查看器 SQLite的实际能力及缺失集合。"""
-    node_version, node_sqlite_available = _node_status()
+    """@brief 核对当前运行环境所需组件的可用性及缺失集合。"""
+    node_version, node_available = _node_status()
     missing = []
-    if not node_sqlite_available:
+    if not node_available:
         missing.append("Node")
-    return {"node_version": node_version, "node_sqlite_available": node_sqlite_available,
+    return {"node_version": node_version, "node_available": node_available,
             "missing_components": missing}
 
 

@@ -163,47 +163,29 @@ def _capability_receipt_root(tmp_path, monkeypatch, status):
 
 
 @pytest.mark.requires_node
-@pytest.mark.parametrize("failure", ["module_missing", "query_wrong"])
-def test_node_printable_version_cannot_pass_without_working_sqlite(tmp_path, monkeypatch, failure, caplog):
-    """@brief 实际 Node 能打印版本但模块或 JSON 查询失效时，release 拒绝且 dev 收据未通过。"""
+def test_node_printable_version_cannot_pass_when_runtime_probe_fails(tmp_path, monkeypatch, caplog):
+    """@brief 实际 Node 能打印版本但普通运行时探针返回非零退出码时，release 拒绝且 dev 收据未通过。"""
     node = shutil.which("node")
     actual_run = subprocess.run
-    faults = {
-        "module_missing": (
-            "const Module = require('node:module'); const load = Module._load; "
-            "Module._load = function(name, ...args) { "
-            "if (name === 'node:sqlite') throw Error('SQLite unavailable'); "
-            "return load.call(this, name, ...args); }; "
-        ),
-        "query_wrong": (
-            "const sqlite = require('node:sqlite'); const prepare = sqlite.DatabaseSync.prototype.prepare; "
-            "sqlite.DatabaseSync.prototype.prepare = function(sql) { "
-            "const statement = prepare.call(this, sql); "
-            "if (sql.startsWith('SELECT')) return {all: () => [{extracted: 8, expanded: 8}]}; "
-            "return statement; }; "
-        ),
-    }
 
     def execute(command, **options):
-        """@brief 只在真实 Node 查询进程注入缺陷，版本进程与字体进程照常执行。"""
+        """@brief 只在真实 Node 运行时探针进程注入非零退出故障，版本进程照常执行。"""
         if command[:2] == [node, "-e"]:
-            command = [node, "-e", faults[failure] + command[2]]
+            command = [node, "-e", "process.stderr.write('Runtime probe unavailable\\n'); process.exit(1);"]
         return actual_run(command, **options)
 
     monkeypatch.setattr(environment.subprocess, "run", execute)
     status = environment.component_status(ROOT)
     assert status["node_version"].startswith("v")
-    assert status["node_sqlite_available"] is False
+    assert status["node_available"] is False
     assert "Node" in status["missing_components"]
-    assert "Node.js SQLite read/write probe failed" in caplog.text
+    assert "Node.js runtime probe failed" in caplog.text
     root = _capability_receipt_root(tmp_path, monkeypatch, status)
     with pytest.raises(RuntimeError, match="Required release components are missing: Node"):
         environment.write_receipt(root, "release")
     receipt = environment.write_receipt(root, "dev")
     assert receipt["passed"] is False
-    assert receipt["node_sqlite_available"] is False
-
-
+    assert receipt["node_available"] is False
 
 
 def test_component_probe_keeps_production_font_import_outside_parent_process():
@@ -221,7 +203,7 @@ def test_component_probe_keeps_production_font_import_outside_parent_process():
     result = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stdout + result.stderr
     status = json.loads(result.stdout)
-    assert isinstance(status["node_sqlite_available"], bool)
+    assert isinstance(status["node_available"], bool)
 
 
 def test_same_committed_source_identity_survives_autocrlf_checkouts(tmp_path):

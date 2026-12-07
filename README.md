@@ -50,7 +50,7 @@ WorldMock/
 <a name="readme-安装"></a>
 ## 安装
 
-使用 `.python-version` 固定的 CPython 3.12.13 与具有 SQLite 能力的 Node。
+使用 `.python-version` 固定的 CPython 3.12.13 与 Node.js 运行时。
 引导按哈希锁 `requirements/lock.txt` 安装依赖，再以可编辑方式安装 WorldMock：
 
 ```sh
@@ -86,7 +86,10 @@ worldmock validate --environment D:/datasets/my-world
 worldmock run --environment D:/datasets/my-world --output runs/white-collar
 worldmock status --run-dir runs/white-collar
 worldmock export --run-dir runs/white-collar --output runs/white-collar/exports/final
+python -m tools.run_viewer runs/white-collar
 ```
+
+`python -m tools.run_viewer <运行目录或导出目录>` 启动本地只读运行查看器，支持直接打开运行中模拟（边跑边看与实时同步）或已导出目录，对目标目录严格零写入，提供多人物分轨共享多尺度时间轴、右侧唤醒与日会话增量穿透抽屉及受控只读 SQL 审计（使用步骤见[运行配置](docs/manual/runtime.md)）。
 
 `resume` 显式提供父运行、检查点和新的输出目录；`replay` 还需提供严格的干预文件，实际执行新分支。
 完整导出随后交给 LabelKit-DataSet，加工任务、训练格式和规则测试数据由该仓库定义与验收。

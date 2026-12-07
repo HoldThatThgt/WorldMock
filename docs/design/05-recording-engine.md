@@ -14,11 +14,12 @@ flowchart LR
     Events --> Checkpoint["共同检查点"]
     Assets --> Checkpoint
     Checkpoint --> Export["认证导出"]
-    Export --> View["运行查看器与日时间线"]
+    Events --> View["运行查看器（python -m tools.run_viewer）"]
+    Export --> View
     Export --> Evaluation["行为评估"]
 ```
 
-运行查看器打开导出目录：在页面里从 `events.jsonl` 建索引，读导出清单、运行清单和冻结的目录素材，见「显示写法与检查工具」。
+运行查看器（`python -m tools.run_viewer <目录>`）直连运行目录（含运行中模拟，无需预先导出）或导出目录，对源目录严格零写入，将观察索引建在目录外缓存并按需水合冻结的目录素材与原始事件正文，见「显示写法与检查工具」。
 
 运行库只有一个写入者，就是运行进程里的生活引擎：引擎的全部公共方法同步执行；多人物并发推理期间仅在各自的私有内存沙盒（`AgentSandbox`）内收集草稿，退出并发段后由 `RunHost` 交还 `LifeEngine.commit_barrier`（`BarrierMerger`）在单次事务中按 `agent_id` 升序写库（见[运行装配与决策循环](10-runtime.md)「时钟屏障与并发唤醒循环」），不引入并发写锁或 WAL 假设。写入分两种，每次都是一个 SQLite 事务。
 
@@ -252,7 +253,7 @@ app_touch、payment_notification 和 order_notification 是系统点事实，不
 
 运行查看器、导出的一天时间线、`scripts/inspect_run.py`、人物零点做计划时读到的「已核验经历」句，四处用同一套写法；
 质量报告 `timeline_labels` 检查的一天时间线各行跟着一天时间线走。写法是说明一项活动或一条手机事件是什么的那几个字，
-不含时刻、状态和时长，这些由各处另写。Python 一侧的使用方都调用同一处实现，运行查看器是它的镜像。
+不含时刻、状态和时长，这些由各处另写。Python 一侧的使用方都调用同一处实现（`display_wording.py`），运行查看器经 `tools/run_viewer/wording_adapter.py` 直接调用该唯一实现，不再维护跨语言镜像。
 
 ### 写法总表
 
@@ -262,7 +263,7 @@ app_touch、payment_notification 和 order_notification 是系统点事实，不
 | 情形 | 格式 | 例子 | 样例环境的例子 |
 | --- | --- | --- | --- |
 | 用 app 看到一条内容 | 使用<app 名>《<标题>》 | 使用哔哩哔哩《散步装备准备》 | 使用哔哩哔哩《测试文章》 |
-| 一次使用里连着看了两三条 | 使用<app 名>《<标题一>》《<标题二>》…… | —（运行查看器活动日历把首尾相接的几次使用合成条块，不多于三条时也用这个格式，多于三条照下一行；见下文「运行查看器里的连续使用」） | 使用哔哩哔哩《测试剧集第一集》《测试剧集第二集》 |
+| 一次使用里连着看了两三条 | 使用<app 名>《<标题一>》《<标题二>》…… | —（运行查看器时间轴副槽位把首尾相接的几次使用归入同一连续使用链并在悬浮分录与抽屉详情中合并展示，不多于三条时也用这个格式，多于三条照下一行；见下文「运行查看器里的连续使用」） | 使用哔哩哔哩《测试剧集第一集》《测试剧集第二集》 |
 | 一次使用里连着看了超过三条 | 使用<app 名>《<标题一>》《<标题二>》《<标题三>》等 <K> 条 | — | 使用抖音《测试短视频》《测试短视频二》《测试实况》等 4 条 |
 | 在地点做一件独立的事 | 在<地点显示名>：<单元名> | 在淀山湖大道东渡悦来城公寓：早上洗漱 | 在家：测试休息 |
 | 在地点做一个系列 | 在<地点显示名>：<系列名>《<集一>》《<集二>》…… | 在淀山湖大道东渡悦来城公寓：做晚饭《备菜做饭》《吃晚饭》《洗碗收拾厨房》 | 样例环境没有地点系列，测试在副本上加 |
@@ -310,7 +311,7 @@ flowchart TD
 - 没看完、没做完的也照列，不标「未完」。一行覆盖哪些事件，四处各不相同，见「四处各自怎样写」。
 - 去掉相邻重复之后多于三条时只写前三条，后接「等 K 条」，K 是去重之后的总条数，数字两侧各一个半角空格，例如「《一》《二》《三》等 12 条」；
   恰好三条及以下照列。用 app 和在地点做系列都一样。上限是 `display_wording` 的常量 `TITLE_LIST_LIMIT`（3），四处的截断只由同一个公开函数 `title_list` 完成，
-  运行查看器的镜像与它一字不差，零点计划「动作结果」里的活动句（见[人物](06-agent.md)「零点计划」）也调用它。没写出来的各条仍逐条按身份取名，取不到照「取不到名称」处理。
+  运行查看器经 `wording_adapter.py` 直接调用该唯一函数，零点计划「动作结果」里的活动句（见[人物](06-agent.md)「零点计划」）也调用它。没写出来的各条仍逐条按身份取名，取不到照「取不到名称」处理。
 - 同一个上限另有两处使用：今天条目结束行的标题段，写法只在[人物](06-agent.md)「今天条目」里定义（「等N条」，数字两侧不留空格）；
   进度层结果的 `details.contents` 只列这么多行（见[模拟引擎](04-simulation-engine.md)「出行、内容与搜索」）。
 
@@ -338,7 +339,7 @@ flowchart TD
 **个人助手。**
 
 - 应用名按个人助手活动私有数据的 `data.app_id` 从冻结的 `app-catalog.jsonl` 读取（缺失时报与其他对象一致的未登记错误）。
-- `<提问摘要>` 统一调用 `state/observation/labels.py` 单源定义的 `prompt_summary(data.prompt, limit=24)`（`tools/run-viewer-wording.js` 同步逐字实现同一算法：将连续空白折叠为单个半角空格，半角竖线 `|` 替换为全角 `｜` 以防破坏时间线 Markdown 表格，超过 `24` 个 Unicode 码点时截断并加 `…`），拼为「咨询<app 名>：<提问摘要>」。
+- `<提问摘要>` 统一调用 `state/observation/labels.py` 单源定义的 `prompt_summary(data.prompt, limit=24)`（将连续空白折叠为单个半角空格，半角竖线 `|` 替换为全角 `｜` 以防破坏时间线 Markdown 表格，超过 `24` 个 Unicode 码点时截断并加 `…`），运行查看器经 `wording_adapter.py` 直接调用 `display_wording.py` 复用同一算法，拼为「咨询<app 名>：<提问摘要>」。
 - 个人助手咨询期间的手机前台同样由这项 `assistant` 活动自己承载，不写 `app_foreground` 手机事件。
 
 **手机事件。**
@@ -350,7 +351,7 @@ flowchart TD
 | `payment_notification` | 消费通知 · <app 名> · <标题> | 标题取事件自带的 `title`，恒为「支付成功」 |
 
 app 名按事件的 `app_id` 取；功能 app 也在冻结的 app 目录里，所以取得到。直付时消费通知由下单的内容 app 发，写的就是它的名称。
-查看器遇到这三个之外的步骤照原值显示，Python 一侧不为它另设分支。
+遇到这三个之外的步骤时，`display_wording.py` 照旧抛错拒绝，查看器端 `wording_adapter.py` 捕获后按原值拼为 `app 前台 · <app> · <step>`，不更改 `display_wording.py` 自身契约。
 
 **出行和睡眠。** 出行按快照的 `travel_method_id` 和 `destination_id` 取名，引擎自带的步行固定是 `walking`「步行」；睡眠写中文种类表里的「睡觉」。
 
@@ -361,11 +362,11 @@ app 名按事件的 `app_id` 取；功能 app 也在冻结的 app 目录里，�
 | 导出的一天时间线，以及质量报告 `timeline_labels` 检查的行 | 每行的「活动」一栏 | 同一活动首尾相接的结算段合成一行，覆盖这些段的进度事件。时间线不读受理事件。活动暂停后再恢复是两行，各列各的 | 起止、总时长、段数三栏 |
 | `scripts/inspect_run.py` 的 `events` | `activity_progress` 行、`action_accepted` 行里的活动；`environment_event` 里的三种手机事件 | 一条事件，只有它指向的那一条内容 | 见下文「检查工具」 |
 | 人物零点做计划时读到的「已核验经历」 | 内容经历句 | 一条内容推进经历，只有那一条内容（经历的 `content_id` 取自进度事件的 `data.content`） | 「<起>–<止> <写法>」，句子见[人物](06-agent.md)「进度、待办与记忆」 |
-| 运行查看器 | 活动表的「目标」列、活动日历的条块与完整名称；时间线的「已受理」「活动段」行；「世界事件」行里的三种手机事件；「结果」行的订单段 | 活动表和活动日历：一项活动的全部受理事件与进度事件，按事件序号；活动日历中的连续使用可选对象覆盖其全部成员各个执行段的进度事件。时间线的行：一条事件 | 见下文「运行查看器」 |
+| 运行查看器 | 时间轴主/副槽位条块标签与悬停分录、右侧检查抽屉的当刻处境/活动与订单详情、事件流摘要；时间轴微尺度手机事件标记与消费账本订单段 | 时间轴条块与抽屉活动详情：一项活动的全部受理事件与进度事件，按事件序号；时间轴副槽位中的连续使用组覆盖其全部成员各个执行段的进度事件。事件流与微尺度标记：单条事件 | 见下文「运行查看器」 |
 
-一段不间断、不跨零点的活动，时间线的行和查看器的活动表写出的是同一句。暂停后恢复、或跨过零点的活动，时间线分成几行、各列各的，查看器的活动表按活动只有一行，把各段的内容列全；
-受理之后一秒都没有推进就结束的活动，时间线没有这一行，查看器的活动表仍写出受理时选中的那一条。
-标题上限只在同一条写法包含多条内容时起作用：时间线的一行在自动接续之下就是一整次使用，查看器活动表的一项与活动日历的可选对象也是；`inspect_run.py` 与经历句每行只有一条内容。
+一段不间断、不跨零点的活动，时间线的行和查看器时间轴该活动的标签写出的是同一句。暂停后恢复、或跨过零点的活动，时间线分成几行、各列各的，查看器按活动与执行段保留同一显示名并在悬停与抽屉详情中把各段的内容列全；
+受理之后一秒都没有推进就结束的活动，时间线没有这一行，查看器仍写出受理时选中的那一条。
+标题上限只在同一条写法包含多条内容时起作用：时间线的一行在自动接续之下就是一整次使用，查看器抽屉与时间轴副槽位连续使用组也是；`inspect_run.py` 与经历句每行只有一条内容。
 
 经历句交给写法的快照只有三项：`kind` 是 `interact`，`location_id` 是这项活动的地点，`data.app_id` 是经历的 `app_id`；内容序列只有经历的 `content_id` 一条。
 一条内容被结算边界切成几段仍是几句，系列逐集一句。
@@ -388,7 +389,7 @@ app 名按事件的 `app_id` 取；功能 app 也在冻结的 app 目录里，�
 | 导出写时间线和质量报告 | 足迹库持有的运行清单 | 运行目录的 `assets/<sha256>` |
 | 导出认证重算质量报告 | 导出清单的 `frozen_run_manifest` | 导出目录的 `assets/<sha256>`：导出复制了全部环境素材，只凭导出目录就能重算 |
 | 零点计划的经历句 | 不回读文件 | 运行中的引擎用内存里的目录，它与冻结的素材是同一份字节 |
-| 查看器 | 导出清单的 `frozen_run_manifest`；同一次拖入了运行目录时取运行目录的 `manifest.json`（内容相同） | 同一次拖入的 `assets/<sha256>` 文件 |
+| 查看器 | 目标运行目录的 `manifest.json`，或导出目录清单的 `frozen_run_manifest` | 目标运行目录或导出目录磁盘上的 `assets/<sha256>` 文件 |
 
 Python 一侧读冻结素材时沿用导出认证的读取：先核对素材名集合，再逐个按摘要定位并复核字节数与摘要，然后用登记环境时的同一套严格行模型解析各行。
 
@@ -399,149 +400,47 @@ Python 一侧的使用方都是要出结论的工具或人物的输入，取不�
 
 | 情形 | Python 一侧 | 查看器 |
 | --- | --- | --- |
-| 身份不在冻结的环境目录里 | `Displayed object is not registered in the frozen environment: <kind> <identity>`，`<kind>` 是 `app`、`content`、`goods`、`location`、`travel_method` 之一 | 显示成「名称缺失（<身份>）」，同一个身份只写一次 `console.error('Missing recorded object name:', <身份>)` |
-| 清单登记的素材文件不存在 | `Frozen environment asset is missing` | `console.error('Frozen catalog file is missing:', <素材名>)`，这一份目录按缺失处理；`environment_assets` 里没有四份必需目录之一的素材名时同样写这一句 |
-| 素材的字节与清单不符 | `Frozen environment asset identity is invalid` | 只核对字节数：`console.error('Frozen catalog file size disagrees with the run manifest:', <素材名>)`，按缺失处理 |
+| 身份不在冻结的环境目录里 | `Displayed object is not registered in the frozen environment: <kind> <identity>`，`<kind>` 是 `app`、`content`、`goods`、`location`、`travel_method` 之一 | 显示成「名称缺失（<身份>）」，同一个 `(kind, key)` 在当前 `ViewerCatalog` 实例只写一次英文错误日志 `logging.error("Missing recorded object name: %s %s", kind, key)` |
+| 清单登记的素材文件不存在 | `Frozen environment asset is missing` | `logging.error("Frozen catalog file is missing: %s", asset_name)`，这一份目录容错构建空映射并记入 `missing_assets`；`environment_assets` 缺少四份必需目录之一时同样写这一句 |
+| 素材的字节与清单不符 | `Frozen environment asset identity is invalid` | 只核对 `size_bytes` 字节数：`logging.error("Frozen catalog file size disagrees with the run manifest: %s", asset_name)`，容错构建空映射并记入 `missing_assets` |
 | 素材名集合与清单不符 | `Frozen environment asset set is invalid`、`Frozen catalog file set is invalid` | 不检查 |
-| 某一行不是合法的 JSON 对象，或不合当前的行模型 | 登记环境时的同一句英文原因，带文件名和行号 | 只要求每行能解析成 JSON 对象：`console.error('Frozen catalog file is unreadable:', <素材名>)`，按缺失处理；多出来的字段不管 |
-| 购买活动的 `order_ids` 在订单记录里找不到 | `Purchase activity has no recorded order: <order_id>` | 这张订单的位置显示「名称缺失（<order_id>）」 |
-| 活动种类没有专门的写法，也不在中文种类表里 | `Unsupported activity kind for display: <kind>` | 没有专门写法的种类在目标处一律显示「—」；类型列写种类标签，表里没有的写原值 |
+| 某一行不是合法的 JSON 对象，或不合当前的行模型 | 登记环境时的同一句英文原因，带文件名和行号 | 只要求每非空行能解析成 JSON 字典：`logging.error("Frozen catalog file is unreadable: %s", asset_name)`，容错构建空映射并记入 `missing_assets`；多出来的字段不管 |
+| 购买活动的 `order_ids` 在订单记录里找不到 | `Purchase activity has no recorded order: <order_id>` | 先写一次英文 `logging.error("Purchase activity has no recorded order: %s", order_id)`，再补占位渠道订单交由容错映射在订单位置显示「名称缺失（<order_id>）」 |
+| 活动种类没有专门的写法，也不在中文种类表里 | `Unsupported activity kind for display: <kind>` | 没有专门写法的种类在查看器展示处显示「—」（其中个人助手空白或缺失 `prompt` 时保留应用名并补「名称缺失（prompt）」） |
 
 Python 一侧取不到名称时：`render_day.py` 的命令行不写出时间线文件；导出不发布；导出认证失败；`inspect_run.py` 以该错误退出；零点计划是运行故障，运行停下并保留已确认的部分。
 运行查看器遇到缺失或非法文件时写英文错误日志并按缺失展示。
 
 ### 运行查看器
 
-运行查看器不做认证，只打开导出目录（`tools/run-viewer.html`、`run-viewer-index.js`、`run-viewer-context.js`、`run-viewer-context-view.js`、`run-viewer-assistant.js`）。没有导出的运行（包括运行中和中途停下的）先用 `worldmock export` 导出，`--cutoff` 只导出到某个事件。
-拖入导出目录，或拖入包含它的执行目录（运行目录一起读），也可在文件选择框里选中导出目录里的 `events.jsonl` 与 `manifest.json`
-（要名称再选中 assets 里的文件）。
-
-- **取得文件。** Chrome 的拖放入口使用 File System Access 的 `getAsFileSystemHandle()`，在 `drop` 回调首次等待之前
-  同步取得全部文件与目录句柄的承诺，再一起等待；不再使用依赖目录 URL 的 `webkitGetAsEntry()`。
-  目录通过 `values()` 递归枚举，文件通过 `getFile()` 按需取得；收集阶段不读事件文件或素材正文。
-  单独选择文件仍消费文件选择框的 `File`；目录递归、清单相对路径、素材同名取先遇到的和人物 `MEMORY.md` 的读取规则相同。
-  取得句柄、枚举目录或读取事件文件失败时，加载终止、清空半成品并显示英文原因和错误日志，不切换旧接口。
-  这一入口采用 [Chrome 官方拖放用法](https://developer.chrome.com/docs/capabilities/web-apis/file-system-access#drag-and-drop-integration)；
-  本地打开使用 `file:` 上下文，[安全上下文规范](https://www.w3.org/TR/secure-contexts/#is-origin-trustworthy)
-  将该协议列为可被信任的来源，实际文件访问仍由浏览器对用户拖入的句柄授权。
-- **认定导出。** 同一次拖入的 `manifest.json` 里，带 `frozen_run_manifest` 对象的那一份是导出清单，必须恰有一份，且带 `run_id`、
-  `window.timezone` 与 `artifacts.events`；不读结构号，各版导出都能打开。`events.jsonl` 取导出清单所在目录下 `artifacts.events.path`
-  指的文件。导出清单的 `frozen_run_manifest` 必须是 `run_id` 相同、带 `agent_ids` 的运行清单。只拖了 `footprints.sqlite`
-  （或 `.sqlite3`、`.db`）而没有导出清单时，页面说明先导出。
-- **运行身份与时区。** 都取导出清单：顶层的 `run_id` 与 `window.timezone`，不读世界状态，没有缺省时区。总览与顶栏的 run_id 是这个值；
-  恢复链的导出写的是最后一段的运行。
-- **页内索引与上下文筛选。** 每次读 32 MiB（Perfetto 读大文件的分段），按换行分行，逐行严格按 UTF-8 解码并解析，写进页面里的 sql.js 内存库：
-  `events(event_seq, event_id, body)` 与运行数据库同形；`event_lines(event_seq, offset, length)` 记每行在文件里的字节起点与长度
-  （不含换行）；`world_state(singleton, version, body)` 在导出清单带最终存档时写入 `checkpoint.state` 一行，不完整导出没有这一行。
-  行数必须等于 `artifacts.events.rows`。写完建 `events_type` 索引（`json_extract(body,'$.event_type'), event_seq`），与各视图按类型
-  读取的写法相同。建索引时每过约 0.1 秒经一次消息投递让出页面（隐藏的标签页里计时器每秒至多唤醒一次，消息投递不受限），拖放区每读过
-  一成写一行进度；同一时间只加载一份导出。SQL 查询列提取 `wakeup_id` 并保留 `activity_id` 归属关联（删除已退役的 `continuation`、`continuationFor`、`round_order` 与 `same_moment` 展示与查询列）；上下文页 `classify(request, purpose)` 与阶段过滤 `stages` 为 `{all, action, search_session, assistant_session, other}`，依据 `data.purpose === 'search_session'` 与 `data.purpose === 'assistant_session'` 分别识别并按 `activity_id` 隔离折叠展示 `LLM Search Session` 与个人助手子会话（`assistant_session: '个人助手子会话'`）内部多轮工具检索轨迹，支持多数字人分轨查看。
-- **裁剪。** 三类大事件的 body 只留各视图批量读取的部分，其余事件写原行：
-
-  | 事件 | 索引里的 body |
-  | --- | --- |
-  | observation | 信封全留；data 只留 `balance_fen`、`body`、`active_activities`、`calendar_context` |
-  | model_request | 信封与 data 全留；`data.request.messages` 保留完整日会话多轮消息序列（不截断为首条） |
-  | model_response | 信封与 data 全留，去掉 `data.request` |
-
-  这张表只在 `tools/run-viewer-index.js` 维护一处，SQL 控制台的说明由它生成。运行查看器在 `TOOL_LABELS` 纳入 `continue_activity`（「继续当前活动」）、`lookup_targets`（「检索目标」）与 `ask_assistant`（「咨询个人助手」），`renderOverview()` 令牌总表新增缓存命中令牌、未命中令牌与缓存命中率展示；上下文面板按日会话模式解释 `工具层.gate`、追加 `role: "tool"` 差量与日内 Compaction 节点。
-- **全文。** 时间线展开一行、「上下文」读请求与响应时，按 `event_lines` 的字节区间从 `events.jsonl` 读原行，与导出文件逐字节相同；
-  读不到（文件被移走或改动）时在该处写读取失败和英文错误日志。
-- **不完整导出。** 没有最终存档时，对象名称、运行输入警告和当地时刻照常；期末账户与世界状态版本显示「无 world_state」，
-  没有地点会话，人物写「agent <编号>」。
-- **人物总结。** `MEMORY.md` 只在同一次拖入了运行目录（`agents/agent_<编号>/MEMORY.md`）时显示；记忆正文照常取自
-  `memory_updated` 事件。
-- **冻结目录。** 认定运行清单（拖入了运行目录的 `manifest.json` 时取它本身，否则取导出清单里的冻结副本）后，取 `environment_assets`
-  里上表五个素材名的 `sha256` 和 `size_bytes`，在同一次拖入的文件里找到 `assets/<sha256>`（直接位于名为 `assets` 的目录下的文件按
-  文件名记下句柄，顶层选中的、文件名恰为 64 位十六进制摘要的文件也记下，同名取先遇到的），核对字节数后逐行解析成 JSON 对象；
-  不在浏览器里重算摘要，不接受另外拖入的环境数据集目录。文件选择框不限扩展名，素材文件没有扩展名。没有拖入 assets 时，app、内容、
-  商品、地点、出行方式的名称显示为缺失；活动名、事务名、地点会话名是事件和世界状态自己带的文字，不受影响。
-- **加载次序。** 固定为：清空上一份运行（索引库、名称表、订单表、缺失记录、各视图状态）；认定导出清单与 events.jsonl；建索引；
-  读事件索引与摘要字段；认定运行清单，读目录文件建名称表；合并活动并算出连续使用；最后生成各行摘要文字，只算一次。
-  顶栏的「载入 X.X 秒」从本次拖入或选择通过重复加载检查开始，到总览准备好为止，包括首次等待 sql.js；这是页面计时，不是首帧或性能基准。
-- **SQL 控制台。** 查询的是这个索引；说明写明三类 body 的裁剪、各留什么、`event_lines` 表、没有 checkpoints 与 artifacts 表，
-  以及完整行在哪里读：`event_lines` 的字节区间、`sqlite3` 只读打开运行目录的 `footprints.sqlite`、`scripts/inspect_run.py`。
-- **容量。** 用户在本机 Chrome 保持页面前台时，载入 30 天的导出（events.jsonl 1.92 GB）约 40 秒；
-  这是用户报告的近似值，后台载入尚未测量。建成的索引约 260 MB。sql.js 把索引放在一个随写入按 1.125 倍增长的
-  ArrayBuffer 里，Chrome 单个 ArrayBuffer 的上限约 2 GB，按每天约 7.4 MB 约 200 天到顶。
-
-#### 按天查看活动
-
-活动页一次显示运行时区中的一个自然日，可以选择日期、前一天和后一天，范围取实际事件首尾所在的当地日期。
-有效导出没有活动时仍可切换日期，并显示「当天没有活动记录」。总览、放大时间段和选中详情参考
-[Chrome DevTools 的时间轴](https://developer.chrome.com/docs/devtools/performance/reference/)。
-已核对 [vis-timeline 的区间堆叠、选择与缩放能力](https://visjs.github.io/vis-timeline/docs/timeline/index.html)：
-这里仅需固定尺度、只读区间和原生选择器，不需要它的拖拽编辑、自由缩放或内容尺寸布局。
-现有浏览器 `Intl` 与 CSS 可承担日期和绘制，区间按开始排序后复用已结束的行；不引入完整时间轴依赖或重新计算活动事实。
+本地只读运行查看器由 `python -m tools.run_viewer <目录> [--host 127.0.0.1] [--port 0] [--no-browser] [--cache-dir <路径>]` 提供。服务端仅使用 Python 标准库（`http.server.ThreadingHTTPServer`、`sqlite3`、`json` 等）并单向调用 `worldmock` 只读公开接口（绝不被 `src/worldmock/` 反向导入），前端 `tools/run_viewer/static/` 采用零构建原生 ES Module 与 Canvas 2D（无外部 CDN 请求、无说明性 `.hint` 横幅）。查看器不做导出认证，可直连**运行目录**（包括正在运行中的模拟，无需先执行 `worldmock export`）或**导出目录**，对源目录坚持严格零写入。
 
 ```mermaid
 flowchart LR
-    Date["选择运行当地日期"] --> Rows["当天实际执行或受理的活动"]
-    Rows --> Time["不重叠区间复用行的当天总览"]
-    Time --> Zoom["全天或放大到六小时和一小时"]
-    Zoom --> Pick["点击条块或搜索选择当天活动"]
-    Pick --> Sources["受理与进度事件"]
-    Sources --> Body["按字节区间读取原文"]
+    Target["目标目录（运行目录或导出目录，严格只读）"] --> Sources["sources.py：数据源适配与按需水合"]
+    Sources --> Indexer["indexer.py：目录外增量观察索引（.work/viewer-cache）"]
+    Wording["wording_adapter.py + display_wording.py"] --> Indexer
+    Wording --> Queries["queries_timeline / wakeup_inspector / queries_domain"]
+    Cont["continuous_use.py：连续使用聚合"] --> Indexer
+    Indexer --> Queries
+    Queries --> Server["server.py：127.0.0.1 ThreadingHTTPServer"]
+    Server --> UI["static/*.js：共享 TimeViewport 与右侧唤醒检查抽屉"]
 ```
 
-默认全天从当地零点到次日零点，横向适配可视区域；当地零点被夏令时跳过时（如贝鲁特、开罗的春季切换），当天与前一天以切换时刻为界；可以切换六小时或一小时，并向前、向后移动可视时段。
-缩放以当前选择或当前时段中心为准，日期边缘不越界。跨日区间在当天和可视时段边界裁切，夏令时按实际秒数绘制，时段注明 UTC 偏移。
-全天每三小时、六小时视图每小时、一小时视图每十分钟标刻度，网格与刻度使用同一时间比例。
-每段真实执行区间按开始时刻摆放，已经结束的行立即可复用；只有实际同时发生的区间分行，行数等于最大同时执行区间数。
-行不表示主次槽位或活动身份，标签宽度不参与分行；暂停拆成独立区间，空档不画条块。图高至多 320 像素，更多并发可滚动访问。
-条块宽度保留真实秒数比例，名称只在已有宽度内显示，不用最小宽度或拉长时长换取可读性。
-图外的当天活动选择器可搜索名称或人物；极短活动和当天受理但没有结算区间的活动也能选中，其中没有结算区间的活动明确写「尚无结算区间」，不绘制时长。
-选择器可定位当前可视时段之外的活动；选中条块时，同一活动或连续使用的其他可见执行段也高亮。
-选择器、完整名称、准确起止与详情均按可视区域换行，不随时间轴溢出。空日明确显示没有活动记录。
-同页的时间图、选择器、活动表、类型图例、活动数量和地点会话共用所选日期。活动表只列当天有执行或受理记录的活动，
-表内起止与结算时长按当天裁切；暂停空档不计入时长。地点会话只列与当天重叠或当天开始的会话，起止与所含活动也限定在当天，
-其状态列明确表示完整会话的最终状态。切换人物时回到该人物首个活动日，切换日期、人物或导出时清空选择与缩放，表格回第一页；
-表格排序或翻页保留当前日期、时段和选择。
+- **数据源识别与运行活性**：`detect_source` 优先识别导出目录（存在 `manifest.json` 且顶层含 `frozen_run_manifest` 字典及 `artifacts.events.path`），其次识别运行目录（存在含 `agent_ids` 与 `window` 的 `manifest.json` 及 `footprints.sqlite`）。运行身份 `run_id` 与运行时区 `window.timezone` 取自运行清单，工作区 `MEMORY.md` 直接读取运行目录 `agents/agent_<编号>/MEMORY.md`；当打开运行目录时复用 `worldmock.runtime.monitoring.status`（`read_status`、`event_type_counts`）报告 `liveness`（`running`、`waiting_for_model`、`stale`、`stopped` 或 `null`），仅在活性为 `running` 或 `waiting_for_model` 时前端默认开启每 `2500 ms` 一次串行 `GET /api/meta?sync=1` 实时盯盘刷新。
+- **目录外缓存与严格零写入**：全部派生观察索引保存在源目录之外（默认仓库根或当前工作目录下的 `.work/viewer-cache/<run_id>-<source_kind>-<path_sha256_12>.sqlite`，支持 `--cache-dir` 覆盖且严禁置于 `target_dir` 内部或等于 `target_dir`）。打开运行目录的 SQLite 连接一律使用 `?mode=ro` URI 并执行 `PRAGMA query_only=ON;`，读 JSONL、清单、`MEMORY.md` 与 `assets/<sha256>` 仅用只读句柄，绝不在目标目录创建锁文件、WAL 或 `-shm` 副产物。
+- **原子前缀指纹核对与增量分页同步**：每次打开与同步先探测源头 `(first_event_id, check_event_id, latest_seq)`：若缓存缺失、`meta_state` 缺失、或缓存记录的 `(run_id, source_kind, first_event_id, indexed_through_seq, indexed_event_id)` 五元组与源头不符（如覆盖重跑、分支回退或空库截断），立即关闭并删除旧缓存及同前缀 `-wal`/`-shm` 并从 `event_seq = 1` 重建。同步期间严格沿用 `EVENT_PAGE_SIZE = 256` 分页：运行目录每页读完即在 `finally` 关闭只读连接，页间不持读锁以避免与运行宿主 `120` 秒写事务争锁；导出目录则由 `meta_state.source_byte_cursor` 记录续扫偏移，从 `events.jsonl` 按换行增量读取（遇末尾半行即停），持久化精确 `(byte_offset, byte_length)` 与 `balance_accumulators_json`（保证增量同步后的每笔 `balance_after_fen` 连续准确）。
+- **观察分件与按需正文水合**：`observation` 的七张`观察分件`大表与完整 `model_request`/`model_response` 正文绝不复制进观察索引，索引建库阶段仅提取 `balance_fen`、`location_id`、`body.values.*` 与 `active_activities` 等标量字段。只有在右侧抽屉穿透单次`唤醒`或单条事件原文（`GET /api/wakeup/{wakeup_id}`、`GET /api/event/{seq}`）时，`read_raw_event` 才从运行目录按需开启只读连接调用 `rehydrate_observation` 解码`观察分件`，或从导出目录 `events.jsonl` 按 `(byte_offset, byte_length)` 单次寻址读取原行。
+- **冻结目录容错读取**：`wording_adapter.py` 直接读取目标目录磁盘上的 `assets/<sha256>`，只要求文件存在、字节数等于清单 `size_bytes` 且每非空行能解析为 JSON 字典；任何必需目录缺失或损坏均写入对应英文 `logging.error(...)`、记入 `/api/meta` 的 `catalog.missing_assets` 并以 `_FaultTolerantMapping` 输出「名称缺失（<身份>）」，确保查看器不因残缺素材崩溃。
 
-选中活动首先显示当天执行区间与结算时长；选中个人助手（`assistant`）咨询时，在其上方直接渲染「个人助手交互记录」面板，展示冻结目录解析的应用名、对话轮次与模式（`第 <N> 轮（新对话）` / `（追问）`）、活动状态、完整提问原文 `prompt`、完整回复 `answer.reply`（进行中显示「等待个人助手回复」，未答完的取消或截断显示「没有答完」）、Fact Guard 核验的商品与地点推荐卡片（按冻结目录解析商品、门店、应用与地点名称）以及 `assistant_session` 子会话各轮工具调用轨迹与一键跳转「上下文」按钮。完整起止、累计时长与全部相关受理、进度事件（个人助手咨询另含其 `请求` `action_requested`、终态 `结果` `action_result`、`世界事件` `activity_concluded` / `activity_truncated` 以及 `子会话请求` / `子会话响应` 事件）放在「完整活动与来源（可跨日）」展开区。
-点事件按钮才读取并展示原文，换日或换运行后旧读取结果不覆盖新选择。连续使用先按完整记录构组，再裁切当天，
-不因活动表的当天筛选丢失跨日成员与来源；表格中的连续使用标记明确属于完整记录。当日活动表和地点会话放在可展开区域中，
-仍可排序和翻页，不混入其他日期的活动。
+#### 多尺度时间视口与分轨工作台
 
-加载被拒绝的情形（英文原因显示在拖放区，并写同文错误日志）：
+主舞台首屏采用共享像素时间轴 `TimeViewport`（Canvas 2D 分轨渲染，全页所有时间轨与曲线共用 `[viewStart, viewEnd]`），并配套「记忆、足迹与长程诊断」及「事件流与只读 SQL 审计」两个协同视角与右侧常驻可调宽/收起检查抽屉：
 
-| 情形 | 原因 |
-| --- | --- |
-| 没有导出清单，拖入了数据库文件 | `<路径> is not opened directly: export the run with "worldmock export …" … and drop the export directory` |
-| 没有导出清单 | `No export manifest was dropped: …` |
-| 导出清单多于一份 | `More than one export manifest was dropped: …` |
-| 导出清单缺字段 | `Export manifest lacks run_id, window.timezone or artifacts.events` |
-| 冻结副本不是本运行的运行清单 | `Export manifest frozen_run_manifest is not the run manifest of run <run_id>` |
-| 没有拖入 events.jsonl | `The export's events file was not dropped: <路径>` |
-| 某行解不了 | `events.jsonl line <行号> could not be indexed: <原因>` |
-| 文件被截断 | `events.jsonl does not end with a newline: the file is truncated` |
-| 行数不符 | `events.jsonl holds <n> events but the export manifest lists <m>` |
-
-种类标签「互动」「购买」「搜索」「个人助手」「出行」「睡眠」留在活动表的「活动类型」列、图例和排序里；写法放在「目标」列、时间线和活动日历。
-
-| 位置 | 写什么 |
-| --- | --- |
-| 时间线「已受理」行 | 「已受理 · <写法> · 计划 <时长>」，例如「已受理 · 使用哔哩哔哩《散步装备准备》 · 计划 1分」；个人助手带 `thread_turn` 时末尾加「 · 第 <轮次> 轮（新对话）」或「（追问）」 |
-| 时间线「活动段」行 | 「活动段 · <写法> · <状态> · 已进行 <时长>」 |
-| 活动日历的条块及完整名称、活动表的「目标」 | 写法 |
-| 「结果」行的订单段与个人助手详情 | 购买记录写「 · 订单 <商品> ¥<金额>（经<app 名>下单）」或「（到店）」，有支付 app 再接「 · 支付 <名称>」；个人助手记录在 `in_progress` 时写「 · <写法>」（带 `thread_turn` 时加轮次），完成带 `answer` 时写「 · 咨询<app 名>（第 <轮次> 轮…） · 回复：<回复摘要>」（按 `promptSummary` 截断）并附非空的「 · 推荐商品 <G> 项」「 · 推荐地点 <P> 项」，未答完终态写「 · 咨询<app 名>（第 <轮次> 轮…） · 没有答完」 |
-| 时间线「个人助手子会话模型响应」行 | `purpose = "assistant_session"` 的模型响应写「个人助手子会话模型响应 <模型> · prompt …」，含工具调用时追加「 · 调用 <工具名列表>」 |
-| 「世界事件」行 | 「世界事件 · <手机事件的写法>」 |
-| 出行、睡眠的各行 | 照原格式，名称从目录取 |
-| 地点会话表的成员 | 活动名 |
-
-互动、购买、搜索、个人助手四种（`WORDED_KINDS`）在时间线的受理行和活动段行里直接写写法，不再写「种类 · 目标」。在时间线展开任一与个人助手相关的事件（`ask_assistant` 请求、受理、活动段、结果、生命周期世界事件以及 `assistant_session` 子会话请求/响应）时，原文 `<pre>` 上方插入结构化的「个人助手交互记录」卡片与快捷跳转按钮（「查看个人助手子会话」、「定位活动日历」）。
-
-开始副活动、搜索与个人助手的动作请求行写「<动作> · <名称或查询意图>」，`prefer` 不为 null 时在后面加「 · 想用 <人物所写的原文>」；它显示的是人物写的原文，实际渠道看受理行和结果行。
-`interact` 在请求行里按工具取词：主槽位的开始工具写「做」，副槽位的开始工具写「使用」。「上下文」画面里工具层下钻的标签用同一张中文动作表（`ACTION_WORDS`）：
-`interact` 在 `app` 分组下是「使用」、在 `location` 分组下是「做」，`travel` 是「出行」，`sleep` 是「睡觉」，`purchase` 是「购买」，`search` 是「搜索」，`assistant` 是「咨询」（工具层没有搜索与个人助手的行，只用于动作请求行与活动渲染）；
-目标类别、下钻正文和「整层原文」保持原始 JSON。
-
-拖放区说明写「把 worldmock export 写出的导出目录拖到此处……对象名称取自导出目录 assets 里冻结的环境目录，没有 assets 时显示为
-「名称缺失」……」（全文见 `tools/run-viewer.html` 拖放区）。有任何一份必需的目录文件没有读到时，总览在「运行输入警告」卡片旁显示
-一张标题为「对象名称」的卡片，正文是「未读到这次运行冻结的环境目录（缺 <素材名，以「、」相连>），对象名称显示为「名称缺失（身份）」。
-请把整个导出目录拖入：其中的 manifest.json 与 assets 目录都要在。」
-目录文件都读到时不显示这张卡片。
+- **多尺度交互与三档细节层次（LOD）**：支持顶部预设窗口切换（`全程`、`月`、`周`、`日`、`6小时`、`1小时`）、全程全局缩略导航带（Minimap Brush，叠加每日令牌开销与异常标尺，支持拖选聚焦）、以光标为中心的鼠标滚轮缩放、水平拖拽平移、键盘快捷键及双击时间段或活动条聚焦放大至微观尺度。`GET /api/timeline` 依据窗口跨越天数 `span_days = (end - start) / 86400.0` 自动切换三档 LOD：`span_days > 7.0` 为 `macro`（宏观密度：主/副轨按像素桶堆叠活动类型时长占比、唤醒轨聚合异常钉、同城短停留合并）；`0.25 < span_days <= 7.0`（含 1 天「日」预设）为 `meso`（中观详情：真实活动条块、完整 `location_stays`、城市天气、跨城出行连线与全部唤醒节点）；`span_days <= 0.25`（`<= 6` 小时）为 `micro`（微观秒级：追加逐段 `activity_segments` 边界、内容完成标记与 `app_foreground`/`order_notification`/`payment_notification` 手机事件标记）。
+- **多人物独立折叠四子轨与 Min-Max 保真曲线**：以 `AGENT_PALETTE` 为任意多位数字人分配独立色带与可折叠分轨组，每组固定包含四类子轨：`地点停留`轨（含城市天气与跨城出行连线）、`主槽位`/`副槽位`双行活动轨（同组`连续使用`悬浮与选中联动高亮，支持`悬停分录`）、`唤醒`与异常符号轨（区分常规、`action_rejected`、`truncation_retry`、`day_session_compacted` 与挂起恢复的`搜索子会话`/`个人助手子会话`）以及身体/胃口/余额联动曲线轨。`GET /api/series` 在采样点数 `N <= width_px * 2` 时返回原始点（`mode: "raw"`），在 `N > width_px * 2` 时按 `B = max(60, width_px // 2)` 个像素时间桶保留极值按时间先后输出（`mode: "minmax"`），确保短时饥饿低谷（`< 800 kcal` / `< 400 kcal`）与余额骤降绝不被均值平滑抹掉，并在进食/收货时刻叠加`胃口结论`标记。
+- **右侧唤醒与日会话增量穿透抽屉**：点击时间轴条块、唤醒点、曲线点、拒绝榜单或事件行即按需水合该次 `唤醒`（`GET /api/wakeup/{wakeup_id}`）。默认渲染以当次唤醒为中心的增量流：上/下唤醒与仅异常唤醒快速跳转、由 `model_request` `进度层`或 `errand_lifecycle` 提取的 `reminded_errands`、当刻客观处境卡与 `工具层.gate` 五项门禁灯、入站边界 `role: "tool"` 差量、双向提取的思考原文（兼容 `model_response` 的 `message.reasoning_content` / `provider_specific_fields.reasoning_content` 与同日 `model_request` 历史 `assistant` 思考轨迹）、原生工具调用与沙盒拒绝（突出 `error_code`、`reason` 与未核验 `self_note`），并在挂起位置原地内嵌可折叠的`搜索子会话`与`个人助手子会话`轨迹及 `Fact Guard` 核验卡片。切换 `include_full=1` 可按需水合完整七层切片（对紧凑 `groups` 形态调用 `expand_tool_layer` 展开为 `targets` 再生成下钻条目）、`day_session_compacted` `折叠摘要`、同人物同阶段前序请求块级 `diff` 与原始 JSON。
+- **长程诊断与双目标受控只读 SQL 审计**：第二视角提供 `年回顾 -> 月回顾 -> 日回顾` 三级联查（点击 `cited_event_ids`/`source_event_ids` 直接定位右侧抽屉）、`今日计划`、`个人事务`生命周期、`memory_updated` 与 `MEMORY.md` 原文，全量分页消费流水（补全逐笔 `balance_after_fen`）、门店品质与外卖天气延误（`weather_delay_seconds`、`late_by_seconds`）及`胃口结论`台账，以及按 `CALL_CLASSES` 统计的日度令牌/缓存命中率堆叠与 `action_rejected` 排行榜。第三视角提供服务端分页事件流与 `POST /api/sql` 受控只读 SQL 控制台：同时施加单语句 `SELECT`/`WITH`/`EXPLAIN` 检查、`?mode=ro` + `PRAGMA query_only=ON`、`conn.set_authorizer` 白名单（拒绝一切写操作、`ATTACH`/`DETACH`、`PRAGMA` 与事务语句）、`5.0` 秒 `set_progress_handler` 超时保护与 `200` 行返回上限（`truncated` 标记）；运行目录开放 `index` 与只读 `run`（`footprints.sqlite`）双目标，导出目录禁止 `target="run"` 并返回 HTTP `403`。
 
 ### 运行查看器里的连续使用
 
@@ -552,19 +451,19 @@ flowchart LR
 - 执行段是一项活动真正在执行的一段时间：区间为正的进度事件的结算区间，同一项活动里首尾相接的并成一段，暂停留下空档。
 - 连续使用是同一个人物、同一个 app 的 app 使用的若干执行段，一个接一个，后一段开始的那一秒正是前一段结束的那一秒，取尽可能长的一串；每个执行段恰好属于一条连续使用，不与别的段相接的执行段自成一条。
   两个整数秒原样比较，没有容差：隔一秒、两段重叠、换了 app 都不连；不同人物各算各的。
-- 加载时对全库算一次：同一人物、同一 app 的执行段按开始时刻排好，并列时按结束时刻，再按这一段第一条进度事件的序号，从前往后逐段看；之后筛选、排序、翻页都不重算。
+- 由服务端 `continuous_use.py` 计算并随观察索引增量同步重算：同一人物、同一 app 的执行段按开始时刻排好，并列时按结束时刻，再按这一段第一条进度事件的序号，从前往后逐段归组；前端视口缩放、筛选与翻页均直接复用服务端结果，不另行重算。
   跨零点仍是一条；运行在使用途中截止时，最后一段到最后一次结算为止。只有一段的连续使用照上文的写法显示。
 
 两段及以上的连续使用在查看器三处这样写：
 
 | 位置 | 写什么 |
 | --- | --- |
-| 活动日历 | 有执行段同属一条两段及以上连续使用的几项 app 使用作为一个可选对象，连带可以传递；每条连续使用一个条块，按选定日与可视时段裁切，并按真实重叠复用显示行。完整名称把全部执行段放过的内容按先后接在 app 名之后：「使用<app 名>《标题》《标题》……」，相邻的同一条只写一次，多于三条时照「标题怎样列」只写前三条加「等 K 条」。条块的悬停文字保留完整的「<起>–<止> · <这一条连续使用的写法>」，两段及以上的再加「 · 连续使用，共 <n> 段」。其余 app 使用各自是可选对象，每个执行段一个条块。选择器按当天最早可见执行区间或受理时刻排列。提示说明条块只表示实际执行区间、空白没有结算记录、同一 app 首尾相接的使用合并显示。 |
-| 活动表 | 仍是每项活动一行，末尾多一列「连续使用」，不能点，不参加排序。这项活动有执行段属于一条两段及以上的连续使用时写「<整条的开始>–<整条的结束> · 第 <i> 段，共 <n> 段」，时刻是月/日 时:分，例如「09/28 20:19–09/28 20:43 · 第 1 段，共 3 段」；在同一条里占了几段时段号以「、」相连，例如「第 1、3 段，共 3 段」；执行段分属两条时两条都写，按先后以「；」相连，自成一条的那一段不写。其余活动这一格是「—」 |
-| 时间线 | 一次 app 使用的第一个执行段不是所在连续使用的第一段时，开始它的那条受理行（带着这项活动的受理事件里序号最小的那一条）末尾加「 · 接续 <整条的开始> 起的连续使用」，时刻是月/日 时:分，例如「已受理 · 使用哔哩哔哩《家庭合照挑选》 · 计划 1分 · 接续 09/28 20:19 起的连续使用」。其余各行都不加字 |
+| 时间轴副槽位条块与悬停/选中 | 有执行段同属一条两段及以上连续使用的几项 app 使用在共享时间轴副槽位中拥有同一个 `continuous_group_id`，悬浮或选中任一条块时联动高亮整条连续使用链，并在悬停分录与合并展示名称中按先后接续全部执行段放过的内容：「使用<app 名>《标题》《标题》……」，相邻的同一条只写一次，多于三条时照「标题怎样列」只写前三条加「等 K 条」。条块的悬停分录保留完整的「<起>–<止> · <这一条连续使用的写法>」，两段及以上的再加「 · 连续使用，共 <n> 段」；微观尺度按真实执行段绘制区间，暂停或空白没有结算记录处不画条块。 |
+| 活动详情与抽屉标记（`continuous_mark`） | 这项活动有执行段属于一条两段及以上的连续使用时写「<整条的开始>–<整条的结束> · 第 <i> 段，共 <n> 段」，时刻是月/日 时:分，例如「09/28 20:19–09/28 20:43 · 第 1 段，共 3 段」；在同一条里占了几段时段号以「、」相连，例如「第 1、3 段，共 3 段」；执行段分属两条时两条都写，按先后以「；」相连，自成一条的那一段不写。其余活动这一栏是「—」 |
+| 事件流与抽屉受理提示（接续标注） | 一次 app 使用的第一个执行段不是所在连续使用的第一段时，开始它的那条受理行（带着这项活动的受理事件里序号最小的那一条）末尾加「 · 接续 <整条的开始> 起的连续使用」，时刻是月/日 时:分，例如「已受理 · 使用哔哩哔哩《家庭合照挑选》 · 计划 1分 · 接续 09/28 20:19 起的连续使用」。其余各行都不加字 |
 
 只在查看器里合并：连续使用在显示时算出，不写进数据库和导出；导出里每次使用仍是自己的一行 `app_use`，同一个 app 首尾相接的行不合并，
-导出的一天时间线和 `inspect_run.py` 不因它变化。查看器里其余数到或列出 app 使用的地方（活动数、分页、排序、图例、加载日志、行动统计、地点会话表、「一天」画面、「世界事件」里的 app 前台）都不变。
+导出的一天时间线和 `inspect_run.py` 不因它变化。查看器里其余数到或列出 app 使用的地方（活动数、统计聚合、地点停留轨与微尺度手机事件标记中的 app 前台）都不变。
 
 ### 检查工具
 
@@ -758,7 +657,7 @@ app 的开关、订单通知和地点停留只进事件与这些工件，不进�
 
 `app_touch` 只剩回调足迹：`rule_id` 是冻结的 `catalog/callbacks.jsonl` 里登记的一条回调规则的身份，`step` 只取 `browse` 或 `payment`；
 没有冻结这份文件的运行不得有 `app_touch`。规则身份没有登记、或步骤不在这两个值之内，都报 `App touch step disagrees with its source`。
-坏素材或投影拒绝发布，已有正确导出不被半成品覆盖。评估同样先认证输入。运行查看器不做认证，它怎样读导出目录和冻结的目录素材见「显示写法与检查工具」。
+坏素材或投影拒绝发布，已有正确导出不被半成品覆盖。评估同样先认证输入。运行查看器不做认证，它怎样直连运行目录或导出目录并读取冻结的目录素材见「显示写法与检查工具」。
 
 ## 运行比对
 

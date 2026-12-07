@@ -151,11 +151,11 @@ def test_locked_environment_cannot_import_the_removed_framework():
 
 
 def test_workflows_install_no_chart_fonts():
-    """@brief 两个工作流不再安装中文图表字体，查看器所需的 Node 原生库照装。"""
+    """@brief 两个工作流不再安装中文图表字体，查看器已迁至本地 Python 标准库 SQLite 服务，无需 Node 原生 SQLite 依赖库。"""
     for name in ("rebuildable-environment.yml", "tests.yml"):
         text = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
         assert "fonts-noto-cjk" not in text
-        assert "libatomic1" in text
+        assert "libatomic1" not in text
 
 
 def test_upstream_license_is_kept_verbatim():

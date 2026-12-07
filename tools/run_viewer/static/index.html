@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>WorldMock 运行查看器</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div id="app-shell" class="app-shell">
+    <header class="topbar" id="topbar">
+      <div class="topbar-group topbar-identity">
+        <span class="brand-mark">WorldMock</span>
+        <button type="button" id="btn-lineage" class="chip-btn" title="查看运行身份、谱系与环境目录状态">
+          <span id="run-id-label">加载中...</span>
+          <span id="source-kind-badge" class="badge badge-muted">—</span>
+        </button>
+        <span id="liveness-badge" class="badge badge-muted" title="运行活性状态">—</span>
+        <label class="sync-toggle" title="运行中时每 2500 ms 串行拉取增量同步">
+          <input type="checkbox" id="toggle-live-sync">
+          <span>实时同步</span>
+        </label>
+        <button type="button" id="btn-sync-now" class="icon-btn" title="立即增量同步">↻</button>
+        <span id="watermark-label" class="mono-meta">seq —</span>
+      </div>
+
+      <div class="topbar-group topbar-viewport">
+        <div class="preset-bar" id="preset-bar" role="group" aria-label="时间跨度预设">
+          <button type="button" class="preset-btn" data-preset="all">全程</button>
+          <button type="button" class="preset-btn" data-preset="month">月</button>
+          <button type="button" class="preset-btn" data-preset="week">周</button>
+          <button type="button" class="preset-btn" data-preset="day">日</button>
+          <button type="button" class="preset-btn" data-preset="6h">6小时</button>
+          <button type="button" class="preset-btn" data-preset="1h">1小时</button>
+        </div>
+        <div class="step-bar">
+          <button type="button" id="btn-step-prev" class="icon-btn" title="向左平移窗口 (←)">‹</button>
+          <span id="window-range-label" class="mono-meta range-readout">—</span>
+          <button type="button" id="btn-step-next" class="icon-btn" title="向右平移窗口 (→)">›</button>
+          <span id="lod-badge" class="badge badge-lod">meso</span>
+        </div>
+      </div>
+
+      <div class="topbar-group topbar-filters">
+        <div id="agent-filter-bar" class="agent-filter-bar" role="group" aria-label="人物筛选"></div>
+        <form id="jump-form" class="jump-form">
+          <input type="text" id="jump-input" class="jump-input" placeholder="#seq / wakeup_id / 关键词" autocomplete="off">
+          <button type="submit" id="btn-jump" class="chip-btn">直达</button>
+        </form>
+      </div>
+    </header>
+
+    <div id="status-banner" class="error-banner hidden" role="alert"></div>
+
+    <main class="workspace" id="workspace">
+      <section class="main-stage" id="main-stage">
+        <nav class="stage-tabs" role="tablist" aria-label="主舞台视角">
+          <button type="button" class="stage-tab active" role="tab" aria-selected="true" data-tab="timeline">演化时间轴</button>
+          <button type="button" class="stage-tab" role="tab" aria-selected="false" data-tab="diagnostics">记忆足迹与长程诊断</button>
+          <button type="button" class="stage-tab" role="tab" aria-selected="false" data-tab="events-sql">事件流与只读 SQL 审计</button>
+        </nav>
+
+        <section id="panel-timeline" class="stage-panel active" role="tabpanel">
+          <div class="minimap-wrap">
+            <canvas id="minimap-canvas" class="minimap-canvas"></canvas>
+          </div>
+          <div class="timeline-toolbar">
+            <div class="legend-items">
+              <span class="legend-chip"><i class="dot dot-normal"></i>常规唤醒</span>
+              <span class="legend-chip"><i class="dot dot-rejected"></i>拒绝</span>
+              <span class="legend-chip"><i class="dot dot-retry"></i>截断重试</span>
+              <span class="legend-chip"><i class="dot dot-compacted"></i>Compaction</span>
+              <span class="legend-chip"><i class="dot dot-sub"></i>子会话</span>
+              <span class="legend-chip"><i class="swatch swatch-hunger"></i>饥饿 &lt;800</span>
+              <span class="legend-chip"><i class="swatch swatch-emerg"></i>紧急 &lt;400</span>
+            </div>
+            <div class="timeline-actions">
+              <button type="button" id="btn-expand-all" class="mini-btn">全部展开</button>
+              <button type="button" id="btn-collapse-all" class="mini-btn">全部折叠</button>
+              <button type="button" id="btn-zoom-in" class="mini-btn" title="放大 (+)">+</button>
+              <button type="button" id="btn-zoom-out" class="mini-btn" title="缩小 (-)">-</button>
+            </div>
+          </div>
+          <div class="timeline-canvas-wrap" id="timeline-canvas-wrap">
+            <canvas id="timeline-canvas" class="timeline-canvas" tabindex="0"></canvas>
+            <div id="timeline-tooltip" class="timeline-tooltip hidden"></div>
+          </div>
+        </section>
+
+        <section id="panel-diagnostics" class="stage-panel" role="tabpanel">
+          <div id="diagnostics-root" class="panel-scroll"></div>
+        </section>
+
+        <section id="panel-events-sql" class="stage-panel" role="tabpanel">
+          <div id="events-sql-root" class="panel-scroll"></div>
+        </section>
+      </section>
+
+      <div id="drawer-resizer" class="drawer-resizer" role="separator" aria-orientation="vertical" tabindex="0"></div>
+
+      <aside id="inspector-drawer" class="inspector-drawer" aria-label="右侧唤醒检查抽屉">
+        <div class="drawer-chrome">
+          <span class="drawer-title">因果检查抽屉</span>
+          <button type="button" id="btn-drawer-collapse" class="icon-btn" title="收起/展开抽屉">»</button>
+        </div>
+        <div id="drawer-content" class="drawer-content">
+          <div class="empty-state">点击时间轴活动、唤醒、异常钉、曲线点或事件行展开因果现场。</div>
+        </div>
+      </aside>
+    </main>
+
+    <dialog id="lineage-dialog" class="lineage-dialog">
+      <div class="dialog-header">
+        <h2>运行身份、谱系与数据源状态</h2>
+        <button type="button" id="btn-close-lineage" class="icon-btn">✕</button>
+      </div>
+      <div id="lineage-body" class="dialog-body"></div>
+    </dialog>
+  </div>
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>
