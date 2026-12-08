@@ -147,6 +147,27 @@ function formatRangeText(start, end, timezone) {
   }
 }
 
+/** @brief 构造近期可打开运行列表按钮 HTML。 */
+export function buildRecentRunsHtml(items) {
+  const runs = Array.isArray(items) ? items : [];
+  if (!runs.length) return '<div class="empty-state">暂未在 .work/runs 下发现可打开运行。</div>';
+  return runs
+    .map(
+      (item) => `<button type="button" class="recent-run-item" data-source-path="${escapeHtml(item.path)}">
+        <span>
+          <span class="recent-run-main">${escapeHtml(item.run_id || item.name)}</span>
+          <span class="mono-meta" style="margin-left:8px;">${escapeHtml(item.path)}</span>
+        </span>
+        <span class="badge badge-muted">${escapeHtml(item.source_kind)}</span>
+      </button>`,
+    )
+    .join('');
+}
+
+function isUnloadedMeta(meta) {
+  return !meta || meta.loaded === false || !meta.run_id;
+}
+
 /** @brief 初始化运行查看器工作台并绑定全页事件与同步逻辑。 */
 export async function initApp(doc = globalThis.document, deps = {}) {
   if (!doc) return null;
@@ -201,6 +222,19 @@ export async function initApp(doc = globalThis.document, deps = {}) {
     lineageDialog: doc.getElementById('lineage-dialog'),
     lineageBody: doc.getElementById('lineage-body'),
     btnCloseLineage: doc.getElementById('btn-close-lineage'),
+    btnOpenSource: doc.getElementById('btn-open-source'),
+    welcomeScreen: doc.getElementById('welcome-screen'),
+    btnWelcomePick: doc.getElementById('btn-welcome-pick'),
+    welcomePathForm: doc.getElementById('welcome-path-form'),
+    welcomePathInput: doc.getElementById('welcome-path-input'),
+    welcomeRecentList: doc.getElementById('welcome-recent-list'),
+    workspace: doc.getElementById('workspace'),
+    dropOverlay: doc.getElementById('drop-overlay'),
+    sourceDialog: doc.getElementById('source-dialog'),
+    dialogPathForm: doc.getElementById('dialog-path-form'),
+    dialogPathInput: doc.getElementById('dialog-path-input'),
+    dialogRecentList: doc.getElementById('dialog-recent-list'),
+    btnCloseSource: doc.getElementById('btn-close-source'),
   };
 
   function showError(err) {
@@ -494,11 +528,40 @@ export async function initApp(doc = globalThis.document, deps = {}) {
     el.agentFilterBar.innerHTML = pills.join('');
   }
 
+  function applyUnloadedMeta(meta) {
+    syncController.stop();
+    state.meta = null;
+    state.indexedThroughSeq = 0;
+    state.minimapLoadedForSeq = -1;
+    state.activeWakeupId = null;
+    if (el.runIdLabel) el.runIdLabel.textContent = '未打开目录';
+    if (el.sourceKindBadge) el.sourceKindBadge.textContent = '—';
+    if (el.watermarkLabel) el.watermarkLabel.textContent = 'seq —';
+    if (el.livenessBadge) {
+      el.livenessBadge.textContent = 'idle';
+      el.livenessBadge.className = 'badge badge-muted';
+    }
+    if (el.toggleLiveSync) el.toggleLiveSync.checked = false;
+    el.workspace?.classList?.add('hidden');
+    el.welcomeScreen?.classList?.remove('hidden');
+    if (el.welcomeRecentList) {
+      el.welcomeRecentList.innerHTML = buildRecentRunsHtml(meta?.recent_runs);
+    }
+  }
+
   function applyMeta(meta, { initial = false } = {}) {
-    if (!meta) return;
-    const prevSeq = state.indexedThroughSeq;
+    if (isUnloadedMeta(meta)) {
+      applyUnloadedMeta(meta);
+      return;
+    }
+    const switched =
+      initial || !state.meta || state.meta.run_id !== meta.run_id || state.meta.source_path !== meta.source_path;
+    const prevSeq = switched ? 0 : state.indexedThroughSeq;
     state.meta = meta;
     state.indexedThroughSeq = Number(meta.indexed_through_seq || 0);
+
+    el.welcomeScreen?.classList?.add('hidden');
+    el.workspace?.classList?.remove('hidden');
 
     const tz = meta.timezone || 'UTC';
     viewport.setTimezone(tz);
@@ -528,8 +591,18 @@ export async function initApp(doc = globalThis.document, deps = {}) {
     const minAt = meta.data_range?.first_at ?? meta.window?.start ?? 0;
     const maxAt = Math.max(minAt + 60, meta.data_range?.last_at ?? meta.window?.end ?? minAt + 86400);
 
-    if (initial) {
+    if (switched) {
+      state.selectedAgentId = null;
+      state.minimapLoadedForSeq = -1;
+      state.activeWakeupId = null;
+      state.collapsedAgents.clear();
+      renderer.setCollapsedAgents(state.collapsedAgents);
+      drawer.mode = 'empty';
+      drawer.wakeupPayload = null;
+      drawer.eventPayload = null;
+      drawer.render();
       renderAgentsBar(meta.agents || []);
+      onResize();
       viewport.setBounds(minAt, maxAt);
       if (maxAt - minAt > 86400) viewport.applyPreset('day', maxAt - 43200);
       else viewport.applyPreset('all');
@@ -666,6 +739,139 @@ export async function initApp(doc = globalThis.document, deps = {}) {
   });
   el.btnCloseLineage?.addEventListener?.('click', () => el.lineageDialog?.close?.());
 
+  function handleDesktopDropResult(res) {
+    el.dropOverlay?.classList?.add('hidden');
+    if (res?.cancelled) return;
+    if (res?.ok && res.meta) {
+      showError(null);
+      el.sourceDialog?.close?.();
+      applyMeta(res.meta, { initial: true });
+    } else if (res?.error) {
+      showError(new Error(res.error));
+    }
+  }
+
+  async function openSourceByPath(rawPath) {
+    const clean = String(rawPath || '').trim();
+    if (!clean) return;
+    try {
+      const nextMeta = await fetchFns.postOpenSource({ path: clean });
+      showError(null);
+      el.sourceDialog?.close?.();
+      applyMeta(nextMeta, { initial: true });
+    } catch (err) {
+      if (err?.code !== 'ABORTED') showError(err);
+    }
+  }
+
+  async function openSourcePickerDialog() {
+    if (el.dialogRecentList) el.dialogRecentList.innerHTML = '<div class="empty-state">正在扫描近期运行...</div>';
+    el.sourceDialog?.showModal?.();
+    try {
+      const info = await fetchFns.fetchSources();
+      if (el.dialogPathInput && info?.current_path) el.dialogPathInput.value = info.current_path;
+      if (el.dialogRecentList) el.dialogRecentList.innerHTML = buildRecentRunsHtml(info?.recent_runs);
+    } catch (err) {
+      if (err?.code !== 'ABORTED' && el.dialogRecentList) {
+        el.dialogRecentList.innerHTML = `<div class="error-banner">${escapeHtml(err.message)}</div>`;
+      }
+    }
+  }
+
+  async function triggerPickOrDialog() {
+    const pickFn = globalThis.window?.pywebview?.api?.pick_folder;
+    if (typeof pickFn === 'function') {
+      try {
+        handleDesktopDropResult(await pickFn());
+      } catch (err) {
+        showError(err);
+      }
+      return;
+    }
+    await openSourcePickerDialog();
+  }
+
+  el.btnOpenSource?.addEventListener?.('click', triggerPickOrDialog);
+  el.btnWelcomePick?.addEventListener?.('click', triggerPickOrDialog);
+  el.btnCloseSource?.addEventListener?.('click', () => el.sourceDialog?.close?.());
+  el.welcomePathForm?.addEventListener?.('submit', (ev) => {
+    ev.preventDefault?.();
+    openSourceByPath(el.welcomePathInput?.value);
+  });
+  el.dialogPathForm?.addEventListener?.('submit', (ev) => {
+    ev.preventDefault?.();
+    openSourceByPath(el.dialogPathInput?.value);
+  });
+  for (const listEl of [el.welcomeRecentList, el.dialogRecentList]) {
+    listEl?.addEventListener?.('click', (ev) => {
+      const btn = ev.target?.closest?.('[data-source-path]');
+      if (btn?.dataset?.sourcePath) openSourceByPath(btn.dataset.sourcePath);
+    });
+  }
+
+  let dragDepth = 0;
+  const hasFilePayload = (ev) => {
+    const types = ev?.dataTransfer?.types;
+    return !types || Array.from(types).includes('Files');
+  };
+  const onDragEnter = (ev) => {
+    if (!hasFilePayload(ev)) return;
+    ev.preventDefault?.();
+    dragDepth += 1;
+    el.dropOverlay?.classList?.remove('hidden');
+  };
+  const onDragOver = (ev) => {
+    if (!hasFilePayload(ev)) return;
+    ev.preventDefault?.();
+    if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'copy';
+  };
+  const onDragLeave = (ev) => {
+    if (!hasFilePayload(ev)) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) el.dropOverlay?.classList?.add('hidden');
+  };
+  const onDrop = (ev) => {
+    dragDepth = 0;
+    el.dropOverlay?.classList?.add('hidden');
+    if (!hasFilePayload(ev)) return;
+    ev.preventDefault?.();
+    const pyApi = globalThis.window?.pywebview?.api;
+    if (!pyApi) {
+      showError(new Error('External browser hides local paths; use tools\\run_viewer.cmd desktop window for drag-and-drop or select below.'));
+      openSourcePickerDialog();
+      return;
+    }
+    const entry = ev.dataTransfer?.items?.[0]?.webkitGetAsEntry?.();
+    const postWithObjects = globalThis.window?.chrome?.webview?.postMessageWithAdditionalObjects;
+    if (entry?.isDirectory && typeof entry.getFile === 'function' && typeof postWithObjects === 'function') {
+      entry.getFile(
+        'manifest.json',
+        { create: false },
+        (fileEntry) => {
+          fileEntry.file(
+            async (manifestFile) => {
+              try {
+                postWithObjects('FilesDropped', [manifestFile]);
+                handleDesktopDropResult(await pyApi.consume_dropped_probe());
+              } catch (err) {
+                showError(err);
+              }
+            },
+            () => showError(new Error(`Unable to read manifest.json inside dropped folder: ${entry.name}`)),
+          );
+        },
+        () => showError(new Error(`Dropped folder does not contain manifest.json: ${entry.name}`)),
+      );
+    }
+  };
+  doc.addEventListener?.('dragenter', onDragEnter);
+  doc.addEventListener?.('dragover', onDragOver);
+  doc.addEventListener?.('dragleave', onDragLeave);
+  doc.addEventListener?.('drop', onDrop);
+  if (typeof globalThis.window !== 'undefined') {
+    globalThis.window.__worldmockOnDesktopDrop = handleDesktopDropResult;
+  }
+
   const onKeyDown = (ev) => {
     if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
     const tag = ev.target?.tagName?.toUpperCase?.();
@@ -706,12 +912,19 @@ export async function initApp(doc = globalThis.document, deps = {}) {
     switchTab,
     applyMeta,
     refreshActiveTab,
+    openSourceByPath,
+    triggerPickOrDialog,
     destroy: () => {
       syncController.stop();
       renderer.destroy?.();
       doc.removeEventListener?.('keydown', onKeyDown);
+      doc.removeEventListener?.('dragenter', onDragEnter);
+      doc.removeEventListener?.('dragover', onDragOver);
+      doc.removeEventListener?.('dragleave', onDragLeave);
+      doc.removeEventListener?.('drop', onDrop);
       if (typeof globalThis.window !== 'undefined') {
         globalThis.window.removeEventListener?.('resize', onResize);
+        delete globalThis.window.__worldmockOnDesktopDrop;
       }
     },
   };

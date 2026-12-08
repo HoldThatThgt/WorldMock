@@ -638,3 +638,111 @@ test('app.js loads cleanly in Node and implements serial 2500ms live sync and ju
 
   app.destroy();
 });
+
+test('app.js supports unloaded welcome screen, pywebview pick_folder, and folder drag-and-drop', async () => {
+  const unloadedMeta = {
+    loaded: false,
+    run_id: null,
+    source_kind: null,
+    recent_runs: [
+      { path: 'D:/runs/alpha', name: 'alpha', run_id: 'alpha-run', source_kind: 'run' },
+    ],
+  };
+  const loadedAlpha = {
+    loaded: true,
+    run_id: 'alpha-run', source_kind: 'run', source_path: 'D:/runs/alpha', timezone: 'Asia/Shanghai',
+    window: { start: 1767571200, end: 1767657600 },
+    data_range: { first_at: 1767571200, last_at: 1767574800 },
+    indexed_through_seq: 5, total_events: 5, experiment_completed: false,
+    agents: [{ agent_id: 1, name: '林晚', color: '#58a6ff' }],
+    lineage: [], liveness: { liveness: 'stopped' },
+    catalog: { missing_assets: [], ready: true }, input_warnings: { status: 'ok', items: [] },
+    event_type_counts: {},
+  };
+  const loadedBeta = { ...loadedAlpha, run_id: 'beta-run', source_path: 'D:/runs/beta' };
+
+  const postedOpens = [];
+  const { documentMock, windowMock, byId } = installMockBrowser(async (url, init) => {
+    const target = String(url);
+    if (target.includes('/api/meta')) return { ok: true, status: 200, async json() { return unloadedMeta; } };
+    if (target.includes('/api/open-source')) {
+      const body = JSON.parse(init.body);
+      postedOpens.push(body.path);
+      return { ok: true, status: 200, async json() { return loadedAlpha; } };
+    }
+    return {
+      ok: true, status: 200,
+      async json() {
+        return { lod: 'meso', start: 1767571200, end: 1767657600, tracks: [], agents: [], items: [], total: 0,
+          summary: { current_balances: [] }, daily_model_usage: [], rejection_leaderboard: [], activity_breakdown: [],
+          digests: { year: [], month: [], day: [] }, day_plans: [], errands: [], episodes: [], memory_md: [],
+          ledger: [], orders: [], diet_palate: [] };
+      },
+    };
+  });
+
+  const additionalMessages = [];
+  windowMock.chrome = {
+    webview: {
+      postMessageWithAdditionalObjects(tag, list) {
+        additionalMessages.push([tag, list]);
+      },
+    },
+  };
+  windowMock.pywebview = {
+    api: {
+      async pick_folder() { return { ok: true, cancelled: false, meta: loadedBeta }; },
+      async consume_dropped_probe() { return { ok: true, meta: loadedBeta }; },
+    },
+  };
+
+  const appMod = await import(modUrl('app.js'));
+  const app = await appMod.initApp(documentMock);
+  assert.equal(byId.get('workspace').classList.contains('hidden'), true);
+  assert.equal(byId.get('welcome-screen').classList.contains('hidden'), false);
+  assert.match(byId.get('welcome-recent-list').innerHTML, /alpha-run/);
+
+  // 点击近期运行卡片发起 /api/open-source 并进入主工作台。
+  byId.get('welcome-recent-list').dispatchEvent({
+    type: 'click',
+    target: { closest: () => ({ dataset: { sourcePath: 'D:/runs/alpha' } }) },
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(postedOpens, ['D:/runs/alpha']);
+  assert.equal(app.state.meta.run_id, 'alpha-run');
+  assert.equal(byId.get('welcome-screen').classList.contains('hidden'), true);
+
+  // 点击选择文件夹调用桌面原生 pick_folder。
+  await byId.get('btn-open-source').click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(app.state.meta.run_id, 'beta-run');
+
+  // 拖放目录触发 dropOverlay，经 webkitGetAsEntry 回传 manifest.json 探测文件到桌面桥接。
+  documentMock.dispatchEvent({ type: 'dragenter', dataTransfer: { types: ['Files'] }, preventDefault() {} });
+  assert.equal(byId.get('drop-overlay').classList.contains('hidden'), false);
+  const fakeManifest = { name: 'manifest.json' };
+  documentMock.dispatchEvent({
+    type: 'drop',
+    preventDefault() {},
+    dataTransfer: {
+      types: ['Files'],
+      items: [{
+        webkitGetAsEntry: () => ({
+          isDirectory: true,
+          name: 'dropped-run',
+          getFile(name, _opts, okCb) {
+            assert.equal(name, 'manifest.json');
+            okCb({ file(cb) { cb(fakeManifest); } });
+          },
+        }),
+      }],
+    },
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(byId.get('drop-overlay').classList.contains('hidden'), true);
+  assert.equal(additionalMessages.length, 1);
+  assert.equal(additionalMessages[0][0], 'FilesDropped');
+
+  app.destroy();
+  assert.equal(windowMock.__worldmockOnDesktopDrop, undefined);
+});

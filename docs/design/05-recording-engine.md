@@ -19,7 +19,7 @@ flowchart LR
     Export --> Evaluation["行为评估"]
 ```
 
-运行查看器（`python -m tools.run_viewer <目录>`）直连运行目录（含运行中模拟，无需预先导出）或导出目录，对源目录严格零写入，将观察索引建在目录外缓存并按需水合冻结的目录素材与原始事件正文，见「显示写法与检查工具」。
+运行查看器（`python -m tools.run_viewer [<目录>]`，或 Windows 下直接双击 `tools\run_viewer.cmd`）直连运行目录（含运行中模拟，无需预先导出）或导出目录，支持拖放或选定目录切换、对源目录严格零写入、将观察索引建在目录外缓存并按需水合冻结的目录素材与原始事件正文，见「显示写法与检查工具」。
 
 运行库只有一个写入者，就是运行进程里的生活引擎：引擎的全部公共方法同步执行；多人物并发推理期间仅在各自的私有内存沙盒（`AgentSandbox`）内收集草稿，退出并发段后由 `RunHost` 交还 `LifeEngine.commit_barrier`（`BarrierMerger`）在单次事务中按 `agent_id` 升序写库（见[运行装配与决策循环](10-runtime.md)「时钟屏障与并发唤醒循环」），不引入并发写锁或 WAL 假设。写入分两种，每次都是一个 SQLite 事务。
 
@@ -413,21 +413,22 @@ Python 一侧取不到名称时：`render_day.py` 的命令行不写出时间线
 
 ### 运行查看器
 
-本地只读运行查看器由 `python -m tools.run_viewer <目录> [--host 127.0.0.1] [--port 0] [--no-browser] [--cache-dir <路径>]` 提供。服务端仅使用 Python 标准库（`http.server.ThreadingHTTPServer`、`sqlite3`、`json` 等）并单向调用 `worldmock` 只读公开接口（绝不被 `src/worldmock/` 反向导入），前端 `tools/run_viewer/static/` 采用零构建原生 ES Module 与 Canvas 2D（无外部 CDN 请求、无说明性 `.hint` 横幅）。查看器不做导出认证，可直连**运行目录**（包括正在运行中的模拟，无需先执行 `worldmock export`）或**导出目录**，对源目录坚持严格零写入。
+本地只读运行查看器由 `python -m tools.run_viewer [<目录>] [--host 127.0.0.1] [--port 0] [--browser | --no-browser] [--cache-dir <路径>]` 提供（Windows 亦可直接双击 `tools\run_viewer.cmd` 或把目录拖到该脚本图标上启动）。HTTP 服务端、数据源适配与目录外观察索引仅使用 Python 标准库（`http.server.ThreadingHTTPServer`、`sqlite3`、`json` 等）并单向调用 `worldmock` 只读公开接口（绝不被 `src/worldmock/` 反向导入）；默认桌面窗口外壳（`tools/run_viewer/desktop.py`）通过开发依赖 `pywebview` 承载同一套零构建原生 ES Module 与 Canvas 2D 前端（无外部 CDN 请求、无说明性 `.hint` 横幅），传 `--browser` 时改用系统默认浏览器打开，传 `--no-browser` 时仅运行无头回环 HTTP 服务。查看器不做导出认证，支持无初始目录启动欢迎页、将运行目录或导出目录（或目录内 `manifest.json` 等文件）直接拖入窗口获取真实磁盘路径加载（或系统原生选目录框 / `.work/runs/` 本地运行发现），可直连**运行目录**（包括正在运行中的模拟，无需先执行 `worldmock export`）或**导出目录**，切换与运行全程对源目录坚持严格零写入。
 
 ```mermaid
 flowchart LR
-    Target["目标目录（运行目录或导出目录，严格只读）"] --> Sources["sources.py：数据源适配与按需水合"]
+    Target["目标目录（可空启动，支持拖放或选定运行目录/导出目录，严格只读）"] --> Sources["sources.py + workspace.py：目录归一、最近运行发现与热切换"]
     Sources --> Indexer["indexer.py：目录外增量观察索引（.work/viewer-cache）"]
     Wording["wording_adapter.py + display_wording.py"] --> Indexer
     Wording --> Queries["queries_timeline / wakeup_inspector / queries_domain"]
     Cont["continuous_use.py：连续使用聚合"] --> Indexer
     Indexer --> Queries
-    Queries --> Server["server.py：127.0.0.1 ThreadingHTTPServer"]
-    Server --> UI["static/*.js：共享 TimeViewport 与右侧唤醒检查抽屉"]
+    Queries --> Server["server.py：127.0.0.1 ThreadingHTTPServer + POST /api/open-source"]
+    Server --> Desktop["desktop.py：pywebview 独立窗口 / 系统浏览器"]
+    Desktop --> UI["static/*.js：欢迎拖放页 · 共享 TimeViewport · 右侧唤醒检查抽屉"]
 ```
 
-- **数据源识别与运行活性**：`detect_source` 优先识别导出目录（存在 `manifest.json` 且顶层含 `frozen_run_manifest` 字典及 `artifacts.events.path`），其次识别运行目录（存在含 `agent_ids` 与 `window` 的 `manifest.json` 及 `footprints.sqlite`）。运行身份 `run_id` 与运行时区 `window.timezone` 取自运行清单，工作区 `MEMORY.md` 直接读取运行目录 `agents/agent_<编号>/MEMORY.md`；当打开运行目录时复用 `worldmock.runtime.monitoring.status`（`read_status`、`event_type_counts`）报告 `liveness`（`running`、`waiting_for_model`、`stale`、`stopped` 或 `null`），仅在活性为 `running` 或 `waiting_for_model` 时前端默认开启每 `2500 ms` 一次串行 `GET /api/meta?sync=1` 实时盯盘刷新。
+- **数据源识别与运行活性**：`detect_source` 优先识别导出目录（存在 `manifest.json` 且顶层含 `frozen_run_manifest` 字典及 `artifacts.events.path`），其次识别运行目录（存在含 `agent_ids` 与 `window` 的 `manifest.json` 及 `footprints.sqlite`）。无初始目录启动时 `GET /api/meta` 返回 `{"loaded": false, "run_id": null, "source_kind": null, "recent_runs": [...]}`；`GET /api/sources` 返回当前路径与 `.work/runs/` 下按 `manifest.json` 更新时间倒序发现的运行列表；仅限本机回环客户端（`127.0.0.1` / `::1`）调用 `POST /api/open-source` 或桌面桥接 `open_path` / `pick_folder` 切换源（若传入目录内文件路径则自动归一到其所属父目录，切换失败时保留原加载源不变）。运行身份 `run_id` 与运行时区 `window.timezone` 取自运行清单，工作区 `MEMORY.md` 直接读取运行目录 `agents/agent_<编号>/MEMORY.md`；当打开运行目录时复用 `worldmock.runtime.monitoring.status`（`read_status`、`event_type_counts`）报告 `liveness`（`running`、`waiting_for_model`、`stale`、`stopped` 或 `null`），仅在活性为 `running` 或 `waiting_for_model` 时前端默认开启每 `2500 ms` 一次串行 `GET /api/meta?sync=1` 实时盯盘刷新。
 - **目录外缓存与严格零写入**：全部派生观察索引保存在源目录之外（默认仓库根或当前工作目录下的 `.work/viewer-cache/<run_id>-<source_kind>-<path_sha256_12>.sqlite`，支持 `--cache-dir` 覆盖且严禁置于 `target_dir` 内部或等于 `target_dir`）。打开运行目录的 SQLite 连接一律使用 `?mode=ro` URI 并执行 `PRAGMA query_only=ON;`，读 JSONL、清单、`MEMORY.md` 与 `assets/<sha256>` 仅用只读句柄，绝不在目标目录创建锁文件、WAL 或 `-shm` 副产物。
 - **原子前缀指纹核对与增量分页同步**：每次打开与同步先探测源头 `(first_event_id, check_event_id, latest_seq)`：若缓存缺失、`meta_state` 缺失、或缓存记录的 `(run_id, source_kind, first_event_id, indexed_through_seq, indexed_event_id)` 五元组与源头不符（如覆盖重跑、分支回退或空库截断），立即关闭并删除旧缓存及同前缀 `-wal`/`-shm` 并从 `event_seq = 1` 重建。同步期间严格沿用 `EVENT_PAGE_SIZE = 256` 分页：运行目录每页读完即在 `finally` 关闭只读连接，页间不持读锁以避免与运行宿主 `120` 秒写事务争锁；导出目录则由 `meta_state.source_byte_cursor` 记录续扫偏移，从 `events.jsonl` 按换行增量读取（遇末尾半行即停），持久化精确 `(byte_offset, byte_length)` 与 `balance_accumulators_json`（保证增量同步后的每笔 `balance_after_fen` 连续准确）。
 - **观察分件与按需正文水合**：`observation` 的七张`观察分件`大表与完整 `model_request`/`model_response` 正文绝不复制进观察索引，索引建库阶段仅提取 `balance_fen`、`location_id`、`body.values.*` 与 `active_activities` 等标量字段。只有在右侧抽屉穿透单次`唤醒`或单条事件原文（`GET /api/wakeup/{wakeup_id}`、`GET /api/event/{seq}`）时，`read_raw_event` 才从运行目录按需开启只读连接调用 `rehydrate_observation` 解码`观察分件`，或从导出目录 `events.jsonl` 按 `(byte_offset, byte_length)` 单次寻址读取原行。

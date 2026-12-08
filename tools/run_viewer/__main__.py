@@ -1,55 +1,55 @@
-"""@brief python -m tools.run_viewer 命令行入口与本地回环服务生命周期管理。"""
+"""@brief python -m tools.run_viewer 命令行入口、桌面窗口外壳与本地回环服务生命周期管理。"""
 
 from __future__ import annotations
 
 import argparse
 import logging
 import signal
+import sys
 import threading
 import webbrowser
 from collections.abc import Sequence
 from pathlib import Path
 
-from tools.run_viewer import indexer, server as server_mod, sources
-from tools.run_viewer.models import CacheLayout, ViewerBadRequestError, ViewerError
+from tools.run_viewer import desktop, server as server_mod, workspace
+from tools.run_viewer.models import CacheLayout, ViewerError
 
 #: 允许静默绑定的本机回环主机名集合。
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+#: 保持既有模块导入契约的目录外缓存解析函数别名。
+resolve_cache_dir = workspace.resolve_cache_dir
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
-    """@brief 解析运行查看器命令行参数。"""
+    """@brief 解析运行查看器命令行参数，支持空启动迎新页、桌面窗口与浏览器模式。"""
     parser = argparse.ArgumentParser(
         prog="python -m tools.run_viewer",
         description="Read-only local viewer for WorldMock run and export directories.",
     )
-    parser.add_argument("target_dir", help="Path to a WorldMock run directory or export directory.")
+    parser.add_argument(
+        "target_dir",
+        nargs="?",
+        default=None,
+        help="Optional path to a WorldMock run directory or export directory.",
+    )
     parser.add_argument("--host", default="127.0.0.1", help="Host address to bind (default: 127.0.0.1).")
     parser.add_argument("--port", type=int, default=0, help="Port to bind (default: 0 for OS-assigned).")
-    parser.add_argument("--no-browser", action="store_true", help="Do not open a web browser automatically.")
+    mode_group = parser.add_mutually_exclusive_group()
+    mode_group.add_argument("--browser", action="store_true", help="Open in external web browser instead of desktop.")
+    mode_group.add_argument("--no-browser", action="store_true", help="Serve headless HTTP without opening any window.")
     parser.add_argument("--cache-dir", default=None, help="Out-of-tree SQLite cache directory.")
     return parser.parse_args(list(argv) if argv is not None else None)
 
 
-def resolve_cache_dir(target_dir: Path, cache_dir: str | None = None) -> Path:
-    """@brief 解析并校验目录外观察索引缓存根目录，严禁位于目标目录内部或与之重合。"""
-    resolved_target = Path(target_dir).resolve()
-    if cache_dir is not None:
-        raw_cache = Path(cache_dir)
+def _configure_logging() -> None:
+    """@brief 配置日志处理器；在 pythonw.exe 无控制台环境下安全回退至空处理器。"""
+    root_logger = logging.getLogger()
+    if root_logger.handlers:
+        return
+    if sys.stderr is not None:
+        logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     else:
-        repo_root = Path(__file__).resolve().parents[2]
-        base = repo_root if (repo_root / "pyproject.toml").is_file() else Path.cwd()
-        raw_cache = base / ".work" / "viewer-cache"
-    resolved_cache = raw_cache.resolve()
-    if resolved_cache == resolved_target or resolved_cache.is_relative_to(resolved_target):
-        logging.error(
-            "Cache directory %s must not be inside or equal to target directory %s",
-            resolved_cache,
-            resolved_target,
-        )
-        raise ViewerBadRequestError("Cache directory must not be inside or equal to target directory")
-    resolved_cache.mkdir(parents=True, exist_ok=True)
-    return resolved_cache
+        root_logger.addHandler(logging.NullHandler())
 
 
 def _install_signal_handlers(http_server: server_mod.ThreadingHTTPServer) -> None:
@@ -66,16 +66,40 @@ def _install_signal_handlers(http_server: server_mod.ThreadingHTTPServer) -> Non
         logging.error("Failed to register SIGTERM handler: %s", error)
 
 
-def _serve_until_stopped(
-    http_server: server_mod.ThreadingHTTPServer,
-    layout: CacheLayout,
-    no_browser: bool,
-) -> None:
-    """@brief 输出单行就绪信息、按需打开浏览器并阻塞至收到中断信号。"""
-    host, port = http_server.server_address[:2]
-    url = f"http://{host}:{port}/"
-    print(f"WorldMock run viewer listening on {url} (cache: {layout.cache_path})", flush=True)
-    if not no_browser:
+def _prepare_startup(args: argparse.Namespace) -> tuple[CacheLayout | None, Path]:
+    """@brief 解析目录外缓存路径并在指定初始目录时构建数据源句柄。"""
+    if args.host not in _LOOPBACK_HOSTS:
+        logging.warning("Binding viewer server to non-loopback host: %s", args.host)
+    if args.target_dir is None:
+        return None, resolve_cache_dir(None, args.cache_dir)
+    layout = workspace.prepare_layout(args.target_dir, args.cache_dir)
+    return layout, layout.cache_path
+
+
+def _emit_ready_line(url: str, cache_label: Path) -> None:
+    """@brief 有标准输出控制台时打印单行就绪地址，供自动化检测与终端复制。"""
+    if sys.stdout is not None:
+        print(f"WorldMock run viewer listening on {url} (cache: {cache_label})", flush=True)
+
+
+def _serve_desktop(http_server: server_mod.ThreadingHTTPServer, url: str) -> None:
+    """@brief 在后台线程运行回环 HTTP 服务并于前台运行 pywebview 桌面窗口。"""
+    state: server_mod.ViewerState = http_server.viewer_state  # type: ignore[attr-defined]
+    server_thread = threading.Thread(target=http_server.serve_forever, daemon=True)
+    server_thread.start()
+    try:
+        desktop.run_desktop_window(url, state)
+    finally:
+        try:
+            http_server.shutdown()
+        except Exception as error:
+            logging.error("Failed to stop background HTTP server cleanly: %s", error)
+        server_thread.join(timeout=5)
+
+
+def _serve_headless_or_browser(http_server: server_mod.ThreadingHTTPServer, url: str, open_browser: bool) -> None:
+    """@brief 按需拉起系统外部浏览器并阻塞运行至收到中断信号。"""
+    if open_browser:
         try:
             webbrowser.open(url)
         except Exception as error:
@@ -87,36 +111,27 @@ def _serve_until_stopped(
         logging.error("Keyboard interrupt received; stopping viewer server.")
 
 
-def _prepare_layout(args: argparse.Namespace) -> CacheLayout:
-    """@brief 校验目标目录、解析目录外缓存路径并检测只读数据源身份。"""
-    target_dir = Path(args.target_dir).resolve()
-    if not target_dir.is_dir():
-        logging.error("Target path is not an existing directory: %s", target_dir)
-        raise ViewerBadRequestError(f"Target directory does not exist: {target_dir}")
-    if args.host not in _LOOPBACK_HOSTS:
-        logging.warning("Binding viewer server to non-loopback host: %s", args.host)
-    cache_root = resolve_cache_dir(target_dir, args.cache_dir)
-    identity = sources.detect_source(target_dir)
-    cache_path = indexer.build_cache_path(identity, cache_root)
-    return CacheLayout(cache_path=cache_path, identity=identity)
-
-
 def main(argv: Sequence[str] | None = None) -> int:
-    """@brief 启动本地只读运行查看器 HTTP 服务并在退出时释放全部句柄。"""
-    if not logging.getLogger().handlers:
-        logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
+    """@brief 启动本地只读运行查看器并在退出时释放全部句柄。"""
+    _configure_logging()
     args = parse_args(argv)
     try:
-        layout = _prepare_layout(args)
-        http_server = server_mod.create_server(layout, host=args.host, port=args.port)
+        layout, cache_label = _prepare_startup(args)
+        http_server = server_mod.create_server(layout, host=args.host, port=args.port, cache_dir=args.cache_dir)
     except (ViewerError, OSError) as error:
         logging.error("Failed to start run viewer: %s", error)
         return 1
     except Exception:
         logging.exception("Unexpected error starting run viewer")
         return 1
+    host, port = http_server.server_address[:2]
+    url = f"http://{host}:{port}/"
+    _emit_ready_line(url, cache_label)
     try:
-        _serve_until_stopped(http_server, layout, args.no_browser)
+        if args.no_browser or args.browser:
+            _serve_headless_or_browser(http_server, url, args.browser)
+        else:
+            _serve_desktop(http_server, url)
     finally:
         http_server.server_close()
     return 0

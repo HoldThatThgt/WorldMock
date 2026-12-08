@@ -384,3 +384,52 @@ def test_thirty_day_multi_agent_scale_stress(tmp_path):
     t_wake = time.monotonic()
     w_mid = inspect_wakeup(layout, catalog, "w-1-14-96", include_full=False)
     assert time.monotonic() - t_wake < 2.0 and w_mid["wakeup"]["wakeup_id"] == "w-1-14-96"
+
+
+def test_empty_cli_startup_and_hot_source_switch_zero_write(engine_factory, tmp_path):
+    """@brief 不带目录启动无头服务后热切换真实运行与导出目录，全程对两份源目录零写入。"""
+    engine, _ = recorded_engine(engine_factory)
+    run_dir = engine.context.store.run_dir
+    export_dir = tmp_path / "certified_export"
+    export_completed(engine, export_dir)
+    expected_seq = engine.context.store.last_event_seq
+    engine.close()
+
+    run_before = _snapshot_tree(run_dir)
+    export_before = _snapshot_tree(export_dir)
+    cache_dir = tmp_path / "outside_switch_cache"
+
+    cmd = [sys.executable, "-m", "tools.run_viewer", "--no-browser", "--cache-dir", str(cache_dir)]
+    proc = subprocess.Popen(
+        cmd, cwd=ROOT, env=_viewer_env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8"
+    )
+    assert proc.stdout is not None
+    deadline = time.monotonic() + 20.0
+    base = None
+    while time.monotonic() < deadline:
+        line = proc.stdout.readline()
+        if not line:
+            if proc.poll() is not None:
+                break
+            continue
+        match = _READY_RE.match(line.strip())
+        if match:
+            base = match.group(1).rstrip("/")
+            break
+    assert base is not None, "Empty viewer CLI did not emit ready line"
+    try:
+        st, empty_meta = _http_json(f"{base}/api/meta")
+        assert st == 200 and empty_meta["loaded"] is False and empty_meta["run_id"] is None
+
+        st, sw_run = _http_json(f"{base}/api/open-source", method="POST", body={"path": str(run_dir)})
+        assert st == 200 and sw_run["loaded"] is True and sw_run["source_kind"] == "run"
+        _assert_run_api_surface(base, expected_seq)
+
+        st, sw_exp = _http_json(f"{base}/api/open-source", method="POST", body={"path": str(export_dir)})
+        assert st == 200 and sw_exp["loaded"] is True and sw_exp["source_kind"] == "export"
+        assert sw_exp["indexed_through_seq"] == expected_seq
+    finally:
+        _stop_proc(proc)
+
+    assert _snapshot_tree(run_dir) == run_before
+    assert _snapshot_tree(export_dir) == export_before

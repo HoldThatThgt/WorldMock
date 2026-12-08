@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
-from tools.run_viewer import indexer, queries_domain, queries_timeline, wakeup_inspector, wording_adapter
+from tools.run_viewer import indexer, queries_domain, queries_timeline, wakeup_inspector, wording_adapter, workspace
 from tools.run_viewer.models import (
     CacheLayout,
     QueryScope,
@@ -37,14 +37,19 @@ _STATIC_MIME_TYPES: dict[str, str] = {
 _MAX_POST_BYTES = 1024 * 1024
 
 
+#: 允许切换数据源的本机回环客户端地址集合。
+_LOOPBACK_CLIENT_HOSTS = frozenset({"127.0.0.1", "::1", "::ffff:127.0.0.1"})
+
+
 @dataclass
 class ViewerState:
     """@brief 本地查看器服务实例共享的只读状态上下文。"""
 
-    layout: CacheLayout         # 目录外缓存布局与源身份
-    catalog: ViewerCatalog      # 容错冻结显示目录映射
-    sync_lock: threading.Lock   # 增量索引同步互斥锁
-    static_dir: Path            # 静态前端资源根目录
+    layout: CacheLayout | None     # 目录外缓存布局与源身份（未打开目录时为 None）
+    catalog: ViewerCatalog | None  # 容错冻结显示目录映射（未打开目录时为 None）
+    cache_dir: str | None          # 用户指定的目录外缓存根目录
+    sync_lock: threading.Lock      # 增量索引同步与源切换互斥锁
+    static_dir: Path               # 静态前端资源根目录
 
 
 class _ViewerHTTPServer(ThreadingHTTPServer):
@@ -138,41 +143,86 @@ def _resolve_static_file(static_dir: Path, rel_path: str) -> Path:
     return target
 
 
+def _require_loaded(state: ViewerState) -> tuple[CacheLayout, ViewerCatalog]:
+    """@brief 校验查看器已加载有效运行或导出目录，否则记录英文日志并抛出 400 异常。"""
+    with state.sync_lock:
+        layout = state.layout
+        catalog = state.catalog
+    if layout is None or catalog is None:
+        logging.error("Requested data endpoint while no run or export directory is loaded")
+        raise ViewerBadRequestError("No run or export directory is currently loaded")
+    return layout, catalog
+
+
+def _require_loopback_client(client_host: str) -> None:
+    """@brief 校验请求方是否为本机回环地址，防止跨机触发本地目录切换。"""
+    if client_host not in _LOOPBACK_CLIENT_HOSTS:
+        logging.error("Forbidden non-loopback open-source request from %s", client_host)
+        raise ViewerForbiddenError("Source switching is restricted to loopback clients")
+
+
+def _handle_meta(state: ViewerState, query: dict[str, list[str]]) -> dict[str, Any]:
+    """@brief 返回已加载源元信息（可选增量同步）或未加载态的近期运行列表。"""
+    sync = query.get("sync") == ["1"]
+    with state.sync_lock:
+        if state.layout is None or state.catalog is None:
+            return {
+                "loaded": False,
+                "run_id": None,
+                "source_kind": None,
+                "recent_runs": workspace.discover_recent_sources(),
+            }
+        return {**queries_domain.query_meta(state.layout, state.catalog, sync=sync), "loaded": True}
+
+
+def _handle_sources(state: ViewerState) -> dict[str, Any]:
+    """@brief 返回当前源加载状态、当前目录路径与近期可打开运行清单。"""
+    with state.sync_lock:
+        layout = state.layout
+    return {
+        "loaded": layout is not None,
+        "current_path": str(layout.identity.root) if layout is not None else None,
+        "recent_runs": workspace.discover_recent_sources(),
+    }
+
+
 def _dispatch_get_api(state: ViewerState, path: str, query: dict[str, list[str]]) -> dict[str, Any]:
     """@brief 分发所有只读 GET /api/* 路由请求。"""
     if path == "/api/meta":
-        sync = query.get("sync") == ["1"]
-        with state.sync_lock:
-            return queries_domain.query_meta(state.layout, state.catalog, sync=sync)
+        return _handle_meta(state, query)
+    if path == "/api/sources":
+        return _handle_sources(state)
+    layout, _ = _require_loaded(state)
     if path == "/api/overview":
-        return queries_domain.query_overview(state.layout, _parse_scope(query))
+        return queries_domain.query_overview(layout, _parse_scope(query))
     if path == "/api/timeline":
         include_minimap = query.get("include_minimap") == ["1"]
-        return queries_timeline.query_timeline(state.layout, _parse_scope(query, True), include_minimap)
+        return queries_timeline.query_timeline(layout, _parse_scope(query, True), include_minimap)
     if path == "/api/series":
-        return queries_timeline.query_series(state.layout, _parse_scope(query, True))
+        return queries_timeline.query_series(layout, _parse_scope(query, True))
     if path == "/api/wakeups":
         cursor = _parse_optional_int(query, "cursor") or 0
         limit = _parse_optional_int(query, "limit") or 100
         only_anom = query.get("only_anomalies") == ["1"]
-        return wakeup_inspector.query_wakeups(state.layout, _parse_scope(query), only_anom, cursor, limit)
+        return wakeup_inspector.query_wakeups(layout, _parse_scope(query), only_anom, cursor, limit)
     return _dispatch_get_api_detail(state, path, query)
 
 
 def _dispatch_get_api_detail(state: ViewerState, path: str, query: dict[str, list[str]]) -> dict[str, Any]:
     """@brief 分发唤醒穿透、记忆、消费与事件明细等 GET /api/* 路由。"""
+    layout, catalog = _require_loaded(state)
     if path.startswith("/api/wakeup/"):
         wid = unquote(path[len("/api/wakeup/"):]).strip()
         if not wid:
             logging.error("Empty wakeup_id in request path: %s", path)
             raise ViewerBadRequestError("Missing wakeup_id in path")
-        return wakeup_inspector.inspect_wakeup(state.layout, state.catalog, wid, query.get("include_full") == ["1"])
+        return wakeup_inspector.inspect_wakeup(layout, catalog, wid, query.get("include_full") == ["1"])
     if path == "/api/memories":
-        return queries_domain.query_memories(state.layout, _parse_scope(query))
+        return queries_domain.query_memories(layout, _parse_scope(query))
     if path == "/api/commerce":
         cursor = _parse_optional_int(query, "cursor") or 0
         limit = _parse_optional_int(query, "limit") or 100
-        return queries_domain.query_commerce(state.layout, _parse_scope(query), cursor, limit)
+        return queries_domain.query_commerce(layout, _parse_scope(query), cursor, limit)
     if path == "/api/events":
         filters = {
             "types": query.get("types", [""])[0],
@@ -180,13 +230,13 @@ def _dispatch_get_api_detail(state: ViewerState, path: str, query: dict[str, lis
             "cursor": _parse_optional_int(query, "cursor") or 0,
             "limit": _parse_optional_int(query, "limit") or 100,
         }
-        return queries_domain.query_events(state.layout, _parse_scope(query), filters)
+        return queries_domain.query_events(layout, _parse_scope(query), filters)
     if path.startswith("/api/event/"):
         raw_seq = unquote(path[len("/api/event/"):]).strip()
         if not raw_seq or not raw_seq.isascii() or not raw_seq.isdigit() or int(raw_seq) <= 0:
             logging.error("Invalid event_seq in path: %r", raw_seq)
             raise ViewerBadRequestError("Event sequence must be a positive integer")
-        return queries_domain.query_event_detail(state.layout, int(raw_seq))
+        return queries_domain.query_event_detail(layout, int(raw_seq))
     logging.error("Unknown GET endpoint requested: %s", path)
     raise ViewerNotFoundError(f"Unknown endpoint: {path}")
 
@@ -264,20 +314,30 @@ class _ViewerRequestHandler(BaseHTTPRequestHandler):
             logging.exception("Unexpected error handling GET %s", path)
             self._send_json(500, {"error": str(error), "code": "SOURCE_ERROR"})
 
+    def _dispatch_post(self, state: ViewerState, path: str, body: dict[str, Any]) -> dict[str, Any]:
+        """@brief 分发只读 SQL 审计与本机目录热切换 POST 请求。"""
+        if path == "/api/sql":
+            layout, _ = _require_loaded(state)
+            sql_text = body.get("sql")
+            target = body.get("target", "index")
+            return queries_domain.execute_readonly_sql(layout, sql_text, target=target)  # type: ignore[arg-type]
+        if path == "/api/open-source":
+            _require_loopback_client(self.client_address[0])
+            raw_path = body.get("path")
+            if not isinstance(raw_path, str) or not raw_path.strip():
+                logging.error("Missing or invalid path field in /api/open-source payload")
+                raise ViewerBadRequestError("Field 'path' must be a non-empty string")
+            return workspace.activate_source(state, raw_path)
+        logging.error("Unknown POST endpoint requested: %s", path)
+        raise ViewerNotFoundError(f"Unknown endpoint: {path}")
+
     def do_POST(self) -> None:
-        """@brief 响应只读 SQL 审计 POST /api/sql 接口。"""
+        """@brief 响应只读 SQL 审计及回环目录热切换 POST 接口。"""
         state: ViewerState = self.server.viewer_state  # type: ignore[attr-defined]
         path = urlparse(self.path).path
         try:
-            if path != "/api/sql":
-                logging.error("Unknown POST endpoint requested: %s", path)
-                raise ViewerNotFoundError(f"Unknown endpoint: {path}")
             body = self._read_json_body()
-            sql_text = body.get("sql")
-            target = body.get("target", "index")
-            result = queries_domain.execute_readonly_sql(
-                state.layout, sql_text, target=target,  # type: ignore[arg-type]
-            )
+            result = self._dispatch_post(state, path, body)
             self._send_json(200, result)
         except ViewerError as error:
             status, code = _error_status_and_code(error)
@@ -289,17 +349,21 @@ class _ViewerRequestHandler(BaseHTTPRequestHandler):
 
 
 def create_server(
-    layout: CacheLayout,
+    layout: CacheLayout | None = None,
     host: str = "127.0.0.1",
     port: int = 0,
+    cache_dir: str | None = None,
 ) -> ThreadingHTTPServer:
-    """@brief 构造并初始化本地只读查看器 ThreadingHTTPServer 实例。"""
-    catalog = wording_adapter.load_viewer_catalog(layout.identity)
-    indexer.ensure_synced(layout, catalog)
+    """@brief 构造并初始化本地只读查看器 ThreadingHTTPServer 实例，支持空源欢迎态启动。"""
+    catalog: ViewerCatalog | None = None
+    if layout is not None:
+        catalog = wording_adapter.load_viewer_catalog(layout.identity)
+        indexer.ensure_synced(layout, catalog)
     static_dir = Path(__file__).resolve().parent / "static"
     state = ViewerState(
         layout=layout,
         catalog=catalog,
+        cache_dir=cache_dir,
         sync_lock=threading.Lock(),
         static_dir=static_dir,
     )

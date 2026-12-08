@@ -38,14 +38,14 @@ _PACKAGE = _FRAMEWORK.lower() + "2"
 _RAY = "r" + "ay"
 #: Python 源码不得导入的顶层模块。
 _REMOVED_MODULES = frozenset(("custom", _PACKAGE, _RAY, "mem0", "mcp"))
-#: 依赖锁里不得再出现的包：框架本身与只为它存在的 74 个第三方包（tzdata 是 zoneinfo 在 Windows 上的时区库，作为直接依赖保留）。
+#: 依赖锁里不得再出现的包：框架本身与只为它存在的 72 个第三方包（tzdata 是 zoneinfo 在 Windows 上的时区库，作为直接依赖保留；cffi 与 pycparser 作为 pywebview Windows 桥接的传递依赖保留）。
 REMOVED_PACKAGES = frozenset((
-    _PACKAGE, "aiosqlite", "annotated-doc", "backoff", "black", "cffi", "cloudpickle", "contourpy", "cryptography",
+    _PACKAGE, "aiosqlite", "annotated-doc", "backoff", "black", "cloudpickle", "contourpy", "cryptography",
     "cycler", "duckdb", "editables", "elemental-xenon", "faiss-cpu", "fastapi", "fonttools", "geojson", "greenlet",
     "grpcio", "h2", "hatchling", "hpack", "httpx-sse", "hyperframe", "joblib", "json-repair", "kiwisolver",
     "krippendorff", "markdown-it-py", "matplotlib", "mcp", "mdurl", "mem0ai", "msgpack", "mypy-extensions",
     "narwhals", "numpy", "pandas", "pathspec", "pillow", "platformdirs", "plotly", "portalocker", "posthog",
-    "protobuf", "pycityproto", "pycparser", "pydantic-settings", "pyjwt", "pyparsing", "pyproj", "python-dateutil",
+    "protobuf", "pycityproto", "pydantic-settings", "pyjwt", "pyparsing", "pyproj", "python-dateutil",
     "python-multipart", "pytokens", "pytz", "pywin32", "qdrant-client", _RAY, "rich", "scikit-learn", "scipy",
     "shapely", "shellingham", "six", "sqlalchemy", "sqlmodel", "sse-starlette", "starlette", "stringcase",
     "threadpoolctl", "trove-classifiers", "typer", "types-protobuf", "uvicorn", "wsproto",
@@ -128,13 +128,14 @@ def test_gates_scan_the_same_production_roots():
 
 
 def test_dependency_declarations_and_locks_exclude_the_removed_framework():
-    """@brief 依赖声明恰为六个运行依赖、四个开发依赖与 setuptools；三份锁都与删除的 75 个包不相交。"""
+    """@brief 依赖声明恰为六个运行依赖、五个开发依赖与 setuptools；三份锁都与删除的 73 个包不相交。"""
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     assert project["project"]["dependencies"] == [
         "pydantic==2.12.5", "litellm==1.89.2", "networkx==3.6.1", "jsonschema==4.26.0", "requests==2.32.5",
         "tzdata==2026.4"]
     groups = project["dependency-groups"]
-    assert groups["dev"] == ["coverage==7.15.4", "pytest==9.1.1", "pytest-asyncio==1.4.0", "tomlkit==0.15.1"]
+    assert groups["dev"] == [
+        "coverage==7.15.4", "pytest==9.1.1", "pytest-asyncio==1.4.0", "pywebview==6.2.1", "tomlkit==0.15.1"]
     assert groups["build"] == ["setuptools==84.0.0"]
     assert "sources" not in project["tool"].get("uv", {})
     locked = {package["name"] for package in tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))["package"]}

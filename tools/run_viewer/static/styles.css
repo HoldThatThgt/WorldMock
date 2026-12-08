@@ -653,3 +653,100 @@ button, input, select, textarea {
   border-color: var(--accent);
   color: var(--accent);
 }
+
+.welcome-screen {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  overflow-y: auto;
+}
+
+.welcome-drop-card {
+  width: min(680px, 100%);
+  background: var(--surface);
+  border: 2px dashed var(--border-strong);
+  border-radius: 12px;
+  padding: 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.welcome-title {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text);
+  text-align: center;
+}
+
+.welcome-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.welcome-path-form {
+  flex: 1;
+  min-width: 240px;
+}
+
+.welcome-path-input {
+  flex: 1;
+  width: auto !important;
+}
+
+.recent-run-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.recent-run-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 12px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.recent-run-item:hover {
+  border-color: var(--accent);
+  background: var(--surface-3);
+}
+
+.recent-run-main {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.drop-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(13, 17, 23, 0.82);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 90;
+  pointer-events: none;
+}
+
+.drop-overlay-box {
+  border: 2px dashed var(--accent);
+  background: var(--surface);
+  color: var(--accent);
+  border-radius: 12px;
+  padding: 28px 44px;
+  font-size: 16px;
+  font-weight: 700;
+}

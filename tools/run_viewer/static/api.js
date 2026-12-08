@@ -202,3 +202,13 @@ export function fetchEventDetail(seq, options = {}) {
 export function postSql({ sql, target = 'index' }, options = {}) {
   return requestJson('/api/sql', { method: 'POST', body: { sql, target }, channel: 'sql', ...options });
 }
+
+/** @brief 查询当前数据源加载状态及近期可打开运行清单。 */
+export function fetchSources(options = {}) {
+  return requestJson('/api/sources', { channel: 'sources', ...options });
+}
+
+/** @brief 请求本机查看器服务热切换至指定运行目录或导出目录。 */
+export function postOpenSource({ path }, options = {}) {
+  return requestJson('/api/open-source', { method: 'POST', body: { path }, channel: 'open-source', ...options });
+}

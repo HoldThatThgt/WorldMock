@@ -89,7 +89,7 @@ worldmock export --run-dir runs/white-collar --output runs/white-collar/exports/
 python -m tools.run_viewer runs/white-collar
 ```
 
-`python -m tools.run_viewer <运行目录或导出目录>` 启动本地只读运行查看器，支持直接打开运行中模拟（边跑边看与实时同步）或已导出目录，对目标目录严格零写入，提供多人物分轨共享多尺度时间轴、右侧唤醒与日会话增量穿透抽屉及受控只读 SQL 审计（使用步骤见[运行配置](docs/manual/runtime.md)）。
+`python -m tools.run_viewer [<运行目录或导出目录>]`（或 Windows 下直接双击 `tools\run_viewer.cmd`）启动本地只读运行查看器桌面窗口，支持把运行目录（含边跑边看的运行中模拟）或导出目录直接拖入窗口画面切换，对目标目录严格零写入，提供多人物分轨共享多尺度时间轴、右侧唤醒与日会话增量穿透抽屉及受控只读 SQL 审计（使用步骤见[运行配置](docs/manual/runtime.md)）。
 
 `resume` 显式提供父运行、检查点和新的输出目录；`replay` 还需提供严格的干预文件，实际执行新分支。
 完整导出随后交给 LabelKit-DataSet，加工任务、训练格式和规则测试数据由该仓库定义与验收。

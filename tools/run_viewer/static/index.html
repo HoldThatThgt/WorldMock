@@ -11,6 +11,7 @@
     <header class="topbar" id="topbar">
       <div class="topbar-group topbar-identity">
         <span class="brand-mark">WorldMock</span>
+        <button type="button" id="btn-open-source" class="chip-btn" title="打开或切换运行目录/导出目录">打开目录</button>
         <button type="button" id="btn-lineage" class="chip-btn" title="查看运行身份、谱系与环境目录状态">
           <span id="run-id-label">加载中...</span>
           <span id="source-kind-badge" class="badge badge-muted">—</span>
@@ -51,6 +52,23 @@
     </header>
 
     <div id="status-banner" class="error-banner hidden" role="alert"></div>
+
+    <section id="welcome-screen" class="welcome-screen hidden" aria-label="打开运行或导出目录">
+      <div id="welcome-drop-card" class="welcome-drop-card">
+        <div class="welcome-title">拖入运行目录或导出目录</div>
+        <div class="welcome-actions">
+          <button type="button" id="btn-welcome-pick" class="preset-btn active">选择文件夹</button>
+          <form id="welcome-path-form" class="jump-form welcome-path-form">
+            <input type="text" id="welcome-path-input" class="jump-input welcome-path-input" placeholder="输入运行目录或导出目录路径" autocomplete="off">
+            <button type="submit" class="chip-btn">打开</button>
+          </form>
+        </div>
+        <div id="welcome-recent-wrap" class="welcome-recent-wrap">
+          <div class="kv-label" style="margin-bottom:6px;">本地近期运行（.work/runs）</div>
+          <div id="welcome-recent-list" class="recent-run-list"></div>
+        </div>
+      </div>
+    </section>
 
     <main class="workspace" id="workspace">
       <section class="main-stage" id="main-stage">
@@ -108,6 +126,25 @@
         </div>
       </aside>
     </main>
+
+    <div id="drop-overlay" class="drop-overlay hidden" aria-hidden="true">
+      <div class="drop-overlay-box">松开以打开运行目录或导出目录</div>
+    </div>
+
+    <dialog id="source-dialog" class="lineage-dialog">
+      <div class="dialog-header">
+        <h2>打开或切换运行 / 导出目录</h2>
+        <button type="button" id="btn-close-source" class="icon-btn">✕</button>
+      </div>
+      <div class="dialog-body">
+        <form id="dialog-path-form" class="jump-form" style="width:100%;margin-bottom:12px;">
+          <input type="text" id="dialog-path-input" class="jump-input" style="flex:1;" placeholder="输入运行目录或导出目录路径" autocomplete="off">
+          <button type="submit" class="chip-btn">打开</button>
+        </form>
+        <div class="kv-label" style="margin-bottom:6px;">本地近期运行（.work/runs）</div>
+        <div id="dialog-recent-list" class="recent-run-list"></div>
+      </div>
+    </dialog>
 
     <dialog id="lineage-dialog" class="lineage-dialog">
       <div class="dialog-header">

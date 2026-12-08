@@ -122,9 +122,14 @@ lookup_targets       {"kind": "product", "keyword": "咖啡", "limit": 10, "offs
 
 实际模型请求、事件流、活动轨迹与指标变化可在本地只读**运行查看器**中核对：
 
+- **双击打开并直接拖文件夹（推荐）**：在资源管理器中直接双击仓库内的 [tools\run_viewer.cmd](../../tools/run_viewer.cmd) 启动独立桌面窗口（也可以直接把运行目录或导出目录拖到 `run_viewer.cmd` 图标上秒开）。打开窗口后，既可以直接把**运行目录**（包括正在运行的模拟，无需先执行 `worldmock export`）或**导出目录**拖进窗口画面，也可以点击「选择文件夹」使用系统目录框，或从最近列表一键打开 `.work\runs\` 下的运行；查看途中可随时拖入其他目录或在顶栏点「打开目录」热切换。
+- **命令行启动**：
+
 ```powershell
-python -m tools.run_viewer <运行目录或导出目录> [--host 127.0.0.1] [--port 0] [--no-browser] [--cache-dir <路径>]
+python -m tools.run_viewer [<运行目录或导出目录>] [--host 127.0.0.1] [--port 0] [--browser | --no-browser] [--cache-dir <路径>]
 ```
+
+  默认启动独立桌面窗口；传 `--browser` 改为使用系统默认浏览器打开，传 `--no-browser` 仅启动无头本地服务。
 
 - **直连只读与边跑边看**：查看器可直接打开正在运行或已结束的`运行目录`（无需先执行 `worldmock export`），也可打开`导出目录`。对源目录严格零写入、不持长读锁；派生观察索引统一放在目录外缓存（默认 `.work/viewer-cache/`，可通过 `--cache-dir` 指定，但严禁位于目标目录内部）。
 - **实时同步**：打开运行中目录（`liveness` 为 `running` 或 `waiting_for_model`）时，顶栏「实时同步」开关默认开启，按固定间隔增量拉取新事件并刷新当前视口；打开已停止运行或导出目录时默认关闭轮询，仍可手动点击刷新。
