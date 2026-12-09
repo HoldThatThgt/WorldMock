@@ -19,7 +19,7 @@ from tools.run_viewer.__main__ import resolve_cache_dir
 from tools.run_viewer.indexer import _init_cache_db, build_cache_path, ensure_synced
 from tools.run_viewer.models import CacheLayout, QueryScope, ViewerBadRequestError, ViewerError, ViewerForbiddenError
 from tools.run_viewer.queries_domain import execute_readonly_sql, query_commerce, query_events
-from tools.run_viewer.queries_timeline import downsample_minmax, query_series, query_timeline
+from tools.run_viewer.queries_timeline import downsample_minmax, query_activity_stream, query_series, query_timeline
 from tools.run_viewer.server import create_server
 from tools.run_viewer.sources import detect_source
 from tools.run_viewer.wording_adapter import load_viewer_catalog
@@ -426,3 +426,168 @@ def test_sql_timeout_interrupts_heavy_recursive_query(tmp_path):
     # 确认异常拒绝类型合法
     with pytest.raises(ViewerForbiddenError):
         execute_readonly_sql(layout, "DELETE FROM event_index", target="index")
+
+
+def test_weather_labels_precomputed_continuous_use_and_schema_version_rebuild(tmp_path):
+    """@brief 验证天气规范中文标签、落表预计算连续使用合并文案以及旧结构缓存自动重建。"""
+    import sqlite3
+
+    t0 = 1767571200
+    snap_a = {
+        "activity_id": "act-cu-1",
+        "agent_id": 1,
+        "kind": "interact",
+        "location_id": "home",
+        "status": "active",
+        "data": {"action": "interact", "app_id": "bilibili", "content_id": "c-article"},
+    }
+    snap_b = {
+        "activity_id": "act-cu-2",
+        "agent_id": 1,
+        "kind": "interact",
+        "location_id": "home",
+        "status": "active",
+        "data": {"action": "interact", "app_id": "bilibili", "content_id": "c-drama-1"},
+    }
+    events = [
+        _make_event(1, t0, "environment_event", {
+            "kind": "weather", "city_id": "test-city", "local_date": "2026-01-05",
+            "condition": "light_rain", "speed_factor": 0.85, "min_temp_c": 2, "max_temp_c": 8,
+            "scheduled_id": "weather-test-city-2026-01-05",
+        }),
+        _make_event(2, t0, "environment_event", {
+            "kind": "location_entered", "session_id": "stay-1", "location_id": "home", "entry_kind": "run_start",
+        }),
+        _make_event(3, t0 + 10, "action_accepted", {"status": "in_progress", "activity": snap_a},
+                    activity_id="act-cu-1"),
+        _make_event(4, t0 + 610, "activity_progress", {
+            "interval_start": t0 + 10, "interval_end": t0 + 610,
+            "activity": {**snap_a, "status": "completed"},
+            "content": {"content_id": "c-article", "app_id": "bilibili"},
+        }, activity_id="act-cu-1"),
+        _make_event(5, t0 + 610, "action_accepted", {"status": "in_progress", "activity": snap_b},
+                    activity_id="act-cu-2"),
+        _make_event(6, t0 + 1210, "activity_progress", {
+            "interval_start": t0 + 610, "interval_end": t0 + 1210,
+            "activity": {**snap_b, "status": "completed"},
+            "content": {"content_id": "c-drama-1", "app_id": "bilibili"},
+        }, activity_id="act-cu-2"),
+    ]
+    export_dir = _write_export(tmp_path / "cu_weather_exp", events)
+    identity = detect_source(export_dir)
+    catalog = load_viewer_catalog(identity)
+    layout = CacheLayout(cache_path=build_cache_path(identity, tmp_path / "cache"), identity=identity)
+    ensure_synced(layout, catalog)
+
+    tl = query_timeline(layout, QueryScope(start=t0, end=t0 + 86400, agent_id=1, width_px=1200))
+    stay = tl["tracks"][0]["stays"][0]
+    assert stay["weather"]["condition"] == "light_rain"
+    assert stay["weather"]["label"] == "小雨"
+
+    side = tl["tracks"][0]["activities_side"]
+    assert len(side) == 2
+    assert side[0]["continuous_group_id"] is not None
+    assert side[0]["continuous_group_id"] == side[1]["continuous_group_id"]
+    assert "第 1 段，共 2 段" in side[0]["continuous_mark"]
+    assert side[0]["continuous_label"] == "使用哔哩哔哩《测试文章》《测试剧集第一集》"
+
+    # 模拟旧 schema_version 缓存，ensure_synced 必须自动删除重建。
+    conn = sqlite3.connect(str(layout.cache_path))
+    try:
+        conn.execute("UPDATE meta_state SET schema_version = 1 WHERE singleton = 1")
+        conn.commit()
+    finally:
+        conn.close()
+    rebuilt = ensure_synced(layout, catalog)
+    assert rebuilt["rebuilt"] is True and rebuilt["indexed_through_seq"] == 6
+
+
+def test_activity_stream_api_and_wakeup_severity_priority(tmp_path):
+    """@brief 验证活动流水表接口、拒绝优先于压缩的唤醒分级及活动直链 wakeup_id。"""
+    t0 = 1767571200
+    sleep_snap = {
+        "activity_id": "act-sleep", "agent_id": 1, "kind": "sleep", "location_id": "home",
+        "status": "active", "data": {"action": "sleep"},
+    }
+    buy_snap = {
+        "activity_id": "act-buy", "agent_id": 1, "kind": "purchase", "location_id": "home",
+        "status": "active", "data": {"action": "purchase", "app_id": "meituan", "order_ids": ["ord-1"]},
+    }
+    events = [
+        _make_event(1, t0, "environment_event",
+                    {"kind": "location_entered", "session_id": "s-1", "location_id": "home", "entry_kind": "run_start"}),
+        _make_event(2, t0 + 10, "decision_started",
+                    {"wakeup_id": "wk-sleep", "wake_reasons": ["session_open"]}, wakeup_id="wk-sleep"),
+        _make_event(3, t0 + 20, "action_accepted",
+                    {"status": "in_progress", "activity": sleep_snap}, wakeup_id="wk-sleep", activity_id="act-sleep"),
+        _make_event(4, t0 + 3620, "activity_progress",
+                    {"interval_start": t0 + 20, "interval_end": t0 + 3620,
+                     "activity": {**sleep_snap, "status": "completed", "started_at": t0 + 20, "ended_at": t0 + 3620}},
+                    activity_id="act-sleep"),
+        _make_event(5, t0 + 3700, "decision_started",
+                    {"wakeup_id": "wk-mixed", "wake_reasons": ["planned_end"]}, wakeup_id="wk-mixed"),
+        _make_event(6, t0 + 3705, "compaction_applied",
+                    {"compacted_through_seq": 4, "before_tokens": 9000, "after_tokens": 3000}, wakeup_id="wk-mixed"),
+        _make_event(7, t0 + 3710, "action_rejected",
+                    {"error_code": "ACTION_REQUEST_INVALID", "reason": "商品已售罄", "fix": "换一家店"},
+                    wakeup_id="wk-mixed"),
+        _make_event(8, t0 + 3720, "environment_event",
+                    {"kind": "delivery_arrival",
+                     "orders": [{"order_id": "ord-1", "agent_id": 1, "goods_id": "beef-noodles",
+                                 "app_id": "meituan", "fulfillment": "delivery", "total_price_fen": 2800}]},
+                    wakeup_id="wk-mixed"),
+        _make_event(9, t0 + 3725, "action_accepted",
+                    {"status": "in_progress", "activity": buy_snap}, wakeup_id="wk-mixed", activity_id="act-buy"),
+        _make_event(10, t0 + 4325, "activity_progress",
+                    {"interval_start": t0 + 3725, "interval_end": t0 + 4325,
+                     "activity": {**buy_snap, "status": "completed", "started_at": t0 + 3725, "ended_at": t0 + 4325}},
+                    activity_id="act-buy"),
+    ]
+    export_dir = _write_export(tmp_path / "stream_exp", events)
+    identity = detect_source(export_dir)
+    catalog = load_viewer_catalog(identity)
+    layout = CacheLayout(cache_path=build_cache_path(identity, tmp_path / "cache"), identity=identity)
+    ensure_synced(layout, catalog)
+
+    # 同一唤醒同时含 compaction 与 action_rejected 时，meso 与 macro 均须优先显示 rejected。
+    meso = query_timeline(layout, QueryScope(start=t0, end=t0 + 86400, agent_id=1, width_px=1200))
+    track = meso["tracks"][0]
+    wk_mixed = next(w for w in track["wakeups"] if w["wakeup_id"] == "wk-mixed")
+    assert wk_mixed["kind"] == "rejected"
+    assert track["activities_main"][0]["wakeup_id"] == "wk-sleep"
+    assert track["activities_main"][0]["accept_seq"] == 3
+
+    macro = query_timeline(layout, QueryScope(start=t0, end=t0 + 10 * 86400, agent_id=1, width_px=1200))
+    assert any(w["kind"] == "rejected" for w in macro["tracks"][0]["wakeups"])
+
+    # 直接查询与 HTTP 端点验证活动流水表排序、花销、筛选与分页。
+    direct = query_activity_stream(layout, QueryScope(start=t0, end=t0 + 86400, agent_id=1), {})
+    assert direct["total"] == 3
+    assert [r["row_kind"] for r in direct["items"]] == ["activity", "rejection", "activity"]
+    assert direct["items"][0]["wakeup_id"] == "wk-sleep"
+    assert direct["items"][0]["duration_seconds"] == 3600
+    assert direct["items"][1]["error_code"] == "ACTION_REQUEST_INVALID"
+    assert direct["items"][1]["fix"] == "换一家店"
+    assert direct["items"][2]["spent_fen"] == 2800
+
+    server = create_server(layout, host="127.0.0.1", port=0)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{port}"
+        st, _, all_rows = _http_json(f"{base}/api/activity-stream?start={t0}&end={t0 + 86400}&agent_id=1&limit=2&cursor=0")
+        assert st == 200 and all_rows["total"] == 3 and len(all_rows["items"]) == 2 and all_rows["next_cursor"] == 2
+
+        st, _, main_only = _http_json(f"{base}/api/activity-stream?start={t0}&end={t0 + 86400}&slot=main")
+        assert st == 200 and main_only["total"] == 1 and main_only["items"][0]["activity_id"] == "act-sleep"
+
+        st, _, no_rej = _http_json(f"{base}/api/activity-stream?start={t0}&end={t0 + 86400}&include_rejected=0")
+        assert st == 200 and no_rej["total"] == 2 and all(r["row_kind"] == "activity" for r in no_rej["items"])
+
+        st, _, kw_hit = _http_json(f"{base}/api/activity-stream?start={t0}&end={t0 + 86400}&q=%E5%94%AE%E7%BD%84")
+        assert st == 200 and kw_hit["total"] == 1 and kw_hit["items"][0]["row_kind"] == "rejection"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)

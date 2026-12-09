@@ -17,19 +17,27 @@ export function escapeHtml(value) {
     .replaceAll("'", '&#39;');
 }
 
+const drawerTimeFormatters = new Map();
+
 function formatTime(ts, timezone = 'UTC') {
   if (!Number.isFinite(Number(ts))) return '—';
   try {
-    return new Intl.DateTimeFormat('zh-CN', {
-      timeZone: timezone || 'UTC',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hourCycle: 'h23',
-    }).format(new Date(Number(ts) * 1000));
+    const tz = timezone || 'UTC';
+    let fmt = drawerTimeFormatters.get(tz);
+    if (!fmt) {
+      fmt = new Intl.DateTimeFormat('zh-CN', {
+        timeZone: tz,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hourCycle: 'h23',
+      });
+      drawerTimeFormatters.set(tz, fmt);
+    }
+    return fmt.format(new Date(Number(ts) * 1000));
   } catch {
     return String(ts);
   }
@@ -122,6 +130,7 @@ export class InspectorDrawer {
     this.selectedBlockId = null;
     this.selectedDrillIdx = '';
     this.selectedDiffBlockId = null;
+    this._expandedPres = new Set();
 
     this._bindDelegatedEvents();
   }
@@ -164,13 +173,25 @@ export class InspectorDrawer {
     this.selectedBlockId = firstBlock;
     this.selectedDrillIdx = '';
     this.selectedDiffBlockId = payload?.full_audit?.[0]?.diff?.[0]?.id || null;
+    this._expandedPres.clear();
     this.render();
   }
 
   setEventDetail(payload) {
     this.mode = 'event';
     this.eventPayload = payload;
+    this._expandedPres.clear();
     this.render();
+  }
+
+  _renderBoundedPre(rawText, preKey, { style = '', limit = 32000 } = {}) {
+    const text = String(rawText ?? '');
+    const styleAttr = style ? ` style="${style}"` : '';
+    if (text.length <= limit || this._expandedPres.has(preKey)) {
+      return `<pre class="code-pre"${styleAttr}>${escapeHtml(text)}</pre>`;
+    }
+    return `<pre class="code-pre"${styleAttr}>${escapeHtml(text.slice(0, limit))}\n…（已折叠其余 ${text.length - limit} 字符，避免大文本卡顿）</pre>
+      <div style="margin-top:4px;"><button type="button" class="mini-btn" data-action="expand-pre" data-pre-key="${escapeHtml(preKey)}">展开完整内容（共 ${text.length} 字符）</button></div>`;
   }
 
   _bindDelegatedEvents() {
@@ -207,6 +228,12 @@ export class InspectorDrawer {
       } else if (action === 'select-diff-block') {
         this.selectedDiffBlockId = target.dataset.blockId || null;
         this.render();
+      } else if (action === 'expand-pre') {
+        const key = target.dataset.preKey;
+        if (key) {
+          this._expandedPres.add(key);
+          this.render();
+        }
       } else if (action === 'open-event-seq') {
         const seq = Number(target.dataset.seq);
         if (Number.isFinite(seq) && this.callbacks.onSelectEvent) {
@@ -486,8 +513,8 @@ export class InspectorDrawer {
              </tbody>
            </table>
            ${activeDiff ? `<div class="diff-pair" style="margin-top:8px;">
-               <div><div class="kv-label">前次输入</div><pre class="code-pre">${escapeHtml(activeDiff.before?.text ?? '未出现')}</pre></div>
-               <div><div class="kv-label">本次输入</div><pre class="code-pre">${escapeHtml(activeDiff.after?.text ?? '已退出')}</pre></div>
+               <div><div class="kv-label">前次输入</div>${this._renderBoundedPre(activeDiff.before?.text ?? '未出现', `diff-before-${idx}-${activeDiff.id}`)}</div>
+               <div><div class="kv-label">本次输入</div>${this._renderBoundedPre(activeDiff.after?.text ?? '已退出', `diff-after-${idx}-${activeDiff.id}`)}</div>
              </div>` : ''}
          </div>`
       : '';
@@ -499,7 +526,7 @@ export class InspectorDrawer {
         ${(cur.warnings || []).map((w) => `<div class="error-banner" style="margin-bottom:6px;">${escapeHtml(w)}</div>`).join('')}
         ${blockListHtml}
         ${drillSelectHtml}
-        <pre class="code-pre" style="margin-top:6px;">${escapeHtml(displayedText)}</pre>
+        ${this._renderBoundedPre(displayedText, `audit-block-${idx}-${selectedBlock?.id || 'none'}-${this.selectedDrillIdx}`, { style: 'margin-top:6px;' })}
       </div>
       ${diffTableHtml}
     `;
@@ -510,13 +537,13 @@ export class InspectorDrawer {
     if (!audits) {
       return `<div class="card">
         <div style="margin-bottom:8px;"><button type="button" class="chip-btn" data-action="load-full-audit">加载原始请求/响应 JSON (include_full=1)</button></div>
-        <pre class="code-pre">${escapeHtml(formatJson(payload))}</pre>
+        ${this._renderBoundedPre(formatJson(payload), 'raw-payload')}
       </div>`;
     }
     const cur = audits[Math.min(this.selectedAuditTurn, audits.length - 1)];
     return `<div class="card">
-      <details open><summary>raw_request (#${escapeHtml(cur.req_seq)})</summary><pre class="code-pre">${escapeHtml(formatJson(cur.raw_request))}</pre></details>
-      <details style="margin-top:8px;"><summary>raw_response</summary><pre class="code-pre">${escapeHtml(formatJson(cur.raw_response))}</pre></details>
+      <details open><summary>raw_request (#${escapeHtml(cur.req_seq)})</summary>${this._renderBoundedPre(formatJson(cur.raw_request), `raw-req-${cur.req_seq}`)}</details>
+      <details style="margin-top:8px;"><summary>raw_response</summary>${this._renderBoundedPre(formatJson(cur.raw_response), `raw-resp-${cur.req_seq}`)}</details>
     </div>`;
   }
 
@@ -543,7 +570,7 @@ export class InspectorDrawer {
             <span class="card-title">事件详情 #${escapeHtml(ev.event_seq ?? '—')} · ${escapeHtml(ev.event_type || '')}</span>
             ${wid ? `<button type="button" class="mini-btn" data-action="nav-wakeup" data-wakeup-id="${escapeHtml(wid)}">打开所属唤醒 ${escapeHtml(wid)}</button>` : ''}
           </div>
-          <pre class="code-pre">${escapeHtml(formatJson(ev))}</pre>
+          ${this._renderBoundedPre(formatJson(ev), `event-${ev.event_seq ?? 'raw'}`)}
         </div>`;
       return;
     }

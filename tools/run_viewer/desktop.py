@@ -63,10 +63,10 @@ class DesktopBridge:
             logging.exception("Unexpected error opening path %r from desktop bridge", raw_path)
             return {"ok": False, "cancelled": False, "error": str(error), "code": "SOURCE_ERROR"}
 
-    def pick_folder(self) -> dict[str, Any]:
-        """@brief 弹出操作系统原生选目录对话框并在选中后热切换数据源。"""
+    def pick_folder_path(self) -> dict[str, Any]:
+        """@brief 弹出操作系统原生选目录对话框并立即返回选定路径，供前端先渲染加载提示再同步索引。"""
         if self._window is None:
-            logging.error("Desktop pick_folder invoked before window attachment")
+            logging.error("Desktop pick_folder_path invoked before window attachment")
             return {"ok": False, "cancelled": False, "error": "Desktop window is not ready", "code": "SOURCE_ERROR"}
         try:
             selected = self._window.create_file_dialog(webview.FileDialog.FOLDER)
@@ -75,7 +75,14 @@ class DesktopBridge:
             return {"ok": False, "cancelled": False, "error": str(error), "code": "SOURCE_ERROR"}
         if not selected:
             return {"ok": False, "cancelled": True}
-        return self.open_path(selected[0])
+        return {"ok": True, "cancelled": False, "path": selected[0]}
+
+    def pick_folder(self) -> dict[str, Any]:
+        """@brief 弹出操作系统原生选目录对话框并在选中后热切换数据源。"""
+        picked = self.pick_folder_path()
+        if not picked.get("ok"):
+            return picked
+        return self.open_path(str(picked["path"]))
 
     def consume_dropped_probe(self) -> dict[str, Any]:
         """@brief 消费前端对拖入文件夹内探测文件回传的真实磁盘路径并打开其所属目录。"""

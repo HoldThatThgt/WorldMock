@@ -20,18 +20,26 @@ const PALATE_LABELS = Object.freeze({
   familiar: '吃顺口',
 });
 
+const viewTimeFormatters = new Map();
+
 function formatTime(ts, timezone = 'UTC') {
   if (!Number.isFinite(Number(ts))) return '—';
   try {
-    return new Intl.DateTimeFormat('zh-CN', {
-      timeZone: timezone || 'UTC',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hourCycle: 'h23',
-    }).format(new Date(Number(ts) * 1000));
+    const tz = timezone || 'UTC';
+    let fmt = viewTimeFormatters.get(tz);
+    if (!fmt) {
+      fmt = new Intl.DateTimeFormat('zh-CN', {
+        timeZone: tz,
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hourCycle: 'h23',
+      });
+      viewTimeFormatters.set(tz, fmt);
+    }
+    return fmt.format(new Date(Number(ts) * 1000));
   } catch {
     return String(ts);
   }
@@ -52,14 +60,12 @@ function formatJson(val) {
   }
 }
 
-function renderEventChips(ids, labelPrefix = '#') {
-  if (!Array.isArray(ids) || !ids.length) return '';
-  return ids
-    .map((id) => {
-      const isSeq = /^\d+$/.test(String(id));
-      return `<button type="button" class="tag-link" data-action="${isSeq ? 'open-seq' : 'search-event-id'}" data-val="${escapeHtml(id)}">${escapeHtml(isSeq ? `${labelPrefix}${id}` : id)}</button>`;
-    })
-    .join('');
+const INLINE_CHIP_LIMIT = 4;
+const EXPAND_CHIP_STEP = 60;
+
+function renderSingleEventChip(id, labelPrefix = '#') {
+  const isSeq = /^\d+$/.test(String(id));
+  return `<button type="button" class="tag-link" data-action="${isSeq ? 'open-seq' : 'search-event-id'}" data-val="${escapeHtml(id)}">${escapeHtml(`${labelPrefix}${id}`)}</button>`;
 }
 
 /** @brief 记忆、足迹与长程诊断主舞台视图。 */
@@ -77,8 +83,26 @@ export class DiagnosticsView {
     this.orderItems = [];
     this.dietItems = [];
     this.commerceNextCursor = null;
+    this.dayDigestLimit = 7;
+    this.planLimit = 12;
+    this.errandLimit = 20;
+    this.episodeLimit = 50;
+    this.commerceRowLimit = 20;
+    this._chipSeq = 0;
+    this._chipGroups = new Map();
+    this._chipExpanded = new Map();
 
     this._bindEvents();
+  }
+
+  _renderEventChips(ids, labelPrefix = '#', maxInline = INLINE_CHIP_LIMIT, scopeKey = '') {
+    if (!Array.isArray(ids) || !ids.length) return '';
+    const key = scopeKey || `cg-${this._chipSeq++}`;
+    const shown = Math.min(ids.length, Math.max(maxInline, this._chipExpanded.get(key) ?? maxInline));
+    const head = ids.slice(0, shown).map((id) => renderSingleEventChip(id, labelPrefix)).join('');
+    if (ids.length <= shown) return head;
+    this._chipGroups.set(key, { prefix: labelPrefix, ids, shown });
+    return `${head}<button type="button" class="tag-link" data-action="expand-chip-group" data-group-key="${escapeHtml(key)}">+${ids.length - shown} 条</button>`;
   }
 
   setTimezone(timezone) {
@@ -87,17 +111,26 @@ export class DiagnosticsView {
 
   setData({ overview, memories, commerce, appendCommerce = false } = {}) {
     if (overview !== undefined) this.overviewData = overview;
-    if (memories !== undefined) this.memoriesData = memories;
+    if (memories !== undefined) {
+      this.memoriesData = memories;
+      this.dayDigestLimit = 7;
+      this.planLimit = 12;
+      this.errandLimit = 20;
+      this.episodeLimit = 50;
+      this._chipExpanded.clear();
+    }
     if (commerce !== undefined) {
       this.commerceData = commerce;
       if (appendCommerce) {
         this.ledgerItems = [...this.ledgerItems, ...(commerce?.ledger || [])];
         this.orderItems = [...this.orderItems, ...(commerce?.orders || [])];
         this.dietItems = [...this.dietItems, ...(commerce?.diet_palate || [])];
+        this.commerceRowLimit = Math.max(this.commerceRowLimit, this.ledgerItems.length);
       } else {
         this.ledgerItems = [...(commerce?.ledger || [])];
         this.orderItems = [...(commerce?.orders || [])];
         this.dietItems = [...(commerce?.diet_palate || [])];
+        this.commerceRowLimit = 20;
       }
       this.commerceNextCursor = commerce?.next_cursor ?? null;
     }
@@ -130,6 +163,43 @@ export class DiagnosticsView {
         if (this.commerceNextCursor !== null && this.callbacks.onLoadMoreCommerce) {
           this.callbacks.onLoadMoreCommerce(this.commerceNextCursor);
         }
+      } else if (action === 'expand-chip-group') {
+        const key = target.dataset.groupKey;
+        const grp = key ? this._chipGroups.get(key) : null;
+        if (!grp) return;
+        const prevShown = grp.shown;
+        const nextShown = Math.min(grp.ids.length, prevShown + EXPAND_CHIP_STEP);
+        grp.shown = nextShown;
+        this._chipExpanded.set(key, nextShown);
+        const batch = grp.ids.slice(prevShown, nextShown);
+        const remain = grp.ids.length - nextShown;
+        const html = batch.map((id) => renderSingleEventChip(id, grp.prefix)).join('');
+        if (typeof target.insertAdjacentHTML === 'function') {
+          target.insertAdjacentHTML('beforebegin', html);
+          if (remain > 0) {
+            target.textContent = `+${remain} 条`;
+          } else {
+            this._chipGroups.delete(key);
+            target.remove?.();
+          }
+        } else {
+          this.render();
+        }
+      } else if (action === 'load-more-day-digests') {
+        this.dayDigestLimit += 30;
+        this.render();
+      } else if (action === 'load-more-plans') {
+        this.planLimit += 100;
+        this.render();
+      } else if (action === 'load-more-errands') {
+        this.errandLimit += 100;
+        this.render();
+      } else if (action === 'load-more-episodes') {
+        this.episodeLimit += 100;
+        this.render();
+      } else if (action === 'expand-commerce-rows') {
+        this.commerceRowLimit += 100;
+        this.render();
       }
     });
   }
@@ -223,16 +293,23 @@ export class DiagnosticsView {
     const digestCards = visibleTiers
       .map((tier) => {
         const list = Array.isArray(digestsObj[tier]) ? digestsObj[tier] : Array.isArray(mem.digests) ? mem.digests.filter((d) => d.tier === tier) : [];
-        const rows = list
+        const visibleList = tier === 'day' ? list.slice(0, this.dayDigestLimit) : list;
+        const rows = visibleList
           .map((item) => {
             const cats = Object.entries(item.digests || {})
               .map(([cat, entry]) => {
                 const text = typeof entry === 'string' ? entry : entry?.text;
-                const cited = entry?.cited_event_ids || entry?.source_event_ids || [];
-                const src = entry?.source_event_ids || [];
+                const cited = Array.isArray(entry?.cited_event_ids) ? entry.cited_event_ids : [];
+                const src = Array.isArray(entry?.source_event_ids) ? entry.source_event_ids : [];
+                const citedSet = new Set(cited);
+                const extraSrc = src.filter((id) => !citedSet.has(id));
+                const keyBase = `dig:${tier}:${item.period}:${item.agent_id ?? ''}:${cat}`;
+                const chipsHtml = cited.length
+                  ? `${this._renderEventChips(cited, '引用 ', INLINE_CHIP_LIMIT, `${keyBase}:cited`)}${extraSrc.length ? this._renderEventChips(extraSrc, '来源 ', 0, `${keyBase}:src`) : ''}`
+                  : this._renderEventChips(src, '来源 ', INLINE_CHIP_LIMIT, `${keyBase}:src`);
                 return `<div style="margin-top:4px;">
                   <strong>${escapeHtml(cat)}</strong>：${escapeHtml(text || '（空）')}
-                  <div>${renderEventChips(cited, '引用 ')}${src !== cited ? renderEventChips(src, '来源 ') : ''}</div>
+                  <div>${chipsHtml}</div>
                 </div>`;
               })
               .join('');
@@ -249,20 +326,32 @@ export class DiagnosticsView {
             </div>`;
           })
           .join('');
-        return rows || `<div class="mono-meta" style="margin-bottom:6px;">${tierNames[tier]}：暂无</div>`;
+        const moreDayBtn =
+          tier === 'day' && list.length > visibleList.length
+            ? `<div style="margin:6px 0;"><button type="button" class="mini-btn" data-action="load-more-day-digests">加载更多日回顾 (${visibleList.length} / ${list.length})</button></div>`
+            : '';
+        return rows ? `${rows}${moreDayBtn}` : `<div class="mono-meta" style="margin-bottom:6px;">${tierNames[tier]}：暂无</div>`;
       })
       .join('');
 
-    const planRows = (mem.day_plans || [])
-      .map((p) => `<tr>
+    const allPlans = Array.isArray(mem.day_plans) ? mem.day_plans : [];
+    const visiblePlans = allPlans.slice(0, this.planLimit);
+    const planRows = visiblePlans
+      .map((p, idx) => `<tr>
           <td class="mono-meta">${escapeHtml(p.plan_date)}${p.is_revision ? ' (修订)' : ''}</td>
           <td class="mono-meta">#${escapeHtml(p.agent_id)}</td>
           <td>${escapeHtml(formatJson(p.goals))}</td>
-          <td>${renderEventChips(p.source_event_ids, '')}</td>
+          <td>${this._renderEventChips(p.source_event_ids, '', INLINE_CHIP_LIMIT, `plan:${idx}`)}</td>
         </tr>`)
       .join('');
+    const morePlansBtn =
+      allPlans.length > visiblePlans.length
+        ? `<div style="margin:6px 0;"><button type="button" class="mini-btn" data-action="load-more-plans">加载更多今日计划 (${visiblePlans.length} / ${allPlans.length})</button></div>`
+        : '';
 
-    const errandRows = (mem.errands || [])
+    const allErrands = Array.isArray(mem.errands) ? mem.errands : [];
+    const visibleErrands = allErrands.slice(0, this.errandLimit);
+    const errandRows = visibleErrands
       .map((e) => `<tr class="clickable" data-action="open-seq" data-seq="${escapeHtml(e.event_seq)}">
           <td class="mono-meta">${escapeHtml(formatTime(e.occurred_at, this.timezone))}</td>
           <td>${escapeHtml(e.name)}</td>
@@ -271,17 +360,31 @@ export class DiagnosticsView {
           <td class="mono-meta">#${escapeHtml(e.event_seq)}</td>
         </tr>`)
       .join('');
+    const moreErrandsBtn =
+      allErrands.length > visibleErrands.length
+        ? `<div style="margin:6px 0;"><button type="button" class="mini-btn" data-action="load-more-errands">加载更多个人事务 (${visibleErrands.length} / ${allErrands.length})</button></div>`
+        : '';
 
-    const episodeRows = (mem.episodes || [])
-      .map((ep) => `<div class="turn-card" style="margin-bottom:6px;">
+    const allEpisodes = Array.isArray(mem.episodes) ? mem.episodes : [];
+    const visibleEpisodes = allEpisodes.slice(0, this.episodeLimit);
+    const episodeRows = visibleEpisodes
+      .map((ep, idx) => {
+        const rawEp = JSON.stringify(ep.episodes) || '';
+        const epPreview = rawEp.length > 360 ? `${rawEp.slice(0, 360)}…` : rawEp;
+        return `<div class="turn-card" style="margin-bottom:6px;">
           <div class="card-header" style="margin-bottom:2px;">
             <span class="mono-meta">${escapeHtml(formatTime(ep.occurred_at, this.timezone))} · ${escapeHtml(ep.operation)}</span>
             ${ep.wakeup_id ? `<button type="button" class="mini-btn" data-action="open-wakeup" data-wakeup-id="${escapeHtml(ep.wakeup_id)}">${escapeHtml(ep.wakeup_id)}</button>` : ''}
           </div>
-          <pre class="code-pre">${escapeHtml(JSON.stringify(ep.episodes, null, 2))}</pre>
-          <div>${renderEventChips(ep.verified_event_ids, '核验 ')}</div>
-        </div>`)
+          <pre class="code-pre">${escapeHtml(epPreview)}</pre>
+          <div>${this._renderEventChips(ep.verified_event_ids, '核验 ', INLINE_CHIP_LIMIT, `ep:${ep.event_seq ?? idx}`)}</div>
+        </div>`;
+      })
       .join('');
+    const moreEpisodesBtn =
+      allEpisodes.length > visibleEpisodes.length
+        ? `<div style="margin:6px 0;"><button type="button" class="mini-btn" data-action="load-more-episodes">加载更多记忆更新 (${visibleEpisodes.length} / ${allEpisodes.length})</button></div>`
+        : '';
 
     const memoryMdList = Array.isArray(mem.memory_md)
       ? mem.memory_md
@@ -315,13 +418,16 @@ export class DiagnosticsView {
           <thead><tr><th>计划日</th><th>人物</th><th>目标</th><th>来源事件</th></tr></thead>
           <tbody>${planRows || '<tr><td colspan="4" class="empty-state">无今日计划记录</td></tr>'}</tbody>
         </table>
+        ${morePlansBtn}
         <h4 style="margin:10px 0 4px;">个人事务生命周期</h4>
         <table class="data-table">
           <thead><tr><th>时刻</th><th>事务名称</th><th>阶段</th><th>状态</th><th>事件</th></tr></thead>
           <tbody>${errandRows || '<tr><td colspan="5" class="empty-state">无个人事务记录</td></tr>'}</tbody>
         </table>
+        ${moreErrandsBtn}
         <h4 style="margin:10px 0 4px;">memory_updated 与工作区 MEMORY.md</h4>
         ${episodeRows || '<div class="mono-meta">无 memory_updated 条目</div>'}
+        ${moreEpisodesBtn}
         ${memoryMdBlocks}
       </div>
     `;
@@ -330,7 +436,8 @@ export class DiagnosticsView {
   _renderCommerceSection() {
     if (!this.commerceData) return '<div class="card"><div class="empty-state">等待加载消费与胃口账本...</div></div>';
 
-    const ledgerRows = this.ledgerItems
+    const visibleLedger = this.ledgerItems.slice(0, this.commerceRowLimit);
+    const ledgerRows = visibleLedger
       .map((l) => `<tr class="clickable" data-action="open-seq" data-seq="${escapeHtml(l.event_seq)}">
           <td class="mono-meta">${escapeHtml(formatTime(l.occurred_at, this.timezone))}</td>
           <td class="mono-meta">${escapeHtml(l.account)}</td>
@@ -342,7 +449,8 @@ export class DiagnosticsView {
         </tr>`)
       .join('');
 
-    const orderRows = this.orderItems
+    const visibleOrders = this.orderItems.slice(0, this.commerceRowLimit);
+    const orderRows = visibleOrders
       .map((o) => `<tr class="clickable" data-action="open-seq" data-seq="${escapeHtml(o.source_event_seq)}">
           <td class="mono-meta">${escapeHtml(o.order_id)}</td>
           <td class="mono-meta">${escapeHtml(o.goods_id)}</td>
@@ -354,7 +462,8 @@ export class DiagnosticsView {
         </tr>`)
       .join('');
 
-    const dietRows = this.dietItems
+    const visibleDiet = this.dietItems.slice(0, this.commerceRowLimit);
+    const dietRows = visibleDiet
       .map((d) => `<tr class="clickable" data-action="open-seq" data-seq="${escapeHtml(d.event_seq)}">
           <td class="mono-meta">${escapeHtml(formatTime(d.occurred_at, this.timezone))}</td>
           <td>${escapeHtml(d.display_name || d.goods_or_content_id)}</td>
@@ -366,11 +475,22 @@ export class DiagnosticsView {
         </tr>`)
       .join('');
 
+    const hasHiddenRows =
+      this.ledgerItems.length > visibleLedger.length ||
+      this.orderItems.length > visibleOrders.length ||
+      this.dietItems.length > visibleDiet.length;
+    const expandRowsBtn = hasHiddenRows
+      ? `<button type="button" class="mini-btn" data-action="expand-commerce-rows">展开更多已载入账本记录</button>`
+      : '';
+
     return `
       <div class="card">
         <div class="card-header">
           <span class="card-title">消费、履约与饮食胃口账本</span>
-          ${this.commerceNextCursor !== null ? `<button type="button" class="mini-btn" data-action="load-more-commerce">加载更多 (${escapeHtml(this.ledgerItems.length)} 条已载入)</button>` : ''}
+          <div style="display:flex;gap:6px;align-items:center;">
+            ${expandRowsBtn}
+            ${this.commerceNextCursor !== null ? `<button type="button" class="mini-btn" data-action="load-more-commerce">加载更多 (${escapeHtml(this.ledgerItems.length)} 条已载入)</button>` : ''}
+          </div>
         </div>
         <h4 style="margin:6px 0 4px;">全量账户流水（含准确变动后余额）</h4>
         <table class="data-table">
@@ -393,6 +513,8 @@ export class DiagnosticsView {
 
   render() {
     if (!this.rootEl) return;
+    this._chipSeq = 0;
+    this._chipGroups.clear();
     const navHtml = `
       <div class="sub-nav">
         <button type="button" class="chip-btn ${this.section === 'all' ? 'active' : ''}" data-action="diag-section" data-section="all">全部诊断面板</button>

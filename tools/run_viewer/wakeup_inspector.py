@@ -527,6 +527,18 @@ def _extract_situation(
     }
 
 
+def _has_fold_summary_hint(req: dict[str, Any]) -> bool:
+    """@brief 快速判断主请求首条用户消息是否可能携带折叠摘要字段，避免无压缩时整包切片。"""
+    msgs = req.get("data", {}).get("request", {}).get("messages")
+    if not isinstance(msgs, list):
+        return False
+    for msg in msgs:
+        if isinstance(msg, dict) and msg.get("role") == "user":
+            content = msg.get("content")
+            return isinstance(content, str) and "折叠摘要" in content
+    return False
+
+
 def _extract_compaction(
     events: list[dict[str, Any]],
     main_reqs: list[dict[str, Any]],
@@ -543,7 +555,7 @@ def _extract_compaction(
             fold_summary = ev.get("data", {}).get("memory_layer", {}).get("折叠摘要")
             if fold_summary is not None:
                 break
-    if fold_summary is None and main_reqs:
+    if fold_summary is None and main_reqs and (comp_ev is not None or _has_fold_summary_hint(main_reqs[0])):
         parsed = parse_request_layers(main_reqs[0])
         mem_blk = next((b for b in parsed["blocks"] if b.get("key") == "memory" and "value" in b), None)
         if mem_blk is not None:

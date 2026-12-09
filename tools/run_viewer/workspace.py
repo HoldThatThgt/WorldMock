@@ -37,7 +37,7 @@ def resolve_cache_dir(target_dir: Path | None = None, cache_dir: str | None = No
 
 
 def normalize_target_dir(raw_path: str | Path) -> Path:
-    """@brief 校验并归一输入路径；若传入目录内文件则自动上溯至其所属父目录。"""
+    """@brief 校验并归一输入路径；文件上溯父目录，打包目录优先进入 export 或 run 子目录。"""
     raw_text = str(raw_path).strip() if raw_path is not None else ""
     if not raw_text:
         logging.error("Target path must not be empty")
@@ -48,6 +48,11 @@ def normalize_target_dir(raw_path: str | Path) -> Path:
     if not candidate.is_dir():
         logging.error("Target path is not an existing directory: %s", candidate)
         raise ViewerBadRequestError(f"Target directory does not exist: {candidate}")
+    if not (candidate / "manifest.json").is_file():
+        for sub_name in ("export", "run"):
+            child = candidate / sub_name
+            if (child / "manifest.json").is_file():
+                return child.resolve()
     return candidate
 
 

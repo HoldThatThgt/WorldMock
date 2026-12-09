@@ -2,8 +2,9 @@
 
 import * as api from './api.js';
 import { InspectorDrawer, escapeHtml } from './drawer.js';
+import { ActivityStreamView } from './stream.js';
 import { DEFAULT_LABEL_WIDTH, TimelineCanvasRenderer } from './tracks.js';
-import { PRESET_SPANS, TimeViewport } from './viewport.js';
+import { PRESET_SPANS, TimeViewport, pickLodMode } from './viewport.js';
 import { DiagnosticsView, EventsSqlView } from './views.js';
 
 export const SYNC_INTERVAL_MS = 2500;
@@ -131,20 +132,40 @@ export function createSyncController({
   };
 }
 
+const rangeFormatters = new Map();
+
 function formatRangeText(start, end, timezone) {
   try {
-    const fmt = new Intl.DateTimeFormat('zh-CN', {
-      timeZone: timezone || 'UTC',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    });
+    const tz = timezone || 'UTC';
+    let fmt = rangeFormatters.get(tz);
+    if (!fmt) {
+      fmt = new Intl.DateTimeFormat('zh-CN', {
+        timeZone: tz,
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+      });
+      rangeFormatters.set(tz, fmt);
+    }
     return `${fmt.format(new Date(start * 1000))} – ${fmt.format(new Date(end * 1000))}`;
   } catch {
     return `${start} – ${end}`;
   }
+}
+
+/** @brief 计算保持同档 LOD 不越界的 ±50% 视口预取窗口，减少平移白边与频繁请求。 */
+export function computeOverscanWindow(viewport) {
+  const vs = Math.floor(Number(viewport.viewStart));
+  const ve = Math.ceil(Number(viewport.viewEnd));
+  const span = Math.max(1, ve - vs);
+  const lod = pickLodMode(vs, ve);
+  const maxSpan = lod === 'micro' ? 21600 : lod === 'meso' ? 7 * 86400 : Math.max(span, viewport.maxTime - viewport.minTime);
+  const extraEachSide = Math.max(0, Math.floor(Math.min(span * 0.5, (maxSpan - span) / 2)));
+  const start = Math.max(Math.floor(viewport.minTime), vs - extraEachSide);
+  const end = Math.min(Math.ceil(viewport.maxTime), ve + extraEachSide);
+  return { start, end: Math.max(start + 1, end), lod };
 }
 
 /** @brief 构造近期可打开运行列表按钮 HTML。 */
@@ -176,6 +197,7 @@ export async function initApp(doc = globalThis.document, deps = {}) {
   const state = {
     meta: null,
     activeTab: 'timeline',
+    timelineLayout: 'split',
     selectedAgentId: null,
     onlyAnomalies: false,
     indexedThroughSeq: 0,
@@ -184,6 +206,9 @@ export async function initApp(doc = globalThis.document, deps = {}) {
     includeFullAudit: false,
     collapsedAgents: new Set(),
     hoveredTooltipItem: null,
+    fetchedTimelineRange: null,
+    fetchedStreamScopeKey: '',
+    tabScopeKey: { timeline: '', diagnostics: '', 'events-sql': '' },
   };
 
   const viewport = new TimeViewport({ minTime: 0, maxTime: 86400, widthPx: 1000 });
@@ -204,10 +229,13 @@ export async function initApp(doc = globalThis.document, deps = {}) {
     jumpForm: doc.getElementById('jump-form'),
     jumpInput: doc.getElementById('jump-input'),
     statusBanner: doc.getElementById('status-banner'),
+    panelTimeline: doc.getElementById('panel-timeline'),
+    timelineLayoutSwitch: doc.getElementById('timeline-layout-switch'),
     minimapCanvas: doc.getElementById('minimap-canvas'),
     timelineCanvas: doc.getElementById('timeline-canvas'),
     timelineWrap: doc.getElementById('timeline-canvas-wrap'),
     timelineTooltip: doc.getElementById('timeline-tooltip'),
+    activityStreamWrap: doc.getElementById('activity-stream-wrap'),
     btnExpandAll: doc.getElementById('btn-expand-all'),
     btnCollapseAll: doc.getElementById('btn-collapse-all'),
     btnZoomIn: doc.getElementById('btn-zoom-in'),
@@ -230,6 +258,8 @@ export async function initApp(doc = globalThis.document, deps = {}) {
     welcomeRecentList: doc.getElementById('welcome-recent-list'),
     workspace: doc.getElementById('workspace'),
     dropOverlay: doc.getElementById('drop-overlay'),
+    loadingOverlay: doc.getElementById('loading-overlay'),
+    loadingOverlayText: doc.getElementById('loading-overlay-text'),
     sourceDialog: doc.getElementById('source-dialog'),
     dialogPathForm: doc.getElementById('dialog-path-form'),
     dialogPathInput: doc.getElementById('dialog-path-input'),
@@ -248,8 +278,44 @@ export async function initApp(doc = globalThis.document, deps = {}) {
     el.statusBanner.classList?.remove('hidden');
   }
 
+  function setLoadingOverlay(message) {
+    if (!el.loadingOverlay) return;
+    if (!message) {
+      el.loadingOverlay.classList?.add('hidden');
+      return;
+    }
+    showError(null);
+    if (el.loadingOverlayText) el.loadingOverlayText.textContent = message;
+    el.loadingOverlay.classList?.remove('hidden');
+  }
+
+  function yieldForPaint() {
+    if (typeof globalThis.window?.requestAnimationFrame === 'function') {
+      return new Promise((resolve) => globalThis.window.requestAnimationFrame(() => resolve()));
+    }
+    return Promise.resolve();
+  }
+
+  function currentScopeKey() {
+    return `${Math.floor(viewport.viewStart)}:${Math.ceil(viewport.viewEnd)}:${state.selectedAgentId ?? 'all'}:${state.indexedThroughSeq}`;
+  }
+
+  function invalidateTabCaches() {
+    state.tabScopeKey = { timeline: '', diagnostics: '', 'events-sql': '' };
+    state.fetchedStreamScopeKey = '';
+  }
+
+  function syncDrawerCollapseButton() {
+    if (!el.btnDrawerCollapse) return;
+    const isCollapsed = Boolean(el.drawerAside?.classList?.contains?.('collapsed'));
+    el.btnDrawerCollapse.textContent = isCollapsed ? '«' : '»';
+  }
+
   function ensureDrawerOpen() {
+    const wasCollapsed = Boolean(el.drawerAside?.classList?.contains?.('collapsed'));
     el.drawerAside?.classList?.remove('collapsed');
+    syncDrawerCollapseButton();
+    if (wasCollapsed) onResize();
   }
 
   async function openWakeup(
@@ -392,6 +458,46 @@ export async function initApp(doc = globalThis.document, deps = {}) {
     },
   });
 
+  async function refreshStreamOnly({ cursor = 0, append = false } = {}) {
+    if (!state.meta) return;
+    try {
+      const res = await fetchFns.fetchActivityStream({
+        start: viewport.viewStart,
+        end: viewport.viewEnd,
+        agent_id: state.selectedAgentId,
+        slot: activityStreamView.slotFilter,
+        q: activityStreamView.queryFilter,
+        include_rejected: activityStreamView.includeRejected ? 1 : 0,
+        cursor,
+        limit: 200,
+      });
+      if (!append) state.fetchedStreamScopeKey = currentScopeKey();
+      activityStreamView.setPage(res, { append });
+      showError(null);
+    } catch (err) {
+      if (err?.code !== 'ABORTED') showError(err);
+    }
+  }
+
+  const activityStreamView = new ActivityStreamView(el.activityStreamWrap, {
+    onFilterChange: () => refreshStreamOnly({ cursor: 0, append: false }),
+    onLoadMore: ({ cursor }) => refreshStreamOnly({ cursor, append: true }),
+    onSelectRow: async (row) => {
+      if (!row) return;
+      renderer.setSelectedActivity(row.activity_id || null, row.continuous_group_id || null);
+      if (row.wakeup_id) {
+        await openWakeup(row.wakeup_id, state.includeFullAudit);
+      } else if (Number.isFinite(Number(row.event_seq))) {
+        await openEvent(row.event_seq);
+      }
+    },
+    onFocusRow: (row) => {
+      if (!row || !Number.isFinite(Number(row.started_at))) return;
+      const endAt = Math.max(Number(row.started_at) + 60, Number(row.ended_at || row.started_at));
+      viewport.focusRange(Number(row.started_at), endAt);
+    },
+  });
+
   const renderer = new TimelineCanvasRenderer({
     minimapCanvas: el.minimapCanvas,
     timelineCanvas: el.timelineCanvas,
@@ -403,6 +509,14 @@ export async function initApp(doc = globalThis.document, deps = {}) {
     },
     onSelect: async (item) => {
       if (!item) return;
+      if (item.kind === 'activity' || item.kind === 'segment') {
+        const aid = item.activityId || item.id || null;
+        renderer.setSelectedActivity(aid, item.continuousGroupId || null);
+        activityStreamView.setSelectedId(aid);
+      } else {
+        renderer.setSelectedActivity(null, null);
+        activityStreamView.setSelectedId(null);
+      }
       if (item.wakeupId) {
         await openWakeup(item.wakeupId, state.includeFullAudit);
         return;
@@ -463,6 +577,45 @@ export async function initApp(doc = globalThis.document, deps = {}) {
   }
 
   let refreshTimer = null;
+  let streamOnlyTimer = null;
+  let suppressViewportRefresh = false;
+
+  function isCoveredByFetchedRange(vp) {
+    const rec = state.fetchedTimelineRange;
+    if (!rec) return false;
+    if (
+      rec.lod !== vp.lod ||
+      rec.agentId !== state.selectedAgentId ||
+      rec.seq !== state.indexedThroughSeq
+    ) {
+      return false;
+    }
+    const margin = Math.max(1, vp.span * 0.15);
+    const leftOk = vp.viewStart <= vp.minTime + 1 || vp.viewStart >= rec.start + margin;
+    const rightOk = vp.viewEnd >= vp.maxTime - 1 || vp.viewEnd <= rec.end - margin;
+    return leftOk && rightOk && vp.viewStart >= rec.start && vp.viewEnd <= rec.end;
+  }
+
+  function hasFreshChartForViewport() {
+    const rec = state.fetchedTimelineRange;
+    if (!rec) return false;
+    return (
+      rec.lod === viewport.lod &&
+      rec.agentId === state.selectedAgentId &&
+      rec.seq === state.indexedThroughSeq &&
+      viewport.viewStart >= rec.start &&
+      viewport.viewEnd <= rec.end
+    );
+  }
+
+  function scheduleStreamOnlyRefresh() {
+    if (streamOnlyTimer) clearTimeout(streamOnlyTimer);
+    streamOnlyTimer = setTimeout(() => {
+      streamOnlyTimer = null;
+      refreshStreamOnly({ cursor: 0, append: false });
+    }, 80);
+  }
+
   async function refreshActiveTab({ immediate = false, preserveEventsLimit = false } = {}) {
     updateRangeHeader();
     if (!state.meta) return;
@@ -472,15 +625,56 @@ export async function initApp(doc = globalThis.document, deps = {}) {
         end: viewport.viewEnd,
         agent_id: state.selectedAgentId,
       };
+      const scopeKey = currentScopeKey();
       try {
         if (state.activeTab === 'timeline') {
           const includeMinimap = state.minimapLoadedForSeq !== state.indexedThroughSeq ? 1 : 0;
-          const [tl, sr] = await Promise.all([
-            fetchFns.fetchTimeline({ ...common, width_px: viewport.widthPx, include_minimap: includeMinimap }),
-            fetchFns.fetchSeries({ ...common, width_px: viewport.widthPx }),
-          ]);
-          if (includeMinimap) state.minimapLoadedForSeq = state.indexedThroughSeq;
-          renderer.setData({ timelineData: tl, seriesData: sr });
+          const needChart = state.timelineLayout !== 'table';
+          const needStream = state.timelineLayout !== 'chart';
+          const overscan = computeOverscanWindow(viewport);
+          const fetchRange = {
+            start: overscan.start,
+            end: overscan.end,
+            agent_id: state.selectedAgentId,
+          };
+          const tasks = [];
+          const tlPromise =
+            needChart || includeMinimap
+              ? fetchFns.fetchTimeline({ ...fetchRange, width_px: viewport.widthPx, include_minimap: includeMinimap })
+              : Promise.resolve(null);
+          const srPromise = needChart
+            ? fetchFns.fetchSeries({ ...fetchRange, width_px: viewport.widthPx })
+            : Promise.resolve(null);
+          const streamPromise = needStream
+            ? fetchFns.fetchActivityStream({
+                ...common,
+                slot: activityStreamView.slotFilter,
+                q: activityStreamView.queryFilter,
+                include_rejected: activityStreamView.includeRejected ? 1 : 0,
+                cursor: 0,
+                limit: 200,
+              })
+            : Promise.resolve(null);
+          tasks.push(tlPromise, srPromise, streamPromise);
+          const [tl, sr, streamRes] = await Promise.all(tasks);
+          if (includeMinimap && tl) state.minimapLoadedForSeq = state.indexedThroughSeq;
+          if (needChart && tl && sr) {
+            state.fetchedTimelineRange = {
+              start: overscan.start,
+              end: overscan.end,
+              lod: tl?.lod || overscan.lod,
+              agentId: state.selectedAgentId,
+              seq: state.indexedThroughSeq,
+            };
+            renderer.setData({ timelineData: tl, seriesData: sr });
+          } else if (tl?.minimap) {
+            renderer.setData({ minimapData: tl.minimap });
+          }
+          if (needStream && streamRes) {
+            state.fetchedStreamScopeKey = scopeKey;
+            activityStreamView.setPage(streamRes, { append: false });
+          }
+          state.tabScopeKey.timeline = scopeKey;
         } else if (state.activeTab === 'diagnostics') {
           const [overview, memories, commerce] = await Promise.all([
             fetchFns.fetchOverview(common),
@@ -488,6 +682,7 @@ export async function initApp(doc = globalThis.document, deps = {}) {
             fetchFns.fetchCommerce({ ...common, cursor: 0 }),
           ]);
           diagnosticsView.setData({ overview, memories, commerce });
+          state.tabScopeKey.diagnostics = scopeKey;
         } else if (state.activeTab === 'events-sql') {
           const evRes = await fetchFns.fetchEvents({
             ...common,
@@ -497,6 +692,7 @@ export async function initApp(doc = globalThis.document, deps = {}) {
             limit: preserveEventsLimit ? Math.max(100, eventsSqlView.events.length) : 100,
           });
           eventsSqlView.setEventsPage(evRes, { append: false });
+          state.tabScopeKey['events-sql'] = scopeKey;
         }
         showError(null);
       } catch (err) {
@@ -506,11 +702,39 @@ export async function initApp(doc = globalThis.document, deps = {}) {
 
     if (immediate) {
       if (refreshTimer) clearTimeout(refreshTimer);
+      if (streamOnlyTimer) clearTimeout(streamOnlyTimer);
       await run();
       return;
     }
     if (refreshTimer) clearTimeout(refreshTimer);
-    refreshTimer = setTimeout(run, 60);
+    refreshTimer = setTimeout(run, 80);
+  }
+
+  async function setTimelineLayout(mode) {
+    const valid = mode === 'table' || mode === 'chart' ? mode : 'split';
+    state.timelineLayout = valid;
+    if (el.panelTimeline) {
+      el.panelTimeline.dataset.layout = valid;
+      el.panelTimeline.setAttribute?.('data-layout', valid);
+    }
+    if (el.timelineLayoutSwitch?.querySelectorAll) {
+      for (const btn of el.timelineLayoutSwitch.querySelectorAll('[data-timeline-layout]')) {
+        btn.classList?.toggle('active', btn.dataset?.timelineLayout === valid);
+      }
+    }
+    if (valid !== 'table') {
+      onResize();
+      renderer.invalidateLayout();
+      renderer.render();
+    }
+    if (!state.meta || state.activeTab !== 'timeline') return;
+    const needChartRefresh = valid !== 'table' && !hasFreshChartForViewport();
+    const needStreamRefresh = valid !== 'chart' && state.fetchedStreamScopeKey !== currentScopeKey();
+    if (needChartRefresh) {
+      await refreshActiveTab({ immediate: true });
+    } else if (needStreamRefresh) {
+      await refreshStreamOnly({ cursor: 0, append: false });
+    }
   }
 
   function renderAgentsBar(agents) {
@@ -534,6 +758,8 @@ export async function initApp(doc = globalThis.document, deps = {}) {
     state.indexedThroughSeq = 0;
     state.minimapLoadedForSeq = -1;
     state.activeWakeupId = null;
+    state.fetchedTimelineRange = null;
+    invalidateTabCaches();
     if (el.runIdLabel) el.runIdLabel.textContent = '未打开目录';
     if (el.sourceKindBadge) el.sourceKindBadge.textContent = '—';
     if (el.watermarkLabel) el.watermarkLabel.textContent = 'seq —';
@@ -564,56 +790,73 @@ export async function initApp(doc = globalThis.document, deps = {}) {
     el.workspace?.classList?.remove('hidden');
 
     const tz = meta.timezone || 'UTC';
-    viewport.setTimezone(tz);
-    drawer.setTimezone(tz);
-    diagnosticsView.setTimezone(tz);
-    eventsSqlView.setTimezone(tz);
-    eventsSqlView.setSourceKind(meta.source_kind);
+    suppressViewportRefresh = true;
+    try {
+      viewport.setTimezone(tz);
+      drawer.setTimezone(tz);
+      diagnosticsView.setTimezone(tz);
+      eventsSqlView.setTimezone(tz);
+      activityStreamView.setTimezone(tz);
+      eventsSqlView.setSourceKind(meta.source_kind);
 
-    if (el.runIdLabel) el.runIdLabel.textContent = meta.run_id || '—';
-    if (el.sourceKindBadge) el.sourceKindBadge.textContent = meta.source_kind || '—';
-    if (el.watermarkLabel) {
-      el.watermarkLabel.textContent = `seq ${state.indexedThroughSeq}/${meta.total_events ?? state.indexedThroughSeq}`;
+      if (el.runIdLabel) el.runIdLabel.textContent = meta.run_id || '—';
+      if (el.sourceKindBadge) el.sourceKindBadge.textContent = meta.source_kind || '—';
+      if (el.watermarkLabel) {
+        el.watermarkLabel.textContent = `seq ${state.indexedThroughSeq}/${meta.total_events ?? state.indexedThroughSeq}`;
+      }
+
+      const liveStatus = meta.liveness?.liveness || (meta.source_kind === 'export' ? 'export' : 'unknown');
+      if (el.livenessBadge) {
+        el.livenessBadge.textContent = liveStatus;
+        el.livenessBadge.className = `badge ${
+          liveStatus === 'running' || liveStatus === 'waiting_for_model'
+            ? 'badge-ok'
+            : liveStatus === 'stale'
+              ? 'badge-warn'
+              : 'badge-muted'
+        }`;
+      }
+
+      const minAt = meta.data_range?.first_at ?? meta.window?.start ?? 0;
+      const maxAt = Math.max(minAt + 60, meta.data_range?.last_at ?? meta.window?.end ?? minAt + 86400);
+
+      if (switched) {
+        state.selectedAgentId = null;
+        state.minimapLoadedForSeq = -1;
+        state.fetchedTimelineRange = null;
+        state.activeWakeupId = null;
+        invalidateTabCaches();
+        state.collapsedAgents.clear();
+        renderer.setCollapsedAgents(state.collapsedAgents);
+        renderer.setSelectedActivity(null, null);
+        activityStreamView.setSelectedId(null);
+        el.drawerAside?.classList?.add('collapsed');
+        syncDrawerCollapseButton();
+        drawer.mode = 'empty';
+        drawer.wakeupPayload = null;
+        drawer.eventPayload = null;
+        drawer.render();
+        renderAgentsBar(meta.agents || []);
+        onResize();
+        viewport.setBounds(minAt, maxAt);
+        if (maxAt - minAt > 86400) viewport.applyPreset('day', maxAt - 43200);
+        else viewport.applyPreset('all');
+
+        const liveDefault = isLiveCapable(meta);
+        if (el.toggleLiveSync) el.toggleLiveSync.checked = liveDefault;
+        syncController.setEnabled(liveDefault);
+      } else if (state.indexedThroughSeq > prevSeq) {
+        invalidateTabCaches();
+        const wasAtRight = viewport.isAtRightEdge();
+        viewport.setBounds(minAt, maxAt, { extendRight: wasAtRight });
+      }
+    } finally {
+      suppressViewportRefresh = false;
     }
-
-    const liveStatus = meta.liveness?.liveness || (meta.source_kind === 'export' ? 'export' : 'unknown');
-    if (el.livenessBadge) {
-      el.livenessBadge.textContent = liveStatus;
-      el.livenessBadge.className = `badge ${
-        liveStatus === 'running' || liveStatus === 'waiting_for_model'
-          ? 'badge-ok'
-          : liveStatus === 'stale'
-            ? 'badge-warn'
-            : 'badge-muted'
-      }`;
-    }
-
-    const minAt = meta.data_range?.first_at ?? meta.window?.start ?? 0;
-    const maxAt = Math.max(minAt + 60, meta.data_range?.last_at ?? meta.window?.end ?? minAt + 86400);
 
     if (switched) {
-      state.selectedAgentId = null;
-      state.minimapLoadedForSeq = -1;
-      state.activeWakeupId = null;
-      state.collapsedAgents.clear();
-      renderer.setCollapsedAgents(state.collapsedAgents);
-      drawer.mode = 'empty';
-      drawer.wakeupPayload = null;
-      drawer.eventPayload = null;
-      drawer.render();
-      renderAgentsBar(meta.agents || []);
-      onResize();
-      viewport.setBounds(minAt, maxAt);
-      if (maxAt - minAt > 86400) viewport.applyPreset('day', maxAt - 43200);
-      else viewport.applyPreset('all');
-
-      const liveDefault = isLiveCapable(meta);
-      if (el.toggleLiveSync) el.toggleLiveSync.checked = liveDefault;
-      syncController.setEnabled(liveDefault);
       refreshActiveTab({ immediate: true });
     } else if (state.indexedThroughSeq > prevSeq) {
-      const wasAtRight = viewport.isAtRightEdge();
-      viewport.setBounds(minAt, maxAt, { extendRight: wasAtRight });
       refreshActiveTab({ immediate: true, preserveEventsLimit: true });
     }
   }
@@ -636,11 +879,27 @@ export async function initApp(doc = globalThis.document, deps = {}) {
         panel.classList?.toggle('active', panel.id === `panel-${tabName}`);
       }
     }
+    if (tabName === 'timeline' && state.timelineLayout !== 'table') {
+      onResize();
+      renderer.render();
+    }
+    if (state.meta && state.tabScopeKey[tabName] === currentScopeKey()) {
+      const needChart = tabName === 'timeline' && state.timelineLayout !== 'table' && !hasFreshChartForViewport();
+      const needStream =
+        tabName === 'timeline' &&
+        state.timelineLayout !== 'chart' &&
+        state.fetchedStreamScopeKey !== currentScopeKey();
+      if (!needChart && !needStream) {
+        updateRangeHeader();
+        return;
+      }
+    }
     await refreshActiveTab({ immediate: true });
   }
 
   async function switchTabAndFilterEvents(query) {
     eventsSqlView.queryFilter = String(query || '');
+    state.tabScopeKey['events-sql'] = '';
     await switchTab('events-sql');
   }
 
@@ -657,10 +916,38 @@ export async function initApp(doc = globalThis.document, deps = {}) {
   }
 
   // 绑定视口监听、按钮与快捷键
-  viewport.subscribe(() => {
-    renderer.render();
+  viewport.subscribe((vp, reason) => {
+    renderer.invalidateLayout();
+    renderer.scheduleRender();
+    if (suppressViewportRefresh) return;
+    if (reason === 'resize') {
+      updateRangeHeader();
+      if (state.activeTab === 'timeline' && state.timelineLayout !== 'table' && vp.lod === 'macro') {
+        refreshActiveTab();
+      }
+      return;
+    }
+    if (reason === 'preset' || reason === 'focus' || reason === 'brush') {
+      refreshActiveTab({ immediate: true });
+      return;
+    }
+    if (state.activeTab === 'timeline' && reason === 'pan' && isCoveredByFetchedRange(vp)) {
+      updateRangeHeader();
+      if (state.timelineLayout !== 'chart') {
+        scheduleStreamOnlyRefresh();
+      }
+      return;
+    }
     refreshActiveTab();
   });
+
+  if (el.timelineLayoutSwitch?.addEventListener) {
+    el.timelineLayoutSwitch.addEventListener('click', (ev) => {
+      const btn = ev.target?.closest?.('[data-timeline-layout]');
+      if (!btn?.dataset?.timelineLayout) return;
+      setTimelineLayout(btn.dataset.timelineLayout);
+    });
+  }
 
   if (el.presetBar?.addEventListener) {
     el.presetBar.addEventListener('click', (ev) => {
@@ -712,6 +999,7 @@ export async function initApp(doc = globalThis.document, deps = {}) {
 
   el.btnDrawerCollapse?.addEventListener?.('click', () => {
     el.drawerAside?.classList?.toggle('collapsed');
+    syncDrawerCollapseButton();
     const wrapW = el.timelineWrap?.clientWidth || 1200;
     viewport.setWidth(Math.max(200, wrapW - DEFAULT_LABEL_WIDTH));
   });
@@ -741,6 +1029,7 @@ export async function initApp(doc = globalThis.document, deps = {}) {
 
   function handleDesktopDropResult(res) {
     el.dropOverlay?.classList?.add('hidden');
+    setLoadingOverlay(null);
     if (res?.cancelled) return;
     if (res?.ok && res.meta) {
       showError(null);
@@ -754,6 +1043,8 @@ export async function initApp(doc = globalThis.document, deps = {}) {
   async function openSourceByPath(rawPath) {
     const clean = String(rawPath || '').trim();
     if (!clean) return;
+    setLoadingOverlay(`正在打开目录并同步观察索引：${clean} ...`);
+    await yieldForPaint();
     try {
       const nextMeta = await fetchFns.postOpenSource({ path: clean });
       showError(null);
@@ -761,6 +1052,8 @@ export async function initApp(doc = globalThis.document, deps = {}) {
       applyMeta(nextMeta, { initial: true });
     } catch (err) {
       if (err?.code !== 'ABORTED') showError(err);
+    } finally {
+      setLoadingOverlay(null);
     }
   }
 
@@ -779,10 +1072,24 @@ export async function initApp(doc = globalThis.document, deps = {}) {
   }
 
   async function triggerPickOrDialog() {
-    const pickFn = globalThis.window?.pywebview?.api?.pick_folder;
-    if (typeof pickFn === 'function') {
+    const pyApi = globalThis.window?.pywebview?.api;
+    if (typeof pyApi?.pick_folder_path === 'function') {
       try {
-        handleDesktopDropResult(await pickFn());
+        const picked = await pyApi.pick_folder_path();
+        if (picked?.cancelled) return;
+        if (picked?.ok && picked.path) {
+          await openSourceByPath(picked.path);
+        } else if (picked?.error) {
+          showError(new Error(picked.error));
+        }
+      } catch (err) {
+        showError(err);
+      }
+      return;
+    }
+    if (typeof pyApi?.pick_folder === 'function') {
+      try {
+        handleDesktopDropResult(await pyApi.pick_folder());
       } catch (err) {
         showError(err);
       }
@@ -830,6 +1137,35 @@ export async function initApp(doc = globalThis.document, deps = {}) {
     dragDepth = Math.max(0, dragDepth - 1);
     if (dragDepth === 0) el.dropOverlay?.classList?.add('hidden');
   };
+  function probeManifestEntry(dirEntry, candidates, onFound, onMissing) {
+    let idx = 0;
+    const tryNext = () => {
+      if (idx >= candidates.length) {
+        onMissing();
+        return;
+      }
+      const rel = candidates[idx];
+      idx += 1;
+      const slash = rel.indexOf('/');
+      const trySubDir = () => {
+        if (slash > 0 && typeof dirEntry.getDirectory === 'function') {
+          const subName = rel.slice(0, slash);
+          const leafName = rel.slice(slash + 1);
+          dirEntry.getDirectory(
+            subName,
+            { create: false },
+            (subEntry) => subEntry.getFile(leafName, { create: false }, onFound, tryNext),
+            tryNext,
+          );
+          return;
+        }
+        tryNext();
+      };
+      dirEntry.getFile(rel, { create: false }, onFound, trySubDir);
+    };
+    tryNext();
+  }
+
   const onDrop = (ev) => {
     dragDepth = 0;
     el.dropOverlay?.classList?.add('hidden');
@@ -844,17 +1180,21 @@ export async function initApp(doc = globalThis.document, deps = {}) {
     const entry = ev.dataTransfer?.items?.[0]?.webkitGetAsEntry?.();
     const postWithObjects = globalThis.window?.chrome?.webview?.postMessageWithAdditionalObjects;
     if (entry?.isDirectory && typeof entry.getFile === 'function' && typeof postWithObjects === 'function') {
-      entry.getFile(
-        'manifest.json',
-        { create: false },
+      probeManifestEntry(
+        entry,
+        ['manifest.json', 'export/manifest.json', 'run/manifest.json'],
         (fileEntry) => {
           fileEntry.file(
             async (manifestFile) => {
+              setLoadingOverlay(`正在打开拖入目录并同步观察索引：${entry.name} ...`);
+              await yieldForPaint();
               try {
                 postWithObjects('FilesDropped', [manifestFile]);
                 handleDesktopDropResult(await pyApi.consume_dropped_probe());
               } catch (err) {
                 showError(err);
+              } finally {
+                setLoadingOverlay(null);
               }
             },
             () => showError(new Error(`Unable to read manifest.json inside dropped folder: ${entry.name}`)),
@@ -904,18 +1244,23 @@ export async function initApp(doc = globalThis.document, deps = {}) {
     drawer,
     diagnosticsView,
     eventsSqlView,
+    activityStreamView,
     renderer,
     syncController,
     openWakeup,
     openEvent,
     handleJump,
     switchTab,
+    setTimelineLayout,
     applyMeta,
     refreshActiveTab,
     openSourceByPath,
     triggerPickOrDialog,
     destroy: () => {
       syncController.stop();
+      if (refreshTimer) clearTimeout(refreshTimer);
+      if (streamOnlyTimer) clearTimeout(streamOnlyTimer);
+      activityStreamView.destroy?.();
       renderer.destroy?.();
       doc.removeEventListener?.('keydown', onKeyDown);
       doc.removeEventListener?.('dragenter', onDragEnter);

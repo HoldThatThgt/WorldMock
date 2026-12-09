@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
 import threading
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -39,6 +40,8 @@ _MAX_POST_BYTES = 1024 * 1024
 
 #: 允许切换数据源的本机回环客户端地址集合。
 _LOOPBACK_CLIENT_HOSTS = frozenset({"127.0.0.1", "::1", "::ffff:127.0.0.1"})
+#: 客户端主动取消或断开连接产生的常见套接字异常集合。
+_CLIENT_DISCONNECT_ERRORS = (BrokenPipeError, ConnectionAbortedError, ConnectionResetError)
 
 
 @dataclass
@@ -63,6 +66,14 @@ class _ViewerHTTPServer(ThreadingHTTPServer):
         """@brief 初始化 HTTP 服务并绑定查看器共享状态。"""
         self.viewer_state = viewer_state
         super().__init__(server_address, handler_cls)
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        """@brief 拦截客户端主动断开连接异常并记录单行英文错误日志，避免标准错误堆栈洪泛。"""
+        exc = sys.exc_info()[1]
+        if isinstance(exc, _CLIENT_DISCONNECT_ERRORS):
+            logging.error("Client %s disconnected abruptly: %s", client_address, exc)
+            return
+        super().handle_error(request, client_address)
 
 
 def _error_status_and_code(error: ViewerError) -> tuple[int, str]:
@@ -200,6 +211,15 @@ def _dispatch_get_api(state: ViewerState, path: str, query: dict[str, list[str]]
         return queries_timeline.query_timeline(layout, _parse_scope(query, True), include_minimap)
     if path == "/api/series":
         return queries_timeline.query_series(layout, _parse_scope(query, True))
+    if path == "/api/activity-stream":
+        stream_filters = {
+            "slot": query.get("slot", [""])[0],
+            "q": query.get("q", [""])[0],
+            "include_rejected": query.get("include_rejected", ["1"])[0] != "0",
+            "cursor": _parse_optional_int(query, "cursor") or 0,
+            "limit": _parse_optional_int(query, "limit") or 200,
+        }
+        return queries_timeline.query_activity_stream(layout, _parse_scope(query), stream_filters)
     if path == "/api/wakeups":
         cursor = _parse_optional_int(query, "cursor") or 0
         limit = _parse_optional_int(query, "limit") or 100
@@ -244,18 +264,24 @@ def _dispatch_get_api_detail(state: ViewerState, path: str, query: dict[str, lis
 class _ViewerRequestHandler(BaseHTTPRequestHandler):
     """@brief 处理查看器静态页面与只读 JSON API 请求。"""
 
+    protocol_version = "HTTP/1.1"
+
     def log_message(self, format: str, *args: Any) -> None:
         """@brief 将标准 HTTP 访问日志路由到 logging.debug，保持标准输出洁净。"""
         logging.debug("HTTP %s: " + format, self.address_string(), *args)
 
     def _send_bytes(self, status: int, content_type: str, body: bytes) -> None:
-        """@brief 发送带缓存禁用头的原始 HTTP 响应字节。"""
-        self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
+        """@brief 发送带缓存禁用头的原始 HTTP 响应字节，客户端取消连接时静默关闭。"""
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+        except _CLIENT_DISCONNECT_ERRORS as error:
+            self.close_connection = True
+            logging.error("Client disconnected before HTTP response completed: %s", error)
 
     def _send_json(self, status: int, payload: Any) -> None:
         """@brief 序列化并发送 UTF-8 JSON 响应。"""

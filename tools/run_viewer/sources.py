@@ -33,6 +33,9 @@ from tools.run_viewer.models import (
 _PERSONA_ASSET_RE = re.compile(r"personas/[^/]+\.toml")
 #: 导出末尾探测单次读取块大小（字节）。
 _TAIL_CHUNK_BYTES = 65536
+#: 不可变源目录人物显示名内存缓存，避免视口平移缩放反复读盘解析 TOML。
+_AGENT_NAMES_CACHE: dict[tuple[str, str, str], dict[int, str]] = {}
+_AGENT_NAMES_CACHE_LIMIT = 64
 
 
 def _parse_epoch_seconds(value: Any, label: str) -> int:
@@ -472,7 +475,11 @@ def _names_from_world_state(identity: SourceIdentity) -> dict[int, str]:
 
 
 def read_agent_names(identity: SourceIdentity) -> dict[int, str]:
-    """@brief 读取全部参与人物的显示姓名映射（优先冻结人设表，缺省补全 agent <id>）。"""
+    """@brief 读取全部参与人物的显示姓名映射（优先冻结人设表，缺省补全 agent <id> 并缓存结果）。"""
+    cache_key = (str(identity.root), identity.run_id, identity.source_kind)
+    cached = _AGENT_NAMES_CACHE.get(cache_key)
+    if cached is not None:
+        return dict(cached)
     names = _names_from_frozen_personas(identity)
     missing_ids = [aid for aid in identity.agent_ids if aid not in names]
     if missing_ids:
@@ -482,7 +489,11 @@ def read_agent_names(identity: SourceIdentity) -> dict[int, str]:
                 names[aid] = fallback_names[aid]
     for aid in identity.agent_ids:
         names.setdefault(aid, f"agent {aid}")
-    return {aid: names[aid] for aid in sorted(names)}
+    ordered = {aid: names[aid] for aid in sorted(names)}
+    if len(_AGENT_NAMES_CACHE) >= _AGENT_NAMES_CACHE_LIMIT:
+        _AGENT_NAMES_CACHE.pop(next(iter(_AGENT_NAMES_CACHE)))
+    _AGENT_NAMES_CACHE[cache_key] = ordered
+    return dict(ordered)
 
 
 def read_liveness_status(identity: SourceIdentity) -> dict[str, Any] | None:

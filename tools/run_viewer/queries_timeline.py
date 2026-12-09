@@ -12,7 +12,8 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from worldmock.exchange_engine.definitions.body_constants import BODY_CONSTANTS
-from tools.run_viewer import continuous_use, indexer, sources, wording_adapter
+from worldmock.exchange_engine.definitions.constants import WEATHER_LABELS
+from tools.run_viewer import indexer, sources, wording_adapter
 from tools.run_viewer.models import (
     AGENT_PALETTE,
     CacheLayout,
@@ -33,6 +34,8 @@ _CURVE_FIELDS = (
 _PHONE_KINDS = frozenset({"app_foreground", "order_notification", "payment_notification"})
 #: 宏观模式下短停留合并阈值（秒）。
 _MACRO_SHORT_STAY_SECONDS = 7200
+#: 唤醒状态严重度排序，确保拒绝与重试不被常规压缩遮挡。
+_WAKEUP_SEVERITY = {"normal": 0, "compacted": 1, "sub_session": 2, "retry": 3, "rejected": 4}
 
 
 def _validate_window(scope: QueryScope) -> tuple[int, int]:
@@ -156,9 +159,12 @@ def _fill_minimap_counts(
 
 
 def _weather_lookup(conn: sqlite3.Connection) -> dict[tuple[str, str], dict[str, Any]]:
-    """@brief 预加载城市每日天气映射表。"""
+    """@brief 预加载城市每日天气映射表并附加规范中文天气标签。"""
     rows = conn.execute("SELECT city_id, local_date, condition, speed_factor FROM city_weather").fetchall()
-    return {(r[0], r[1]): {"condition": r[2], "speed_factor": r[3]} for r in rows}
+    return {
+        (r[0], r[1]): {"condition": r[2], "label": WEATHER_LABELS.get(r[2], r[2]), "speed_factor": r[3]}
+        for r in rows
+    }
 
 
 def _query_stays(
@@ -230,7 +236,10 @@ def _build_macro_buckets(
     ).fetchall()
     for slot, kind, act_s, act_e in rows:
         target_key = "main_by_kind" if slot == "main" else "side_by_kind"
-        for b in buckets:
+        b0 = max(0, ((max(act_s, start) - start) * bucket_count) // span)
+        b1 = min(bucket_count - 1, ((min(act_e, end) - start) * bucket_count) // span)
+        for idx in range(b0, b1 + 1):
+            b = buckets[idx]
             overlap = min(act_e, b["t1"]) - max(act_s, b["t0"])
             if overlap > 0:
                 b[target_key][kind] = b[target_key].get(kind, 0) + overlap
@@ -271,44 +280,14 @@ def _build_macro_wakeups(
         entry["compaction_count"] += int(comp or 0)
         if comp:
             entry["has_compaction"] = True
-        if (rej or ret or comp) and entry["first_anomaly_wakeup_id"] is None:
-            entry["first_anomaly_wakeup_id"] = wid
-            entry["wakeup_id"] = wid
-            entry["kind"] = "compacted" if comp else ("rejected" if rej else "retry")
+        if rej or ret or comp:
+            cand_kind = "rejected" if rej else ("retry" if ret else "compacted")
+            cur_rank = _WAKEUP_SEVERITY[entry["kind"]]
+            if entry["first_anomaly_wakeup_id"] is None or _WAKEUP_SEVERITY[cand_kind] > cur_rank:
+                entry["first_anomaly_wakeup_id"] = wid
+                entry["wakeup_id"] = wid
+                entry["kind"] = cand_kind
     return [buckets[k] for k in sorted(buckets)]
-
-
-def _compute_agent_cu_index(
-    conn: sqlite3.Connection,
-    agent_id: int,
-    tz: ZoneInfo,
-) -> continuous_use.ContinuousUseIndex | None:
-    """@brief 为指定人物计算连续使用索引以生成规范标号文案。"""
-    act_rows = conn.execute(
-        "SELECT activity_id, agent_id, kind, app_id, started_at, ended_at, accept_seq, display_label "
-        "FROM activities WHERE agent_id = ? AND kind = 'interact' AND app_id IS NOT NULL "
-        "ORDER BY started_at ASC, activity_id ASC",
-        (agent_id,),
-    ).fetchall()
-    if not act_rows:
-        return None
-    activities = [
-        {"activity_id": r[0], "agent_id": r[1], "kind": r[2], "app_id": r[3],
-         "started_at": r[4], "ended_at": r[5], "accept_seq": r[6], "display_label": r[7]}
-        for r in act_rows
-    ]
-    seg_rows = conn.execute(
-        "SELECT activity_id, agent_id, start_ts, end_ts, progress_seq, content_id "
-        "FROM activity_segments WHERE agent_id = ? ORDER BY start_ts ASC, progress_seq ASC",
-        (agent_id,),
-    ).fetchall()
-    segments_by_aid: dict[str, list[dict[str, Any]]] = {}
-    for aid, ag_id, s_ts, e_ts, p_seq, cid in seg_rows:
-        segments_by_aid.setdefault(aid, []).append({
-            "activity_id": aid, "agent_id": ag_id, "start_ts": s_ts,
-            "end_ts": e_ts, "progress_seq": p_seq, "content_id": cid,
-        })
-    return continuous_use.compute_continuous_uses(activities, segments_by_aid, tz)
 
 
 def _segments_for_window(
@@ -350,6 +329,8 @@ def _query_micro_phone_events(
     rows = conn.execute(
         "SELECT event_seq, occurred_at, byte_offset, byte_length FROM event_index "
         "WHERE agent_id = ? AND event_type = 'environment_event' AND occurred_at BETWEEN ? AND ? "
+        "AND (summary_text LIKE '世界事件 · app 前台%' OR summary_text LIKE '世界事件 · 订单通知%' "
+        "OR summary_text LIKE '世界事件 · 消费通知%') "
         "ORDER BY event_seq ASC",
         (agent_id, start, end),
     ).fetchall()
@@ -375,29 +356,28 @@ def _query_meso_micro_activities(
     conn: sqlite3.Connection,
     agent_id: int,
     window: tuple[int, int],
-    tz: ZoneInfo,
     segments_by_aid: dict[str, list[dict[str, Any]]],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """@brief 中观与微观模式下查询主副槽位活动条块及连续使用标记。"""
+    """@brief 中观与微观模式下查询主副槽位活动条块、所属唤醒及预计算连续使用标记。"""
     start, end = window
     rows = conn.execute(
-        "SELECT activity_id, kind, slot, started_at, ended_at, status, continuous_group_id, display_label "
-        "FROM activities WHERE agent_id = ? AND started_at <= ? AND ended_at >= ? "
-        "ORDER BY started_at ASC, activity_id ASC",
+        "SELECT a.activity_id, a.kind, a.slot, a.started_at, a.ended_at, a.status, "
+        "a.continuous_group_id, a.continuous_mark, a.continuous_label, a.display_label, "
+        "a.accept_seq, ei.wakeup_id "
+        "FROM activities a LEFT JOIN event_index ei ON ei.event_seq = a.accept_seq "
+        "WHERE a.agent_id = ? AND a.started_at <= ? AND a.ended_at >= ? "
+        "ORDER BY a.started_at ASC, a.activity_id ASC",
         (agent_id, end, start),
     ).fetchall()
-    has_cu = any(r[6] is not None for r in rows)
-    cu_index = _compute_agent_cu_index(conn, agent_id, tz) if has_cu else None
     main_acts: list[dict[str, Any]] = []
     side_acts: list[dict[str, Any]] = []
-    for aid, kind, slot, s_at, e_at, status, cu_gid, label in rows:
-        mark = "—"
-        if cu_gid is not None and cu_index is not None:
-            mark = continuous_use.format_continuous_mark(cu_index, aid, tz)
+    for aid, kind, slot, s_at, e_at, status, cu_gid, cu_mark, cu_label, label, acc_seq, wid in rows:
         item = {
             "activity_id": aid, "kind": kind, "started_at": s_at, "ended_at": e_at,
             "status": status, "label": label, "continuous_group_id": cu_gid,
-            "continuous_mark": mark, "segments": segments_by_aid.get(aid, []),
+            "continuous_mark": cu_mark or "—", "continuous_label": cu_label,
+            "accept_seq": acc_seq, "wakeup_id": wid,
+            "segments": segments_by_aid.get(aid, []),
         }
         (main_acts if slot == "main" else side_acts).append(item)
     return main_acts, side_acts
@@ -418,14 +398,14 @@ def _query_meso_micro_wakeups(
     ).fetchall()
     result = []
     for wid, ts, rej, ret, comp, sub_kind in rows:
-        if sub_kind is not None:
-            kind = "sub_session"
-        elif comp:
-            kind = "compacted"
-        elif rej > 0:
+        if rej > 0:
             kind = "rejected"
         elif ret > 0:
             kind = "retry"
+        elif sub_kind is not None:
+            kind = "sub_session"
+        elif comp:
+            kind = "compacted"
         else:
             kind = "normal"
         result.append({
@@ -457,7 +437,7 @@ def _build_agent_track(
             "wakeups": _build_macro_wakeups(conn, agent_id, start, end, scope.width_px),
         }
     segs_by_aid = _segments_for_window(conn, agent_id, start, end, catalog) if lod == "micro" else {}
-    main_acts, side_acts = _query_meso_micro_activities(conn, agent_id, (start, end), tz, segs_by_aid)
+    main_acts, side_acts = _query_meso_micro_activities(conn, agent_id, (start, end), segs_by_aid)
     phone_events = (
         _query_micro_phone_events(conn, layout, agent_id, (start, end), catalog)
         if lod == "micro" and catalog is not None else []
@@ -559,3 +539,157 @@ def query_series(layout: CacheLayout, scope: QueryScope) -> dict[str, Any]:
         raise
     finally:
         conn.close()
+
+
+def _stream_lookups(conn: sqlite3.Connection) -> tuple[dict[str, str], dict[str, int]]:
+    """@brief 从观察索引预加载地点显示名与订单金额映射供活动流水表组装使用。"""
+    loc_rows = conn.execute("SELECT DISTINCT location_id, display_name FROM location_stays").fetchall()
+    loc_names = {str(r[0]): str(r[1]) for r in loc_rows if r[0]}
+    ord_rows = conn.execute("SELECT order_id, total_price_fen FROM orders_index").fetchall()
+    order_totals = {str(r[0]): int(r[1]) for r in ord_rows if r[0] and r[1] is not None}
+    return loc_names, order_totals
+
+
+def _stream_activity_rows(
+    conn: sqlite3.Connection,
+    scope: QueryScope,
+    target_ids: list[int],
+    meta_ctx: tuple[dict[int, str], dict[int, str], dict[str, str], dict[str, int]],
+) -> list[dict[str, Any]]:
+    """@brief 查询视口内全部活动流水条目并附带所属唤醒、地点名与购买花销。"""
+    if not target_ids:
+        return []
+    names, palette, loc_names, order_totals = meta_ctx
+    ph = ",".join("?" for _ in target_ids)
+    clauses, params = [f"a.agent_id IN ({ph})"], list(target_ids)
+    if scope.start is not None:
+        clauses.append("a.ended_at >= ?")
+        params.append(int(scope.start))
+    if scope.end is not None:
+        clauses.append("a.started_at <= ?")
+        params.append(int(scope.end))
+    sql = (
+        "SELECT a.activity_id, a.agent_id, a.kind, a.slot, a.started_at, a.ended_at, a.status, "
+        "a.location_id, a.order_ids_json, a.accept_seq, a.continuous_group_id, "
+        "a.continuous_mark, a.continuous_label, a.display_label "
+        f"FROM activities a WHERE {' AND '.join(clauses)} "
+        "ORDER BY a.started_at ASC, a.ended_at ASC, a.activity_id ASC"
+    )
+    items: list[dict[str, Any]] = []
+    for row in conn.execute(sql, params).fetchall():
+        aid, ag_id, kind, slot, s_at, e_at, status, loc_id = row[:8]
+        ord_json, acc_seq, cu_gid, cu_mark, cu_label, label = row[8:]
+        order_ids = json.loads(ord_json) if ord_json else []
+        spent = sum(order_totals.get(str(oid), 0) for oid in order_ids) if order_ids else 0
+        items.append({
+            "row_kind": "activity", "id": aid, "activity_id": aid, "agent_id": ag_id,
+            "agent_name": names.get(ag_id, f"agent {ag_id}"), "agent_color": palette.get(ag_id, "#58a6ff"),
+            "slot": slot, "kind": kind, "started_at": s_at, "ended_at": e_at,
+            "duration_seconds": max(0, int(e_at) - int(s_at)),
+            "location_name": loc_names.get(str(loc_id), str(loc_id or "")),
+            "label": label, "status": status, "continuous_group_id": cu_gid,
+            "continuous_mark": cu_mark or "—", "continuous_label": cu_label,
+            "spent_fen": spent if spent > 0 else None, "wakeup_id": None, "event_seq": acc_seq,
+        })
+    return items
+
+
+def _stream_rejection_rows(
+    conn: sqlite3.Connection,
+    scope: QueryScope,
+    target_ids: list[int],
+    meta_ctx: tuple[dict[int, str], dict[int, str]],
+) -> list[dict[str, Any]]:
+    """@brief 查询视口内被拒绝动作条目并格式化为可穿插展示的流水行。"""
+    if not target_ids:
+        return []
+    names, palette = meta_ctx
+    ph = ",".join("?" for _ in target_ids)
+    clauses, params = [f"agent_id IN ({ph})"], list(target_ids)
+    if scope.start is not None:
+        clauses.append("occurred_at >= ?")
+        params.append(int(scope.start))
+    if scope.end is not None:
+        clauses.append("occurred_at <= ?")
+        params.append(int(scope.end))
+    sql = (
+        "SELECT event_seq, agent_id, occurred_at, wakeup_id, error_code, reason, fix "
+        f"FROM action_rejections WHERE {' AND '.join(clauses)} ORDER BY occurred_at ASC, event_seq ASC"
+    )
+    return [
+        {
+            "row_kind": "rejection", "id": f"rej-{seq}", "activity_id": None, "agent_id": ag_id,
+            "agent_name": names.get(ag_id, f"agent {ag_id}"), "agent_color": palette.get(ag_id, "#58a6ff"),
+            "slot": "rejected", "kind": "rejected", "started_at": ts, "ended_at": ts,
+            "duration_seconds": 0, "location_name": "", "label": f"{code}: {reason}",
+            "error_code": code, "reason": reason, "fix": fix, "status": "rejected",
+            "continuous_group_id": None, "continuous_mark": "—", "continuous_label": None,
+            "spent_fen": None, "wakeup_id": wid, "event_seq": seq,
+        }
+        for seq, ag_id, ts, wid, code, reason, fix in conn.execute(sql, params).fetchall()
+    ]
+
+
+def _matches_stream_filter(row: dict[str, Any], slot_filter: str, query_lower: str) -> bool:
+    """@brief 判断单条流水行是否满足槽位类型与关键词筛选条件。"""
+    if slot_filter and row["slot"] != slot_filter:
+        return False
+    if not query_lower:
+        return True
+    haystack = " ".join(
+        str(row.get(k) or "") for k in ("label", "location_name", "agent_name", "kind", "wakeup_id", "continuous_label")
+    ).lower()
+    return query_lower in haystack
+
+
+def _hydrate_stream_wakeups(conn: sqlite3.Connection, page: list[dict[str, Any]]) -> None:
+    """@brief 仅针对当前分页返回的活动流水行按 event_seq 批量补全所属 wakeup_id。"""
+    seqs = sorted({
+        int(row["event_seq"])
+        for row in page
+        if row["row_kind"] == "activity" and row.get("wakeup_id") is None and row.get("event_seq") is not None
+    })
+    if not seqs:
+        return
+    ph = ",".join("?" for _ in seqs)
+    rows = conn.execute(f"SELECT event_seq, wakeup_id FROM event_index WHERE event_seq IN ({ph})", seqs).fetchall()
+    wid_map = {int(seq): wid for seq, wid in rows if wid}
+    for item in page:
+        if item["row_kind"] == "activity" and item.get("wakeup_id") is None and item.get("event_seq") is not None:
+            item["wakeup_id"] = wid_map.get(int(item["event_seq"]))
+
+
+def query_activity_stream(
+    layout: CacheLayout,
+    scope: QueryScope,
+    filters: dict[str, Any],
+) -> dict[str, Any]:
+    """@brief 按时间顺序分页查询视口内的可读活动流水及可选穿插的业务拒绝记录。"""
+    slot_filter = str(filters.get("slot") or "").strip().lower()
+    query_lower = str(filters.get("q") or "").strip().lower()
+    include_rejected = bool(filters.get("include_rejected", True)) or slot_filter == "rejected"
+    eff_cursor = max(0, int(filters.get("cursor", 0) or 0))
+    eff_limit = max(1, min(500, int(filters.get("limit", 200) or 200)))
+    target_ids = _target_agents(layout, scope)
+    names = sources.read_agent_names(layout.identity)
+    palette = _agent_palette_map(layout.identity.agent_ids)
+    conn = indexer.open_cache_ro(layout.cache_path)
+    try:
+        loc_names, order_totals = _stream_lookups(conn)
+        rows: list[dict[str, Any]] = []
+        if slot_filter != "rejected":
+            rows.extend(_stream_activity_rows(conn, scope, target_ids, (names, palette, loc_names, order_totals)))
+        if include_rejected:
+            rows.extend(_stream_rejection_rows(conn, scope, target_ids, (names, palette)))
+        filtered = [r for r in rows if _matches_stream_filter(r, slot_filter, query_lower)]
+        filtered.sort(key=lambda r: (r["started_at"], r["ended_at"], r.get("event_seq") or 0, r["id"]))
+        total = len(filtered)
+        page = filtered[eff_cursor:eff_cursor + eff_limit]
+        _hydrate_stream_wakeups(conn, page)
+    except Exception as error:
+        logging.error("Activity stream query failed: %s", error)
+        raise
+    finally:
+        conn.close()
+    next_cursor = eff_cursor + len(page) if eff_cursor + len(page) < total else None
+    return {"items": page, "total": total, "next_cursor": next_cursor}

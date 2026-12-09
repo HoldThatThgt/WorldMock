@@ -78,12 +78,18 @@
           <button type="button" class="stage-tab" role="tab" aria-selected="false" data-tab="events-sql">事件流与只读 SQL 审计</button>
         </nav>
 
-        <section id="panel-timeline" class="stage-panel active" role="tabpanel">
+        <section id="panel-timeline" class="stage-panel active" role="tabpanel" data-layout="split">
           <div class="minimap-wrap">
             <canvas id="minimap-canvas" class="minimap-canvas"></canvas>
           </div>
           <div class="timeline-toolbar">
             <div class="legend-items">
+              <span class="legend-chip"><i class="swatch swatch-sleep"></i>睡眠</span>
+              <span class="legend-chip"><i class="swatch swatch-travel"></i>出行</span>
+              <span class="legend-chip"><i class="swatch swatch-interact"></i>互动</span>
+              <span class="legend-chip"><i class="swatch swatch-purchase"></i>购买</span>
+              <span class="legend-chip"><i class="swatch swatch-search"></i>搜索/助手</span>
+              <span class="legend-sep">|</span>
               <span class="legend-chip"><i class="dot dot-normal"></i>常规唤醒</span>
               <span class="legend-chip"><i class="dot dot-rejected"></i>拒绝</span>
               <span class="legend-chip"><i class="dot dot-retry"></i>截断重试</span>
@@ -93,6 +99,11 @@
               <span class="legend-chip"><i class="swatch swatch-emerg"></i>紧急 &lt;400</span>
             </div>
             <div class="timeline-actions">
+              <div class="layout-switch" id="timeline-layout-switch" role="group" aria-label="时间轴展示方式">
+                <button type="button" class="mini-btn active" data-timeline-layout="split">分屏（图+表）</button>
+                <button type="button" class="mini-btn" data-timeline-layout="table">仅流水表</button>
+                <button type="button" class="mini-btn" data-timeline-layout="chart">仅时间轴图</button>
+              </div>
               <button type="button" id="btn-expand-all" class="mini-btn">全部展开</button>
               <button type="button" id="btn-collapse-all" class="mini-btn">全部折叠</button>
               <button type="button" id="btn-zoom-in" class="mini-btn" title="放大 (+)">+</button>
@@ -103,6 +114,7 @@
             <canvas id="timeline-canvas" class="timeline-canvas" tabindex="0"></canvas>
             <div id="timeline-tooltip" class="timeline-tooltip hidden"></div>
           </div>
+          <div class="activity-stream-wrap" id="activity-stream-wrap"></div>
         </section>
 
         <section id="panel-diagnostics" class="stage-panel" role="tabpanel">
@@ -116,10 +128,10 @@
 
       <div id="drawer-resizer" class="drawer-resizer" role="separator" aria-orientation="vertical" tabindex="0"></div>
 
-      <aside id="inspector-drawer" class="inspector-drawer" aria-label="右侧唤醒检查抽屉">
+      <aside id="inspector-drawer" class="inspector-drawer collapsed" aria-label="右侧唤醒检查抽屉">
         <div class="drawer-chrome">
           <span class="drawer-title">因果检查抽屉</span>
-          <button type="button" id="btn-drawer-collapse" class="icon-btn" title="收起/展开抽屉">»</button>
+          <button type="button" id="btn-drawer-collapse" class="icon-btn" title="收起/展开抽屉">«</button>
         </div>
         <div id="drawer-content" class="drawer-content">
           <div class="empty-state">点击时间轴活动、唤醒、异常钉、曲线点或事件行展开因果现场。</div>
@@ -129,6 +141,10 @@
 
     <div id="drop-overlay" class="drop-overlay hidden" aria-hidden="true">
       <div class="drop-overlay-box">松开以打开运行目录或导出目录</div>
+    </div>
+
+    <div id="loading-overlay" class="drop-overlay hidden" aria-live="polite">
+      <div class="drop-overlay-box" id="loading-overlay-text">正在打开目录并同步观察索引...</div>
     </div>
 
     <dialog id="source-dialog" class="lineage-dialog">

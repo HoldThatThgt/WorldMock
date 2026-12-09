@@ -86,8 +86,34 @@ export function pickLodMode(viewStart, viewEnd) {
   return 'macro';
 }
 
-/** @brief 生成按目标时区对齐（跨夏令时严格对齐本地零点/整点）的刻度数组。 */
-export function computeTimeTicks(viewStart, viewEnd, timezone = 'UTC') {
+const TICK_STEPS = Object.freeze([
+  60,
+  300,
+  900,
+  1800,
+  3600,
+  2 * 3600,
+  3 * 3600,
+  4 * 3600,
+  6 * 3600,
+  12 * 3600,
+  86400,
+  2 * 86400,
+  7 * 86400,
+  14 * 86400,
+]);
+
+function pickTickStep(span, widthPx) {
+  const safeWidth = Math.max(240, Number(widthPx) || 1200);
+  const approxStep = (span * 95) / safeWidth;
+  for (const step of TICK_STEPS) {
+    if (step >= approxStep) return step;
+  }
+  return 14 * 86400;
+}
+
+/** @brief 生成按目标时区与视口像素密度自适应对齐（跨夏令时严格对齐本地零点/整点）的刻度数组。 */
+export function computeTimeTicks(viewStart, viewEnd, timezone = 'UTC', widthPx = 1200) {
   const start = Math.floor(Number(viewStart));
   const end = Math.ceil(Number(viewEnd));
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return [];
@@ -95,9 +121,10 @@ export function computeTimeTicks(viewStart, viewEnd, timezone = 'UTC') {
   const span = end - start;
   const tz = timezone || 'UTC';
   const ticks = [];
+  const stepSec = pickTickStep(span, widthPx);
 
-  if (span > 1.5 * 86400) {
-    const dayStep = span > 45 * 86400 ? 7 : span > 14 * 86400 ? 2 : 1;
+  if (stepSec >= 86400) {
+    const dayStep = Math.max(1, Math.round(stepSec / 86400));
     const startParts = getZonedParts(start, tz);
     let dayIndex = 0;
     let cursorParts = { year: startParts.year, month: startParts.month, day: startParts.day };
@@ -134,25 +161,27 @@ export function computeTimeTicks(viewStart, viewEnd, timezone = 'UTC') {
     return ticks;
   }
 
-  let stepSec = 3600;
-  if (span <= 3600) stepSec = 300;
-  else if (span <= 3 * 3600) stepSec = 900;
-  else if (span <= 8 * 3600) stepSec = 1800;
-  else if (span <= 24 * 3600) stepSec = 3600;
-  else stepSec = 4 * 3600;
-
   if (stepSec >= 3600) {
-    const hourStep = stepSec / 3600;
+    const hourStep = Math.max(1, Math.round(stepSec / 3600));
+    const showZeroTime = span <= 1.5 * 86400;
+    const minMidnightGap = stepSec * 0.55;
     const p0 = getZonedParts(start, tz);
     let cursor = zonedWallToEpoch(p0.year, p0.month, p0.day, p0.hour, 0, 0, tz, start);
+    const rawTicks = [];
+    const midnights = [];
     while (cursor <= end) {
       if (cursor >= start) {
         const p = getZonedParts(cursor, tz);
-        if (p.hour % hourStep === 0 || p.hour === 0) {
-          const isMidnight = p.hour === 0;
-          ticks.push({
+        const isMidnight = p.hour === 0;
+        if (isMidnight || p.hour % hourStep === 0) {
+          if (isMidnight) midnights.push(cursor);
+          rawTicks.push({
             t: cursor,
-            label: isMidnight ? `${pad2(p.month)}-${pad2(p.day)} 00:00` : `${pad2(p.hour)}:00`,
+            label: isMidnight
+              ? showZeroTime
+                ? `${pad2(p.month)}-${pad2(p.day)} 00:00`
+                : `${pad2(p.month)}-${pad2(p.day)}`
+              : `${pad2(p.hour)}:00`,
             isMajor: isMidnight,
             localDate: formatLocalDate(p),
             kind: isMidnight ? 'day' : 'hour',
@@ -162,6 +191,12 @@ export function computeTimeTicks(viewStart, viewEnd, timezone = 'UTC') {
       const pCur = getZonedParts(cursor + 3600, tz);
       const nextHour = zonedWallToEpoch(pCur.year, pCur.month, pCur.day, pCur.hour, 0, 0, tz, cursor + 3600);
       cursor = nextHour > cursor ? nextHour : cursor + 3600;
+    }
+    for (const tick of rawTicks) {
+      if (!tick.isMajor && midnights.some((mt) => Math.abs(tick.t - mt) < minMidnightGap)) {
+        continue;
+      }
+      ticks.push(tick);
     }
     return ticks;
   }

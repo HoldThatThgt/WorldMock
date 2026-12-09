@@ -18,8 +18,10 @@ from worldmock.recording_engine.projections.presentation.display_wording import 
 from worldmock.state.observation.labels import ACTIVITY_KIND_LABELS
 
 from tools.run_viewer.continuous_use import (
+    ContinuousUseGroup,
     compute_continuous_uses,
     format_continuation_note,
+    format_continuous_mark,
 )
 from tools.run_viewer.models import (
     CacheLayout,
@@ -40,6 +42,8 @@ from tools.run_viewer.wording_adapter import (
 )
 
 #: 工具层名称与阶段标签常量，与 quality.py 保持完全一致。
+_CACHE_SCHEMA_VERSION = 2
+_SYNC_COMMIT_PAGES = 16
 _PLAN_DAY_PURPOSE = "plan_day"
 _MEMORY_DIGEST_PURPOSE = "memory_digest"
 _SEARCH_SESSION_PURPOSE = "search_session"
@@ -62,6 +66,7 @@ _MEMOP_LABELS: dict[str, str] = {
 _CACHE_DDL = """
 CREATE TABLE meta_state (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    schema_version INTEGER NOT NULL,
     run_id TEXT NOT NULL,
     source_kind TEXT NOT NULL,
     first_event_id TEXT NOT NULL,
@@ -112,6 +117,8 @@ CREATE TABLE activities (
     order_ids_json TEXT NOT NULL DEFAULT '[]',
     accept_seq INTEGER,
     continuous_group_id TEXT,
+    continuous_mark TEXT NOT NULL DEFAULT '—',
+    continuous_label TEXT,
     display_label TEXT NOT NULL
 );
 CREATE INDEX idx_act_agent_time ON activities(agent_id, started_at, ended_at);
@@ -415,15 +422,15 @@ def _read_cached_meta(cache_path: Path) -> dict[str, Any] | None:
     try:
         conn = open_cache_ro(cache_path)
         row = conn.execute(
-            "SELECT run_id, source_kind, first_event_id, indexed_through_seq, indexed_event_id, "
-            "source_byte_cursor, balance_accumulators_json FROM meta_state WHERE singleton = 1"
+            "SELECT schema_version, run_id, source_kind, first_event_id, indexed_through_seq, "
+            "indexed_event_id, source_byte_cursor, balance_accumulators_json FROM meta_state WHERE singleton = 1"
         ).fetchone()
-        if row is None:
+        if row is None or int(row[0]) != _CACHE_SCHEMA_VERSION:
             return None
         return {
-            "run_id": row[0], "source_kind": row[1], "first_event_id": row[2],
-            "indexed_through_seq": int(row[3]), "indexed_event_id": row[4],
-            "source_byte_cursor": int(row[5]), "balance_accumulators": json.loads(row[6] or "{}"),
+            "run_id": row[1], "source_kind": row[2], "first_event_id": row[3],
+            "indexed_through_seq": int(row[4]), "indexed_event_id": row[5],
+            "source_byte_cursor": int(row[6]), "balance_accumulators": json.loads(row[7] or "{}"),
         }
     except (ViewerError, sqlite3.Error, json.JSONDecodeError, ValueError) as error:
         logging.error("Cached meta_state is invalid or unreadable: %s", error)
@@ -488,10 +495,10 @@ def _write_meta_state(
     """@brief 在当前事务内原子写入或更新 meta_state 单行水位与余额累加器。"""
     first_event_id, indexed_seq, indexed_event_id, byte_cursor = cursor_info
     conn.execute(
-        "INSERT OR REPLACE INTO meta_state VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT OR REPLACE INTO meta_state VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
-            identity.run_id, identity.source_kind, first_event_id, indexed_seq, indexed_event_id,
-            byte_cursor, json.dumps(dict(balances), ensure_ascii=False), identity.timezone,
+            _CACHE_SCHEMA_VERSION, identity.run_id, identity.source_kind, first_event_id, indexed_seq,
+            indexed_event_id, byte_cursor, json.dumps(dict(balances), ensure_ascii=False), identity.timezone,
             identity.window_start, identity.window_end, json.dumps(list(identity.agent_ids)),
             datetime.now(timezone.utc).isoformat(),
         ),
@@ -649,12 +656,12 @@ def _upsert_activity(state: _SyncState, snapshot: Mapping[str, Any], event: Mapp
             accept_seq = int(existing[2])
     label = render_activity_phrase(state.catalog, snapshot, [act_data.get("content_id")], state.orders_cache)
     state.conn.execute(
-        "INSERT OR REPLACE INTO activities VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT OR REPLACE INTO activities VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             aid, agent_id, kind, slot, started_at, ended_at, snapshot.get("planned_duration_seconds"),
             str(snapshot.get("status") or "active"), app_id, snapshot.get("location_id"),
             snapshot.get("destination_id"), snapshot.get("travel_method_id"),
-            act_data.get("query"), act_data.get("prompt"), order_ids_json, accept_seq, None, label,
+            act_data.get("query"), act_data.get("prompt"), order_ids_json, accept_seq, None, "—", None, label,
         ),
     )
     state.touched_activities.add(aid)
@@ -1156,8 +1163,15 @@ def _refresh_activity_labels(state: _SyncState) -> None:
             )
 
 
+def _render_continuous_group_label(state: _SyncState, group: ContinuousUseGroup) -> str:
+    """@brief 为两段及以上的连续使用链生成合并后的规范展示名称。"""
+    snap = {"kind": "interact", "data": {"app_id": group.app_id}}
+    content_ids = [cid for seg in group.segments for cid in seg.content_ids]
+    return render_activity_phrase(state.catalog, snap, content_ids, {})
+
+
 def _refresh_continuous_uses(state: _SyncState) -> None:
-    """@brief 基于库内全部 app 使用活动与正秒进度段增量重算连续使用分组并写回标记。"""
+    """@brief 基于库内全部 app 使用活动与正秒进度段增量重算连续使用分组并落表标号与合并名称。"""
     act_rows = state.conn.execute(
         "SELECT activity_id, agent_id, kind, app_id, accept_seq FROM activities "
         "WHERE kind = 'interact' AND app_id IS NOT NULL"
@@ -1177,14 +1191,27 @@ def _refresh_continuous_uses(state: _SyncState) -> None:
         })
     cu_index = compute_continuous_uses(activities, segs_by_aid, state.tz)
     state.conn.execute(
-        "UPDATE activities SET continuous_group_id = NULL WHERE kind = 'interact' AND app_id IS NOT NULL"
+        "UPDATE activities SET continuous_group_id = NULL, continuous_mark = '—', continuous_label = NULL "
+        "WHERE kind = 'interact' AND app_id IS NOT NULL"
     )
+    group_labels = {
+        grp.group_id: _render_continuous_group_label(state, grp)
+        for grp in cu_index.groups
+        if len(grp.segments) > 1
+    }
+    updates: list[tuple[str, str, str, str]] = []
     for aid, entries in cu_index.by_activity.items():
         multi_groups = [grp.group_id for grp, _ in entries if len(grp.segments) > 1]
         if multi_groups:
-            state.conn.execute(
-                "UPDATE activities SET continuous_group_id = ? WHERE activity_id = ?", (multi_groups[0], aid)
-            )
+            gid = multi_groups[0]
+            mark = format_continuous_mark(cu_index, aid, state.tz)
+            updates.append((gid, mark, group_labels[gid], aid))
+    if updates:
+        state.conn.executemany(
+            "UPDATE activities SET continuous_group_id = ?, continuous_mark = ?, continuous_label = ? "
+            "WHERE activity_id = ?",
+            updates,
+        )
     for accept_seq in cu_index.by_acceptance:
         note = format_continuation_note(cu_index, accept_seq, state.tz)
         row = state.conn.execute("SELECT summary_text FROM event_index WHERE event_seq = ?", (accept_seq,)).fetchone()
@@ -1197,20 +1224,33 @@ def _refresh_continuous_uses(state: _SyncState) -> None:
 def _sync_batches(
     layout: CacheLayout, state: _SyncState, cursor_info: tuple[str, int, str, int], latest_seq: int,
 ) -> tuple[str, int, str, int]:
-    """@brief 按 EVENT_PAGE_SIZE 分页从源头拉取并事务提交至目录外观察索引库。"""
+    """@brief 按 EVENT_PAGE_SIZE 分页释放源读锁读取事件，合并缓存事务并末尾统一重算连续使用。"""
     first_id, indexed_seq, indexed_id, byte_cursor = cursor_info
+    ingested_any = False
     while indexed_seq < latest_seq:
-        records, next_cursor = iter_source_events(layout.identity, indexed_seq, byte_cursor)
-        if not records:
-            break
-        with state.conn:
-            for record in records:
-                _process_event_record(state, record)
+        page_batch: list[RawEventRecord] = []
+        pages = 0
+        while indexed_seq < latest_seq and pages < _SYNC_COMMIT_PAGES:
+            records, next_cursor = iter_source_events(layout.identity, indexed_seq, byte_cursor)
+            if not records:
+                break
+            page_batch.extend(records)
             if not first_id:
                 first_id = str(records[0].event["event_id"])
             indexed_seq = int(records[-1].event["event_seq"])
             indexed_id = str(records[-1].event["event_id"])
             byte_cursor = next_cursor
+            pages += 1
+        if not page_batch:
+            break
+        ingested_any = True
+        with state.conn:
+            for record in page_batch:
+                _process_event_record(state, record)
+            _write_meta_state(state.conn, layout.identity, (first_id, indexed_seq, indexed_id, byte_cursor),
+                              state.balance_accumulators)
+    if ingested_any:
+        with state.conn:
             _refresh_activity_labels(state)
             _refresh_continuous_uses(state)
             state.touched_activities.clear()

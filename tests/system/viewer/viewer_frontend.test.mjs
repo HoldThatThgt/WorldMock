@@ -746,3 +746,399 @@ test('app.js supports unloaded welcome screen, pywebview pick_folder, and folder
   app.destroy();
   assert.equal(windowMock.__worldmockOnDesktopDrop, undefined);
 });
+
+test('timeline readability & 60fps safeguards: sub-day ticks, cached layout/canvas, fitText, weather, anomaly priority, continuous-use span, overscan and episodes cap', async () => {
+  const { TimeViewport, computeTimeTicks, pickLodMode } = await import(modUrl('viewport.js'));
+  const {
+    TimelineCanvasRenderer,
+    fitTextToWidth,
+    formatWeather,
+    hitTestTrack,
+    summarizeTrackLayout,
+  } = await import(modUrl('tracks.js'));
+  const { computeOverscanWindow } = await import(modUrl('app.js'));
+  const { DiagnosticsView } = await import(modUrl('views.js'));
+
+  // 1. 3.5 天视口在 1800px 宽画布下必须同时生成跨日零点主刻度与日内整点次刻度。
+  const t0 = 1742659200; // 2025-03-23 00:00:00+08:00
+  const ticks35d = computeTimeTicks(t0, t0 + Math.round(3.5 * 86400), 'Asia/Shanghai', 1800);
+  const dayTicks = ticks35d.filter((tk) => tk.isMajor && tk.kind === 'day');
+  const hourTicks = ticks35d.filter((tk) => !tk.isMajor && tk.kind === 'hour');
+  assert.ok(dayTicks.length >= 3, `expected >=3 day ticks, got ${dayTicks.length}`);
+  assert.ok(hourTicks.length >= 6, `expected >=6 sub-day hour ticks, got ${hourTicks.length}`);
+
+  // 2. 规范中文天气与紧凑条块省略 ×1 噪声。
+  assert.equal(formatWeather({ condition: 'light_rain', speed_factor: 0.85 }, { compact: true }), '小雨 ×0.85');
+  assert.equal(formatWeather({ condition: 'snow', speed_factor: 0.6 }, { compact: true }), '雪 ×0.6');
+  assert.equal(formatWeather({ condition: 'cloudy', speed_factor: 1.0 }, { compact: true }), '多云');
+  assert.equal(formatWeather({ condition: 'sunny', speed_factor: 1.0 }, { compact: false }), '晴 ×1');
+
+  // 3. fitTextToWidth 按像素精确截断并带省略号，绝不越界。
+  const fakeCtx = {
+    font: '600 12px sans-serif',
+    measureText(s) { return { width: [...String(s)].reduce((acc, ch) => acc + (ch.charCodeAt(0) > 127 ? 12 : 7), 0) }; },
+  };
+  assert.equal(fitTextToWidth(fakeCtx, '在清华大学图书馆：整理资料与写作', 18), '');
+  const fitted = fitTextToWidth(fakeCtx, '在清华大学图书馆：整理资料与写作', 72);
+  assert.ok(fitted.endsWith('…') && fakeCtx.measureText(fitted).width <= 72);
+
+  // 4. 异常唤醒命中优先级高于同刻常规唤醒，连续使用链在副槽位生成合并跨度与合并文案。
+  const vp = new TimeViewport({
+    minTime: t0,
+    maxTime: t0 + 10 * 86400,
+    viewStart: t0,
+    viewEnd: t0 + 3 * 86400,
+    widthPx: 1400,
+    timezone: 'Asia/Shanghai',
+  });
+  const tl = {
+    lod: 'meso',
+    start: t0,
+    end: t0 + 3 * 86400,
+    tracks: [{
+      agent_id: 83,
+      name: '陈永强',
+      color: '#58a6ff',
+      stays: [
+        { session_id: 's1', city_id: 'bj', location_id: 'dorm', display_name: '研究生宿舍', entered_at: t0, left_at: t0 + 86400, weather: { condition: 'light_rain', label: '小雨', speed_factor: 0.85 } },
+      ],
+      activities_main: [
+        { activity_id: 'm1', kind: 'sleep', started_at: t0, ended_at: t0 + 28800, status: 'completed', label: '睡觉', continuous_group_id: null, continuous_mark: '—', continuous_label: null, segments: [] },
+      ],
+      activities_side: [
+        { activity_id: 'cu-a1', kind: 'interact', started_at: t0 + 30000, ended_at: t0 + 33600, status: 'completed', label: '使用抖音《第一条》', continuous_group_id: 'cu-1', continuous_mark: '03/23 08:20–03/23 10:20 · 第 1 段，共 2 段', continuous_label: '使用抖音《第一条》《第二条》', segments: [] },
+        { activity_id: 'cu-a2', kind: 'interact', started_at: t0 + 33600, ended_at: t0 + 39000, status: 'completed', label: '使用抖音《第二条》', continuous_group_id: 'cu-1', continuous_mark: '03/23 08:20–03/23 10:20 · 第 2 段，共 2 段', continuous_label: '使用抖音《第一条》《第二条》', segments: [] },
+      ],
+      phone_events: [],
+      macro_buckets: [],
+      wakeups: [
+        { wakeup_id: 'wk-norm', occurred_at: t0 + 40000, kind: 'normal', rejected_count: 0, retry_count: 0, has_compaction: false, sub_session_kind: null },
+        { wakeup_id: 'wk-rej', occurred_at: t0 + 40000, kind: 'rejected', rejected_count: 1, retry_count: 0, has_compaction: false, sub_session_kind: null },
+      ],
+    }],
+  };
+  const sr = {
+    thresholds: { maximum_energy_kcal: 2400, hunger_threshold_kcal: 800, emergency_threshold_kcal: 400 },
+    agents: [{
+      agent_id: 83,
+      name: '陈永强',
+      color: '#58a6ff',
+      mode: 'raw',
+      points: [
+        { t: t0, energy_kcal: 1800, sleep_deficit_hours: 2.0, relaxation_need: 0.3, social_need: 0.4, balance_fen: 50000 },
+        { t: t0 + 43200, energy_kcal: 750, sleep_deficit_hours: 4.5, relaxation_need: 0.6, social_need: 0.5, balance_fen: 48500 },
+      ],
+      palate_markers: [],
+    }],
+  };
+
+  const layout = summarizeTrackLayout(tl, sr, vp);
+  const grp = layout.groups[0];
+  assert.ok(grp.subtracks.some((s) => s.key === 'energy_series'));
+  assert.ok(grp.subtracks.some((s) => s.key === 'state_series'));
+  assert.ok(grp.sideChainSpans.length === 1 && grp.sideChainSpans[0].label === '使用抖音《第一条》《第二条》');
+  assert.ok(grp.sideBars[0].tooltip.includes('使用抖音《第一条》《第二条》'));
+
+  const rejItem = grp.anomalyWakeups[0];
+  const hitWake = hitTestTrack(layout.items, rejItem.cx, rejItem.y + 4);
+  assert.equal(hitWake?.id, 'wk-rej');
+
+  // 5. mousemove 悬浮复用缓存 layout，且画布尺寸未变时不重设 width/height。
+  installMockBrowser();
+  const minimapCanvas = createMockElement('canvas', 'minimap-canvas');
+  const timelineCanvas = createMockElement('canvas', 'timeline-canvas');
+  let widthAssignments = 0;
+  let actualWidth = 1200;
+  Object.defineProperty(timelineCanvas, 'width', {
+    get() { return actualWidth; },
+    set(val) { widthAssignments += 1; actualWidth = val; },
+    configurable: true,
+  });
+
+  const renderer = new TimelineCanvasRenderer({ minimapCanvas, timelineCanvas, viewport: vp });
+  renderer.setData({ timelineData: tl, seriesData: sr });
+  const initialLayoutRef = renderer.layout;
+  const assignsAfterInit = widthAssignments;
+
+  for (let i = 0; i < 10; i += 1) {
+    timelineCanvas.dispatchEvent({ type: 'mousemove', clientX: 220 + i * 5, clientY: 90 });
+  }
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(renderer.layout, initialLayoutRef, 'hover mousemove must reuse cached layout');
+  assert.equal(widthAssignments, assignsAfterInit, 'hover repaint must not reallocate canvas backing store');
+  renderer.destroy();
+
+  // 6. computeOverscanWindow 严格保持同档 LOD 不跨界。
+  const vpMicro = new TimeViewport({ minTime: t0, maxTime: t0 + 10 * 86400, viewStart: t0 + 86400, viewEnd: t0 + 86400 + 18000 });
+  const overMicro = computeOverscanWindow(vpMicro);
+  assert.equal(pickLodMode(overMicro.start, overMicro.end), 'micro');
+  assert.ok(overMicro.end - overMicro.start <= 21600);
+
+  const vpMeso = new TimeViewport({ minTime: t0, maxTime: t0 + 20 * 86400, viewStart: t0 + 2 * 86400, viewEnd: t0 + 8 * 86400 });
+  const overMeso = computeOverscanWindow(vpMeso);
+  assert.equal(pickLodMode(overMeso.start, overMeso.end), 'meso');
+  assert.ok(overMeso.end - overMeso.start <= 7 * 86400);
+
+  // 7. DiagnosticsView 对大批量 memory_episodes 分批呈现，点击后增量展开。
+  const diagEl = createMockElement('section');
+  const diag = new DiagnosticsView(diagEl);
+  const manyEpisodes = Array.from({ length: 120 }, (_, idx) => ({
+    event_seq: idx + 1,
+    agent_id: 83,
+    occurred_at: t0 + idx * 600,
+    wakeup_id: `wk-${idx + 1}`,
+    operation: 'append_episodes',
+    episodes: [{ id: `ep-${idx + 1}`, text: `条目 ${idx + 1}` }],
+    verified_event_ids: [],
+  }));
+  diag.setData({
+    memories: { digests: { year: [], month: [], day: [] }, day_plans: [], errands: [], episodes: manyEpisodes, memory_md: [] },
+  });
+  assert.match(diagEl.innerHTML, /加载更多记忆更新 \(50 \/ 120\)/);
+  assert.doesNotMatch(diagEl.innerHTML, /条目 100/);
+  diagEl.dispatchEvent({
+    type: 'click',
+    target: { closest: () => ({ dataset: { action: 'load-more-episodes' } }) },
+  });
+  assert.match(diagEl.innerHTML, /条目 100/);
+});
+
+test('activity stream table, bounded diagnostics/drawer DOM, instant cached tab switches and bundle open flow', async () => {
+  const { ActivityStreamView, formatDurationZh } = await import(modUrl('stream.js'));
+  const { DiagnosticsView } = await import(modUrl('views.js'));
+  const { InspectorDrawer } = await import(modUrl('drawer.js'));
+
+  // 1. formatDurationZh 与 ActivityStreamView 按日分组、完整活动详情、筛选与选中/聚焦回调。
+  assert.equal(formatDurationZh(0), '—');
+  assert.equal(formatDurationZh(45), '45 秒');
+  assert.equal(formatDurationZh(900), '15 分钟');
+  assert.equal(formatDurationZh(5400), '1 小时 30 分钟');
+  assert.equal(formatDurationZh(7200), '2 小时');
+
+  installMockBrowser();
+  const streamEl = createMockElement('div', 'activity-stream-wrap');
+  const streamEvents = [];
+  const streamView = new ActivityStreamView(streamEl, {
+    timezone: 'Asia/Shanghai',
+    onFilterChange: (f) => streamEvents.push(['filter', f]),
+    onSelectRow: (r) => streamEvents.push(['select', r.id]),
+    onFocusRow: (r) => streamEvents.push(['focus', r.id]),
+    onLoadMore: (p) => streamEvents.push(['more', p.cursor]),
+  });
+  const day1 = 1767571200; // 2026-01-05 08:00+08:00
+  const day2 = day1 + 86400;
+  streamView.setPage({
+    total: 3,
+    next_cursor: 2,
+    items: [
+      {
+        row_kind: 'activity', id: 'act-1', activity_id: 'act-1', agent_id: 79, agent_name: '魏秀兰',
+        agent_color: '#58a6ff', slot: 'side', kind: 'purchase', started_at: day1, ended_at: day1 + 900,
+        duration_seconds: 900, location_name: '家', label: '在美团下单清汤挂面和青菜', status: 'completed',
+        continuous_group_id: null, continuous_mark: '—', spent_fen: 2800, wakeup_id: 'wk-1', event_seq: 11,
+      },
+      {
+        row_kind: 'rejection', id: 'rej-12', activity_id: null, agent_id: 79, agent_name: '魏秀兰',
+        agent_color: '#58a6ff', slot: 'rejected', kind: 'rejected', started_at: day2, ended_at: day2,
+        duration_seconds: 0, location_name: '菜市场', label: 'ACTION_REQUEST_INVALID · 商铺未营业',
+        fix: '等待开门后再试', status: 'rejected', wakeup_id: 'wk-2', event_seq: 12,
+      },
+    ],
+  });
+  assert.match(streamEl.innerHTML, /2026-01-05 周一/);
+  assert.match(streamEl.innerHTML, /2026-01-06 周二/);
+  assert.match(streamEl.innerHTML, /在美团下单清汤挂面和青菜/);
+  assert.match(streamEl.innerHTML, /¥28\.00/);
+  assert.match(streamEl.innerHTML, /等待开门后再试/);
+
+  streamEl.dispatchEvent({
+    type: 'click',
+    target: { closest: () => ({ dataset: { action: 'select-stream-row', rowId: 'act-1' } }) },
+  });
+  streamEl.dispatchEvent({
+    type: 'click',
+    target: { closest: () => ({ dataset: { action: 'focus-stream-row', rowId: 'act-1' } }) },
+    stopPropagation() {},
+  });
+  streamEl.dispatchEvent({
+    type: 'click',
+    target: { closest: () => ({ dataset: { action: 'stream-slot', slot: 'main' } }) },
+  });
+  streamEl.dispatchEvent({
+    type: 'click',
+    target: { closest: () => ({ dataset: { action: 'load-more-stream' } }) },
+  });
+  assert.deepEqual(streamEvents, [
+    ['select', 'act-1'],
+    ['focus', 'act-1'],
+    ['filter', { slot: 'main', q: '', includeRejected: true }],
+    ['more', 2],
+  ]);
+  streamView.destroy();
+
+  // 2. DiagnosticsView 事件芯片默认封顶 6 条、去重、今日计划/待办默认封顶 50 条。
+  const diagEl = createMockElement('section');
+  const diag = new DiagnosticsView(diagEl);
+  const manyIds = Array.from({ length: 200 }, (_, i) => `evt-${i + 1}`);
+  const manyPlans = Array.from({ length: 120 }, (_, i) => ({
+    agent_id: 79, plan_date: `2026-01-${String((i % 28) + 1).padStart(2, '0')}`,
+    is_revision: false, goals: [`计划 ${i + 1}`], source_event_ids: manyIds,
+  }));
+  diag.setData({
+    memories: {
+      digests: {
+        year: [], month: [],
+        day: [{
+          period: '2026-01-05',
+          digests: { food: { text: '测试总结', source_event_ids: manyIds, cited_event_ids: manyIds }, work: null, life: null },
+          fallback: [],
+        }],
+      },
+      day_plans: manyPlans,
+      errands: [],
+      episodes: [],
+      memory_md: [],
+    },
+  });
+  const tagBtnMatches = diagEl.innerHTML.match(/data-action="search-event-id"/g) || [];
+  assert.ok(tagBtnMatches.length <= 4 + 12 * 4, `expected bounded event chips, got ${tagBtnMatches.length}`);
+  assert.ok(diagEl.innerHTML.length < 60000, `expected bounded diagnostics HTML, got ${diagEl.innerHTML.length}`);
+  assert.match(diagEl.innerHTML, /\+196 条/);
+  assert.match(diagEl.innerHTML, /加载更多今日计划 \(12 \/ 120\)/);
+  const chipKey = diagEl.innerHTML.match(/data-group-key="([^"]+)"/)?.[1];
+  assert.ok(chipKey);
+  diagEl.dispatchEvent({
+    type: 'click',
+    target: { closest: () => ({ dataset: { action: 'expand-chip-group', groupKey: chipKey } }) },
+  });
+  assert.match(diagEl.innerHTML, /evt-20/);
+  diagEl.dispatchEvent({
+    type: 'click',
+    target: { closest: () => ({ dataset: { action: 'load-more-plans' } }) },
+  });
+  assert.match(diagEl.innerHTML, /计划 90/);
+
+  // 3. InspectorDrawer 对超大原始请求 JSON 默认截断 32KB 并支持点击展开。
+  const drawerEl = createMockElement('aside');
+  const drawer = new InspectorDrawer(drawerEl);
+  const hugePrompt = 'X'.repeat(45000);
+  drawer.setWakeup({
+    wakeup: { wakeup_id: 'wk-huge', agent_id: 79, agent_name: '魏秀兰', local_date: '2026-01-05', occurred_at: day1 },
+    situation: {}, compaction: {}, incoming_boundary: [], turns: [],
+    full_audit: [{
+      turn_index: 1, req_seq: 99, stage: 'action', stage_label: '选择动作',
+      message_chars: 45000, tool_chars: 0, warnings: [], blocks: [], drill_items: [],
+      diff: [], raw_request: { content: hugePrompt }, raw_response: {},
+    }],
+  });
+  drawerEl.dispatchEvent({
+    type: 'click',
+    target: { closest: () => ({ dataset: { action: 'switch-tab', tab: 'raw' } }) },
+  });
+  assert.match(drawerEl.innerHTML, /已折叠其余/);
+  assert.match(drawerEl.innerHTML, /展开完整内容/);
+  assert.ok(drawerEl.innerHTML.length < 44000);
+  const preKeyMatch = drawerEl.innerHTML.match(/data-pre-key="([^"]+)"/);
+  assert.ok(preKeyMatch);
+  drawerEl.dispatchEvent({
+    type: 'click',
+    target: { closest: () => ({ dataset: { action: 'expand-pre', preKey: preKeyMatch[1] } }) },
+  });
+  assert.ok(drawerEl.innerHTML.length > 45000);
+
+  // 4. app.js 分屏/仅流水表/仅时间轴图切换、页签同范围 0 请求瞬切、pick_folder_path 加载态与打包目录拖放探测。
+  const metaPayload = {
+    loaded: true, run_id: 'uid79-run', source_kind: 'export', source_path: 'D:/exec/uid79/export',
+    timezone: 'Asia/Shanghai', window: { start: day1, end: day1 + 86400 },
+    data_range: { first_at: day1, last_at: day1 + 86400 },
+    indexed_through_seq: 100, total_events: 100, experiment_completed: true,
+    agents: [{ agent_id: 79, name: '魏秀兰', color: '#58a6ff' }],
+    lineage: [], liveness: null, catalog: { missing_assets: [], ready: true },
+    input_warnings: { status: 'ok', items: [] }, event_type_counts: {},
+  };
+  const seenUrls = [];
+  const { documentMock, windowMock, byId } = installMockBrowser(async (url, init) => {
+    const target = String(url);
+    seenUrls.push(target);
+    if (target.includes('/api/meta')) return { ok: true, status: 200, async json() { return metaPayload; } };
+    if (target.includes('/api/open-source')) {
+      const body = JSON.parse(init.body);
+      return { ok: true, status: 200, async json() { return { ...metaPayload, source_path: body.path }; } };
+    }
+    return {
+      ok: true, status: 200,
+      async json() {
+        return {
+          lod: 'meso', start: day1, end: day1 + 86400, tracks: [], agents: [], items: [], total: 0,
+          next_cursor: null, summary: { current_balances: [] }, daily_model_usage: [],
+          rejection_leaderboard: [], activity_breakdown: [], digests: { year: [], month: [], day: [] },
+          day_plans: [], errands: [], episodes: [], memory_md: [], ledger: [], orders: [], diet_palate: [],
+        };
+      },
+    };
+  });
+  const dropProbes = [];
+  windowMock.chrome = { webview: { postMessageWithAdditionalObjects(tag, list) { dropProbes.push([tag, list]); } } };
+  windowMock.pywebview = {
+    api: {
+      async pick_folder_path() { return { ok: true, cancelled: false, path: 'D:/exec/bundle-uid79' }; },
+      async consume_dropped_probe() { return { ok: true, meta: metaPayload }; },
+    },
+  };
+
+  const appMod = await import(modUrl('app.js'));
+  const app = await appMod.initApp(documentMock);
+  assert.ok(seenUrls.some((u) => u.includes('/api/activity-stream')));
+  assert.ok(seenUrls.some((u) => u.includes('/api/timeline')));
+
+  // 同视口下切去诊断再切回时间轴再切去诊断，第二次访问同一页签不得发重复网络请求。
+  const countBeforeFirstDiag = seenUrls.length;
+  await app.switchTab('diagnostics');
+  const countAfterFirstDiag = seenUrls.length;
+  assert.ok(countAfterFirstDiag > countBeforeFirstDiag);
+  await app.switchTab('timeline');
+  assert.equal(seenUrls.length, countAfterFirstDiag, 'returning to cached timeline tab must make 0 fetches');
+  await app.switchTab('diagnostics');
+  assert.equal(seenUrls.length, countAfterFirstDiag, 'returning to cached diagnostics tab must make 0 fetches');
+
+  // 布局切换：split -> table -> chart。
+  await app.switchTab('timeline');
+  await app.setTimelineLayout('table');
+  assert.equal(byId.get('panel-timeline').dataset.layout, 'table');
+  await app.setTimelineLayout('chart');
+  assert.equal(byId.get('panel-timeline').dataset.layout, 'chart');
+
+  // pick_folder_path 走 /api/open-source 并正确关闭 loadingOverlay。
+  await app.triggerPickOrDialog();
+  assert.ok(seenUrls.some((u) => u.includes('/api/open-source')));
+  assert.equal(byId.get('loading-overlay').classList.contains('hidden'), true);
+
+  // 拖入不含根目录 manifest.json 但含 export/manifest.json 的打包目录应自动回退探测成功。
+  const probedPaths = [];
+  documentMock.dispatchEvent({
+    type: 'drop',
+    preventDefault() {},
+    dataTransfer: {
+      types: ['Files'],
+      items: [{
+        webkitGetAsEntry: () => ({
+          isDirectory: true,
+          name: 'bundle-uid79',
+          getFile(rel, _opts, okCb, errCb) {
+            probedPaths.push(rel);
+            if (rel === 'export/manifest.json') {
+              okCb({ file(cb) { cb({ name: 'manifest.json' }); } });
+            } else {
+              errCb?.(new Error('missing'));
+            }
+          },
+        }),
+      }],
+    },
+  });
+  await new Promise((r) => setTimeout(r, 25));
+  assert.deepEqual(probedPaths, ['manifest.json', 'export/manifest.json']);
+  assert.equal(dropProbes.length, 1);
+
+  app.destroy();
+});

@@ -157,6 +157,24 @@ export function fetchSeries({ start, end, agent_id = null, width_px = 1200 } = {
   return requestJson(`/api/series${qs}`, { channel: 'series', ...options });
 }
 
+/** @brief 读取与时间轴视口同步的分页可读活动流水与业务拒绝记录。 */
+export function fetchActivityStream(
+  {
+    start = null,
+    end = null,
+    agent_id = null,
+    slot = null,
+    q = null,
+    include_rejected = 1,
+    cursor = 0,
+    limit = 200,
+  } = {},
+  options = {},
+) {
+  const qs = buildQueryString({ start, end, agent_id, slot, q, include_rejected, cursor, limit });
+  return requestJson(`/api/activity-stream${qs}`, { channel: 'activity-stream', ...options });
+}
+
 /** @brief 读取分页唤醒目录，支持仅筛选异常唤醒。 */
 export function fetchWakeups(
   { start = null, end = null, agent_id = null, only_anomalies = 0, cursor = 0, limit = 100 } = {},
