@@ -102,15 +102,13 @@ def _when(window: DayWindow, epoch: int) -> str:
 
 
 def _persona(context: Any, agent_id: int) -> dict[str, Any]:
-    """@brief 人设表里的人物档案、当下处境、日常习惯、常用媒介与背景原文。"""
+    """@brief 人设表里的人物档案、日常习惯、常用媒介与背景原文。"""
     config = context.persona_by_id[agent_id]
     habits = [f"{item.trigger}：{item.response}（{_hours(item.time_window)}）" for item in config.habits]
     media = list(config.tastes.media)
     fields = {
         "名字": config.name,
         "背景": config.background_story,
-        "本周事务": config.situation.busy_this_week,
-        "近期关注": config.situation.cares_about,
         "日常习惯": habits or None,
         "常用媒介": media or None,
         "健康习惯": config.health_habits,

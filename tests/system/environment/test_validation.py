@@ -137,7 +137,7 @@ def test_republished_fixture_copy_with_a_distinct_unit_name_stays_valid(publishe
 
 
 @pytest.mark.parametrize("original,replacement,reason", [
-    (b"schema_version = 4\n", b"schema_version = 3\n", "schema_version: Input should be 4"),
+    (b"schema_version = 5\n", b"schema_version = 4\n", "schema_version: Input should be 5"),
     (b"coping = \"\xe6\x8b\xbc\xe9\xab\x98\xe8\xbe\xbe\xe6\xa8\xa1\xe5\x9e\x8b\"\n", b"", "coping is required"),
     (b"social_need_growth_per_hour = 0.06\n", b"", "social_need_growth_per_hour is required"),
     (b"wake_window = [7.0, 7.5]\n", b"", "wake_window is required"),
@@ -270,6 +270,7 @@ def test_package_with_or_without_optional_catalog_files_is_valid(published_envir
     ({"rules_version": 7}, "RULES_VERSION_MISMATCH", "The environment was published for a different rules version."),
     ({"rules_version": 8}, "RULES_VERSION_MISMATCH", "The environment was published for a different rules version."),
     ({"rules_version": 9}, "RULES_VERSION_MISMATCH", "The environment was published for a different rules version."),
+    ({"rules_version": 10}, "RULES_VERSION_MISMATCH", "The environment was published for a different rules version."),
     ({"rules_version": 6, "format_version": 5}, "RULES_VERSION_MISMATCH",
      "The environment was published for a different rules version."),
     ({"rules_version": 7, "format_version": 7}, "RULES_VERSION_MISMATCH",
@@ -441,18 +442,38 @@ def test_package_with_a_legal_content_prerequisite_is_valid(published_environmen
 
 
 def test_prerequisite_written_on_a_location_content_is_a_registration_failure(published_environment):
-    """@brief 前提只能写在 app 内容上：写在绑定到地点类型的内容上，validate 非零退出并报出登记码与详情。"""
-    def gate(rows):
+    """@brief 地点内容可声明 opens/city_ids（且必须 pushable=false），但声明 prerequisite.location_kinds 或 pushable=true 均被拒绝。"""
+    def gate_kinds(rows):
         rest = next(row for row in rows if row["content_id"] == "c-rest")
         assert rest["location_kinds"] == ["home"] and "app_ids" not in rest
         rest["prerequisite"] = {"location_kinds": ["home"]}
         return rows
 
-    republish_rows(published_environment, "content-catalog.jsonl", gate)
+    republish_rows(published_environment, "content-catalog.jsonl", gate_kinds)
     assert report(published_environment) == [{
         "path": "catalog", "code": "CONTENT_PREREQUISITE_INVALID",
-        "reason": "A content prerequisite must belong to an app content and declare location kinds, opening hours, "
-                  "or both. c-rest is a location content."}]
+        "reason": "A content prerequisite must declare at least one allowed condition, "
+                  "and location contents cannot declare prerequisite.location_kinds. "
+                  "c-rest is a location content and cannot declare prerequisite.location_kinds."}]
+
+    def gate_opens(rows):
+        rest = next(row for row in rows if row["content_id"] == "c-rest")
+        rest["prerequisite"] = {"opens": {"weekly": {"mon": [["06:00", "10:00"]]}}}
+        return rows
+
+    republish_rows(published_environment, "content-catalog.jsonl", gate_opens)
+    assert accepted(published_environment)["valid"] is True
+
+    def enable_push(rows):
+        rest = next(row for row in rows if row["content_id"] == "c-rest")
+        rest["pushable"] = True
+        return rows
+
+    republish_rows(published_environment, "content-catalog.jsonl", enable_push)
+    assert report(published_environment) == [{
+        "path": "catalog", "code": "ENVIRONMENT_KIND_INVALID",
+        "reason": "A declared kind is outside the fixed set. "
+                  "c-rest is a location content and cannot declare pushable=true."}]
 
 
 def test_prerequisite_naming_an_unregistered_location_kind_is_a_registration_failure(published_environment):

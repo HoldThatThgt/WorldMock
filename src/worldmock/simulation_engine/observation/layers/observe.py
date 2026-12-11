@@ -13,7 +13,11 @@ from worldmock.recording_engine.projections.activities.experiences import recent
 from worldmock.recording_engine.storage.observation_parts import split_observation
 from worldmock.resource_engine.catalog.travel_methods import travel_methods
 from worldmock.simulation_engine.actions import admission
-from worldmock.simulation_engine.activities.content.location_activities import location_units, unit_binding, unit_locked
+from worldmock.simulation_engine.activities.content.location_activities import (
+    location_units,
+    unit_binding,
+    unit_hidden_at_location,
+)
 from worldmock.simulation_engine.activities.lifecycle import activity_control
 from worldmock.simulation_engine.body import felt
 from worldmock.simulation_engine.observation.layers import memory_layer, progress_layer, projection
@@ -148,7 +152,7 @@ class ObservationBuilder:
             if location.location_id != agent.location_id:
                 actions = [dict(row) for row in travel]
             elif location.location_id == stay:
-                actions = [unit_binding(unit, unit_locked(unit.contents, agent))
+                actions = [unit_binding(unit, unit_hidden_at_location(unit.contents, agent, location))
                            for unit in location_units(self.context.catalog, location.kind)]
                 actions.extend([binding_action("sleep")] if location.sleepable else [])
             else:

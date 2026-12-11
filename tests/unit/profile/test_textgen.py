@@ -8,7 +8,7 @@ import pytest
 
 from worldmock.agents.prompt.life_persona import persona_layer
 from worldmock.agents.prompt.prompt_schemas import validate_layer
-from worldmock.configuration.inputs.models import Relationship, Situation, Tastes
+from worldmock.configuration.inputs.models import Relationship, Tastes
 from worldmock.configuration.persona.persona_card import (
     PERSONA_CARD_HANZI_BUDGET,
     HabitSignature,
@@ -47,10 +47,7 @@ def test_maxed_out_card_still_within_budget():
             for index in range(5)),
         tastes=Tastes(content_genres=[f"题材{index}" for index in range(6)],
                       food_preferences=[f"食物{index}" for index in range(6)],
-                      media=[f"媒介{index}" for index in range(4)], repeat_fatigue="low", familiar_attachment="low"),
-        situation=Situation(
-            busy_this_week="推进一个跨团队项目的收尾阶段并准备评审材料",
-            cares_about="家里长辈的身体检查结果与自己的睡眠质量"))
+                      media=[f"媒介{index}" for index in range(4)], repeat_fatigue="low", familiar_attachment="low"))
     assert count_hanzi(render_card(card)) <= PERSONA_CARD_HANZI_BUDGET
 
 
@@ -60,9 +57,9 @@ def test_render_card_without_relationships_habits_or_tastes_uses_fallback_lines(
                      tastes=Tastes(content_genres=[], food_preferences=[], media=[], repeat_fatigue="none",
                                    familiar_attachment="none"))
     lines = render_card(card).splitlines()
-    assert lines[2] == "亲近的人：无。"
-    assert lines[4] == "习惯：无明确习惯签名。"
-    assert lines[5] == "口味：无特别偏好。"
+    assert lines[1] == "亲近的人：无。"
+    assert lines[3] == "习惯：无明确习惯签名。"
+    assert lines[4] == "口味：无特别偏好。"
     assert count_hanzi("\n".join(lines)) <= PERSONA_CARD_HANZI_BUDGET
 
 
@@ -109,17 +106,17 @@ def test_every_tier_pair_renders_its_two_sentences():
         for familiar_attachment, attachment_text in _FAMILIAR_ATTACHMENT_CELLS.items():
             card = _card_with_levels(repeat_fatigue, familiar_attachment)
             lines = render_card(card).splitlines()
-            assert lines[5] == "口味：爱看悬疑、纪录片；喜欢吃川菜、面食；常用长视频、短视频。"
-            assert lines[6] == f"同一样东西：{fatigue_text}。{attachment_text}。"
-            assert lines[7] == "压力时拼高达模型。" and len(lines) == 8
+            assert lines[4] == "口味：爱看悬疑、纪录片；喜欢吃川菜、面食；常用长视频、短视频。"
+            assert lines[5] == f"同一样东西：{fatigue_text}。{attachment_text}。"
+            assert lines[6] == "压力时拼高达模型。" and len(lines) == 7
             layer = persona_layer(persona_card_struct(card), "林舟")
             validate_layer(layer)
             assert list(layer["tastes"]) == [*_TASTE_ARRAYS, "repeat_fatigue", "familiar_attachment"]
             assert layer["tastes"] == {**_TASTE_ARRAYS, "repeat_fatigue": fatigue_text,
                                        "familiar_attachment": attachment_text}
-    assert count_hanzi(render_card(_card_with_levels("none", "none")).splitlines()[6]) == 21
+    assert count_hanzi(render_card(_card_with_levels("none", "none")).splitlines()[5]) == 21
     widest = _card_with_levels("low", "low")
-    assert count_hanzi(render_card(widest).splitlines()[6]) == 67
+    assert count_hanzi(render_card(widest).splitlines()[5]) == 67
     derived = {key: value for key, value in persona_layer(persona_card_struct(widest), None).items() if key != "layer"}
     assert count_hanzi(json.dumps(derived, ensure_ascii=False)) <= count_hanzi(render_card(widest))
 
@@ -145,7 +142,7 @@ def test_cross_midnight_bedtime_renders_as_next_day():
     assert "23点半到1点" in render_card(card)
 
 
-_IDENTITY = ("产品经理，32岁，与伴侣合租两居室。\n本周在忙新版上线收尾；在意父母的体检结果。\n"
+_IDENTITY = ("产品经理，32岁，与伴侣合租两居室。\n"
              "亲近的人：母亲（家人，很亲近，电话、微信联系）、老周（老友，较亲近，微信、见面联系）。\n")
 _TAIL = ("口味：爱看悬疑、纪录片；喜欢吃川菜、面食；常用长视频、短视频。\n"
          "同一样东西：天天吃也不腻。吃多少回都不算常吃的。\n压力时拼高达模型。")
@@ -211,7 +208,7 @@ def test_card_text_and_persona_layer_write_the_same_window_text():
         "wake": "7点到7点半", "leave_home": "8点到8点半", "lunch": "12点6分到12点12分",
         "leave_work": "18点到18点半", "arrive_home": "18点一刻到18点三刻", "dinner": "19点到20点",
         "bedtime": "0点半到1点半", "sleep_midpoint": "4点6分", "sleep_need": "7.6 小时"}
-    assert text.splitlines()[3] == (
+    assert text.splitlines()[2] == (
         "约7点到7点半起床、8点到8点半出门；午餐12点6分到12点12分、晚餐19点到20点；就寝0点半到1点半，"
         "睡眠中点约4点6分，需睡7.6小时；下班18点到18点半；到家18点一刻到18点三刻。")
     for name in ("wake", "leave_home", "lunch", "leave_work", "arrive_home", "dinner", "bedtime"):
@@ -237,7 +234,7 @@ def test_non_null_work_anchors_each_append_a_clause_and_count_towards_the_budget
     for (leave_work, arrive_home), ending in cases.items():
         text = render_card(_with_work_anchors(card, leave_work, arrive_home))
         assert text == plain.replace("需睡7.5小时。", ending)
-        assert text.splitlines()[3].endswith(ending)
+        assert text.splitlines()[2].endswith(ending)
     assert render_card(_with_work_anchors(card, None, None)) == plain
     spare = PERSONA_CARD_HANZI_BUDGET - count_hanzi(plain)
     full = make_card(tastes=Tastes(content_genres=["悬疑", "纪" * (spare + 3)], food_preferences=["川菜", "面食"],

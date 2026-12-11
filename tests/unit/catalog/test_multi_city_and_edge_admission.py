@@ -238,7 +238,7 @@ def test_map_jsonl_and_gain_on_goods_registration_refusals(tmp_path):
                 load_catalog(root / "catalog", 7)
             assert failure.value.code == expected_code
 
-    # 跨城边缺 travel_method_ids 或包含 walking 拒绝；同城未加限定时受自由绕过校验，限定边不参与自由绕过检查。
+    # 跨城边缺 travel_method_ids 拒绝；显式允许 walking 在雪天一日上限内合法，超限按单边轨道报 MAP_ROUTE_TOO_LONG。
     intercity = env("intercity-rules")
     loc_rows = catalog_rows(intercity, "location.jsonl")
     loc_rows.append({"app_ids": [], "city_id": "remote", "kind": "park",
@@ -249,7 +249,12 @@ def test_map_jsonl_and_gain_on_goods_registration_refusals(tmp_path):
         load_catalog(intercity / "catalog", 7)
     write_catalog_rows(intercity, "map.jsonl", [{"a": "home", "b": "remote-hub", "length_m": 5000,
                                                  "travel_method_ids": ["driving", "walking"]}])
-    with pytest.raises(RegistrationError, match="ENVIRONMENT_KIND_INVALID"):
+    loaded_intercity = load_catalog(intercity / "catalog", 7)
+    assert loaded_intercity.graph.shortest_route("home", "remote-hub", "walking", city_wide=True) == (
+        5000, ("home", "remote-hub"))
+    write_catalog_rows(intercity, "map.jsonl", [{"a": "home", "b": "remote-hub", "length_m": 62209,
+                                                 "travel_method_ids": ["driving", "walking"]}])
+    with pytest.raises(RegistrationError, match="MAP_ROUTE_TOO_LONG"):
         load_catalog(intercity / "catalog", 7)
 
     # gain_on_goods 未知商品、重排及与 reset_on_goods 重叠拒绝。
@@ -408,3 +413,29 @@ def test_plan_trip_and_persisted_trip_reject_missing_routes(tmp_path):
     )
     with pytest.raises(IntegrityError, match="published graph"):
         persisted_trip(loaded.catalog, activity)
+
+
+def test_graph_continuous_road_multihop_and_path_gated_steps():
+    """@brief city_wide=True 在全城自由边加允许该方式的声明边上跨城多跳，city_wide=False 保持直连单跳，path_gated_steps 按行进序返回限定边。"""
+    cities = {"a-home": "alpha", "a-gate": "alpha", "b-gate": "beta", "b-town": "beta", "c-end": "gamma"}
+    edge_ab = MapEdge(a="a-gate", b="b-gate", length_m=4000, travel_method_ids=("driving", "rail", "walking"))
+    edge_bc = MapEdge(a="b-town", b="c-end", length_m=3000, travel_method_ids=("driving", "rail"))
+    edges = (
+        MapEdge(a="a-home", b="a-gate", length_m=500),
+        edge_ab,
+        MapEdge(a="b-gate", b="b-town", length_m=800),
+        edge_bc,
+    )
+    graph = Graph(MapGraph(nodes=tuple(sorted(cities)), edges=edges), cities)
+    route_drive = graph.shortest_route("a-home", "c-end", "driving", city_wide=True)
+    assert route_drive == (8300, ("a-home", "a-gate", "b-gate", "b-town", "c-end"))
+    assert graph.path_gated_steps(route_drive[1]) == (
+        ("a-gate", "b-gate", edge_ab),
+        ("b-town", "c-end", edge_bc),
+    )
+    assert graph.shortest_route("a-home", "b-town", "walking", city_wide=True) == (
+        5300, ("a-home", "a-gate", "b-gate", "b-town"))
+    assert graph.shortest_route("a-home", "c-end", "walking", city_wide=True) is None
+    assert graph.shortest_route("a-home", "c-end", "bus", city_wide=True) is None
+    assert graph.shortest_route("a-home", "b-gate", "rail", city_wide=False) is None
+    assert graph.shortest_route("a-gate", "b-gate", "rail", city_wide=False) == (4000, ("a-gate", "b-gate"))

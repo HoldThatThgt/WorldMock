@@ -144,13 +144,12 @@ def _with_assistant_env(tmp_path: Path) -> Path:
 
 
 def test_midnight_plan_carries_situation_habits_and_media_while_persona_layer_stays_static(tmp_path, engine_factory):
-    """@brief 零点计划人物段注入当下处境与非空习惯/常用媒介并省去空列表，日内人设层保持剥离 situation 不变。"""
-    assert "本周事务与近期关注" in PLAN_DAY_PROMPT
+    """@brief 零点计划人物段注入非空习惯与常用媒介并省去空列表，不再携带已移除的本周事务与近期关注，日内人设层也不含 situation。"""
+    assert "本周事务" not in PLAN_DAY_PROMPT and "近期关注" not in PLAN_DAY_PROMPT
 
     engine = engine_factory()
     planned = plan_inputs(engine.context, engine.observations, engine.midnight_rhythm_pending, 1).payload["人物"]
-    assert planned["本周事务"] == "新版上线收尾"
-    assert planned["近期关注"] == "父母的体检结果"
+    assert "本周事务" not in planned and "近期关注" not in planned
     assert planned["日常习惯"] == [
         "下班到家：公园慢跑半小时（19:00–20:00）",
         "睡前：读几页小说（22:30–23:00）",
@@ -177,8 +176,7 @@ def test_midnight_plan_carries_situation_habits_and_media_while_persona_layer_st
     empty_planned = plan_inputs(
         empty_engine.context, empty_engine.observations, empty_engine.midnight_rhythm_pending, 1,
     ).payload["人物"]
-    assert empty_planned["本周事务"] == "新版上线收尾"
-    assert empty_planned["近期关注"] == "父母的体检结果"
+    assert "本周事务" not in empty_planned and "近期关注" not in empty_planned
     assert "日常习惯" not in empty_planned
     assert "常用媒介" not in empty_planned
 

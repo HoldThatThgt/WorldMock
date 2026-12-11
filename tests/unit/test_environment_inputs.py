@@ -281,11 +281,11 @@ def rejected(environment, mutate=None, **values):
     return caught.value.path, caught.value.code, caught.value.reason
 
 
-@pytest.mark.parametrize("version", [1, 2, 3])
+@pytest.mark.parametrize("version", [1, 2, 3, 4])
 def test_old_schema_versions_are_rejected_without_an_old_format_reader(environment, version):
-    """personas/*.toml 的结构版本是 4：写旧版（含没有口味档位的 3）的文件直接被严格字面量拒绝，
+    """personas/*.toml 的结构版本是 5：写旧版（含仍带 situation 的 4）的文件直接被严格字面量拒绝，
     纯校验给出同一条 {path, code, reason}。"""
-    reason = "schema_version: Input should be 4"
+    reason = "schema_version: Input should be 5"
     assert rejected(environment, schema_version=version) == ("personas/persona_1.toml", "PERSONA_INVALID", reason)
     assert validate_environment(environment, metadata_loader=metadata) == {
         "valid": False, "errors": [{"path": "personas/persona_1.toml", "code": "PERSONA_INVALID", "reason": reason}]}
@@ -371,7 +371,7 @@ def test_only_the_five_optional_fields_may_be_left_out(environment, field):
     assert getattr(parse_persona_file(declare(environment, **{field: None}))[0], field) is None
 
 
-@pytest.mark.parametrize("dotted", ["nickname", "identity.gender", "situation.mood", "relationships.0.birthday",
+@pytest.mark.parametrize("dotted", ["nickname", "identity.gender", "situation", "relationships.0.birthday",
                                     "habits.0.frequency", "tastes.music", "body.height_cm"])
 def test_unknown_persona_keys_are_rejected_at_every_level(environment, dotted):
     """人设表是严格的：顶层、每张子表和数组的每一项里出现未知键都被拒绝，原因写出这个键。"""
@@ -459,10 +459,6 @@ def test_off_grid_rhythm_values_load_unchanged(environment):
      "identity.occupation: String should have at most 20 characters"),
     (lambda doc: doc["identity"].update(living_arrangement="住" * 31),
      "identity.living_arrangement: String should have at most 30 characters"),
-    (lambda doc: doc["situation"].update(busy_this_week="忙" * 61),
-     "situation.busy_this_week: String should have at most 60 characters"),
-    (lambda doc: doc["situation"].update(cares_about="想" * 61),
-     "situation.cares_about: String should have at most 60 characters"),
     (lambda doc: doc["relationships"][1].update(name_or_appellation="名" * 13),
      "relationships.1.name_or_appellation: String should have at most 12 characters"),
     (lambda doc: doc["relationships"][0].update(role="亲" * 13),
@@ -556,7 +552,6 @@ def test_relationship_and_habit_counts_are_capped_for_the_prompt_budget(environm
 
 @pytest.mark.parametrize("mutate", [
     lambda doc: doc["identity"].update(occupation="长" * 20, living_arrangement="住" * 30),
-    lambda doc: doc["situation"].update(busy_this_week="忙" * 60, cares_about="想" * 60),
     lambda doc: doc["relationships"][0].update(name_or_appellation="名" * 12, role="亲" * 12, intimacy=0),
     lambda doc: doc["habits"][0].update(trigger="时" * 30, response="做" * 40),
     lambda doc: doc["tastes"].update(food_preferences=[f"菜{index}" for index in range(6)]),
@@ -564,7 +559,7 @@ def test_relationship_and_habit_counts_are_capped_for_the_prompt_budget(environm
 ])
 def test_values_exactly_at_a_length_or_count_limit_load(environment, mutate):
     """字数、条数和亲密度正好写到上限或下限的人设表可以加载：上限本身不被拒绝。"""
-    assert parse_persona_file(edit_persona(environment, mutate))[0].schema_version == 4
+    assert parse_persona_file(edit_persona(environment, mutate))[0].schema_version == 5
 
 
 def _crowded(document, last_response: int) -> None:
@@ -580,12 +575,12 @@ def test_card_text_over_600_hanzi_is_rejected_at_load_although_every_field_is_wi
     """条数与字数上限各管一个字段，合起来仍可能超过卡片文本的 600 汉字：正好 600 汉字的人设表可以加载，601 汉字的在加载
     时以 PERSONA_INVALID 拒绝并写出汉字数，纯校验给出同一条，不必等到新建运行。口味档位那一行也计入：夹具两档都是
     none，卡片多出「同一样东西：天天吃也不腻。吃多少回都不算常吃的。」21 个汉字，最后一条习惯的反应少写 21 个字才是 600。"""
-    loaded = parse_persona_file(edit_persona(environment, lambda document: _crowded(document, 4)))[0]
+    loaded = parse_persona_file(edit_persona(environment, lambda document: _crowded(document, 23)))[0]
     text = render_card(persona_card(loaded))
     assert count_hanzi(text) == 600
     assert count_hanzi(next(line for line in text.splitlines() if line.startswith("同一样东西："))) == 21
     reason = "persona card render exceeds budget: 601 hanzi > 600 (input-side problem, not truncated)"
-    assert rejected(environment, lambda document: _crowded(document, 5)) == (
+    assert rejected(environment, lambda document: _crowded(document, 24)) == (
         "personas/persona_1.toml", "PERSONA_INVALID", reason)
     assert validate_environment(environment, metadata_loader=metadata) == {
         "valid": False, "errors": [{"path": "personas/persona_1.toml", "code": "PERSONA_INVALID", "reason": reason}]}

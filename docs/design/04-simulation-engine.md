@@ -236,9 +236,9 @@ stateDiagram-v2
 
 ## 出行、内容与搜索
 
-出行使用受方式约束的图上路径：自带的 `walking` 与 `city_wide: true` 的方式仅沿当前所在城市的自由街区边（未声明 `travel_method_ids` 的同城边）取最短路，等长时取完整地点元组字典序最小的一条；
-`map.jsonl` 中显式声明了 `travel_method_ids` 的限制边（含所有跨城边及同城限制边）只作为其两端点之间的**单边直达跳**，仅对列出在内的出行方式开放、不参与多跳串联中转；`city_wide: false` 的方式不得在自由街区边上寻路，只能走显式包含它的单条声明边。
-受理时冻结路径、距离、出行方式的身份、天气系数（`min(weather_factor(origin_city), weather_factor(destination_city))`，对全部方式生效、无天气豁免）、用时和车费，之后天气变化不改写已受理的行程；
+出行使用受方式约束的图上路径：自带的 `walking` 与 `city_wide: true` 的方式在「全部城市的同城自由街区边（未声明 `travel_method_ids`）与显式列出该方式的声明边（含跨城与同城限定边）」并集子图上取确定性最短路，支持门到门多跳跨城与跨城步行，等长时取完整地点元组字典序最小的一条；
+`city_wide: false` 的方式（如高铁、航班、摆渡专车）不得在自由街区边上寻路，也不参与多跳串联中转，只能走起终点之间显式包含它的单条声明边。
+受理时冻结路径、距离、出行方式的身份、天气系数（`trip_weather_factor` 取路径途经全部去重城市当日天气系数的最小值，对全部方式生效、无天气豁免）、用时和车费，之后天气变化不改写已受理的行程；
 恢复时按同一出行方式与冻结天气系数重算并核对，不符报 `Persisted travel plan does not match the published graph`。
 用时与车费按[交换引擎](02-exchange-engine.md)的两条公式由所选出行方式的速度和价格算出；车费在出发受理时支付，余额不足以 `INSUFFICIENT_TRAVEL_FUNDS` 拒绝，原因 `The caller's available balance is below the route fare.`。
 同一开始组里出发并购买时，开始前的余额核对用所选出行方式的车费。
@@ -246,7 +246,7 @@ stateDiagram-v2
 
 核心常驻工具层出行视野与门户提示按当前停留地点所属城市隔离，并由顶层 `工具层.gate` 统一承载槽位、睡眠、在途与待收尾全局约束：
 - **可见地点集合（`_target_visible` 核心常驻过滤）**：人物停留时，工具层仅收入满足以下任一条件的地点：人物当前所在地点（`agent.location_id`）、居住地（`home_location_ids[agent_id]`）或工作地点（`workplace_location_ids[agent_id]`，非 `None` 时）、当前所在城市全部驿站（`location.kind == "parcel_station"` 或目录定义的包裹自提站）及具备跨城直达出边的城市枢纽（`bool(graph.intercity_edges_from(location_id))`）、从当前地点存在跨城声明直达边的异地枢纽，以及位于本周期 `DaySessionState.loaded_target_keys` 中的地点（`("location", object_id)`）。其余同城与非邻接异地地点不占常驻篇幅，可通过 `lookup_targets` 零耗时按需加载，且 `catalog_bindings` 保留全量目录供名称解析直呼。
-- **可选出行方式**：同城其他地点下列出 `walking` 与 `city_wide: true` 的方式（若与当前位置存在同城直接声明边，则补充含该边允许的 `city_wide: false` 方式并受该边 `opens` 与 `consumes_state` 约束；不列出未直连的 `city_wide: false` 干线方式），自带的步行在前，其余按 `travel_method_id` 升序；直连的异地枢纽下仅列出该跨城声明边的 `travel_method_ids`。每行带车费、按起终两城较差天气系数算出的用时和「轻松」或「费力」：体力档位是 `idle`、`light` 的方式写轻松，`moderate`、`heavy` 的方式和步行写费力。余额不够付车费、发车窗口外或缺少票证状态的声明边方式照样列出，标为此刻不可用，原因与受理一致；行级 `available` 与 `reason` 通过 `admission.intrinsic_refusal` 仅评估目标自身固有条件（跳过待收尾与全局槽位/睡眠检查）。关闭的地点照旧可以前往（受边 `opens` 发车窗口限制的直达边见下文）。
+- **可选出行方式**：凡从当前位置经 `Graph.shortest_route(origin, destination, method_id, method.city_wide)` 存在有效路径的方式均展示（自带步行在前，其余按 `travel_method_id` 升序）：同城其他地点开放步行、`city_wide: true` 方式及该两点直连声明边允许的 `city_wide: false` 方式；直连异地枢纽与经 `lookup_targets` 载入的可达异地地点下展示所有对该起终点存在最短路的方式（连续路网多跳自驾/步行或单跳干线）。每行带车费、按路径途经全部城市较差天气系数算出的用时和「轻松」或「费力」：体力档位是 `idle`、`light` 的方式写轻松，`moderate`、`heavy` 的方式和步行写费力。余额不够付车费、途经限定边发车窗口外或累计票证状态不足的方式照样列出，标为此刻不可用，原因与受理一致；行级 `available` 与 `reason` 通过 `admission.intrinsic_refusal` 仅评估目标自身固有条件（跳过待收尾与全局槽位/睡眠检查）。关闭的地点照旧可以前往（受边 `opens` 发车窗口限制的限定边见下文）。
 - **本城枢纽门户说明**：当前城市中连有跨城声明边的地点，其工具层 `state` 在营业时段之后自动追加 `；城际可达：<dest1>（<method1>、<method2>）、...`，按目的地点 `location_id` 升序排列。
 
 出发受理（`_travel_refusal`）按下表次序检查对象条件，先遇到不成立的项即给出拒绝（紧接整组其余槽位与余额检查规则）：
@@ -254,13 +254,12 @@ stateDiagram-v2
 | 次序 | 检查项 | 拒绝码与细节 |
 | --- | --- | --- |
 | 1 | `_keeps_here` 原地留守检查 | 有进行中或未解除挂起的搜索（`ActivityKind.SEARCH`），或含到店（`FulfillmentKind.PICKUP`）记录的购买活动时，报 `ACTIVITY_PRECONDITION_UNMET`（`Conclude <活动名> before departure.`） |
-| 2 | 非邻接跨城目标检查 | 起点与终点 `city_id` 不同且这两地间不存在直达跨城声明边时，报 `ACTIVITY_PRECONDITION_UNMET`，`next_step` 指向本城对应枢纽 `Travel to <hub display_name> first.` |
-| 3 | 方式准入检查 | 声明边不允许所选方式，或 `city_wide: false` 方式用于非直连声明边起终点之间时，报 `ACTIVITY_PRECONDITION_UNMET` |
-| 4 | `planned_trip` 时长范围检查 | 计算出的单程时长不在 `[1, 86400]` 秒内时，报 `ROUTE_DURATION_INVALID` |
-| 5 | 声明边 `opens` 发车窗口检查 | 直接声明边写了 `opens` 而当前本地时刻不在其发车时段内时，报 `LOCATION_CLOSED`，原因复用 `content_prerequisite.time_phrase` 写明今日或未来七日窗口 |
-| 6 | 声明边 `consumes_state` 状态检查 | 直接声明边写了 `consumes_state` 而 `agent.callback_states[state] < 1` 时，报 `ACTIVITY_PRECONDITION_UNMET`，原因复用共享 `state_unavailable_reason`（按 `goods_id` 升序以 ` or ` 连接 `reset_on_goods` 与 `gain_on_goods` 并集商品名） |
+| 2 | 路径与方式可达检查 | 若所选方式对 `(origin, destination)` 不存在 `shortest_route`：存在直接限定声明边时按该边允许方式报 `ACTIVITY_PRECONDITION_UNMET`（`unmet=("travel_method",)`）；否则跨城时，若所选方式 `city_wide: true` 且存在其他已登记方式可达该目的地，按可达方式报 `ACTIVITY_PRECONDITION_UNMET`（`Travel using <可达方式>.`），其余（含 `city_wide: false` 或全方式均不可直达/多跳）按 `next_hub_toward` 报 `ACTIVITY_PRECONDITION_UNMET`（`Travel to <hub display_name> first.`，`unmet=("travel_route",)`）；同城 `city_wide: false` 非直连报方式不可用 |
+| 3 | `planned_trip` 时长范围检查 | 按路径途经全部城市最小天气系数计算出的整段时长不在 `[1, 86400]` 秒内时，报 `ROUTE_DURATION_INVALID` |
+| 4 | 路径途经限定边 `opens` 窗口检查 | 按 `trip.path` 行进顺序逐条核验途经限定声明边的 `opens`，任一边此刻未开放即报 `LOCATION_CLOSED`（指明该段起终点，复用 `content_prerequisite.time_phrase` 写明今日或未来七日窗口） |
+| 5 | 路径途经限定边 `consumes_state` 累计状态检查 | 按 `trip.path` 行进顺序汇总各途经限定声明边所需 `consumes_state` 点数，若任一状态 `agent.callback_states[state] < 累计需求次数`，报 `ACTIVITY_PRECONDITION_UNMET`，原因复用共享 `state_unavailable_reason`（按 `goods_id` 升序以 ` or ` 连接 `reset_on_goods` 与 `gain_on_goods` 并集商品名） |
 
-声明了 `consumes_state` 的边在出发受理成立的同一次提交中将本人该状态减 `1`，写出 `ConsumeOnStartResult(content_id=None)`，并由 `AgentSandbox` 与 `BarrierMerger` 共用的 `_start_effects` 绑定 `CallbackCause("action", "travel", ...)`（锚点 `<action_id>:consume`）。
+路径上每条声明了 `consumes_state` 的限定边在出发受理成立的同一次提交中按行进顺序逐条将本人对应状态减 `1`，各自写出 `ConsumeOnStartResult(content_id=None)`，并由 `AgentSandbox` 与 `BarrierMerger` 共用的 `_start_effects` 绑定 `CallbackCause("action", "travel", ...)`（锚点 `<action_id>:consume`）。
 
 出行活动保存所用出行方式的 `travel_method_id`，判断一项活动是不是出行只看它的动作是否为 `travel`。
 行程身份是 `<起点>-><终点>:<travel_method_id>`，步行例如 `home->office:walking`。
@@ -319,10 +318,10 @@ stateDiagram-v2
 地点活动名为「进行<单元名>（M月D日 HH:MM 起）」，点名系列时用系列名，不用各集标题。
 
 内容写了 `consumes_state`（字段见[资源引擎](03-resource-engine.md)「app、内容与候选呈现」）的单元凭状态，系列各集写的相同，取任一集；
-凭状态的单元在本人这个回调状态的值小于 1 时未开放。此外，若地点单元（独立内容或系列）的 `repeatable` 为 `false` 且已完整做完至少一轮（单元内全部条目的最小完成轮数不小于 `1`），`unit_locked` 同样将其判为锁定/隐藏。开放与否只看本人此刻的状态值与完成轮数，与这个单元是否被暂停的活动占着无关：
+凭状态的单元在本人这个回调状态的值小于 1 时未开放。此外，若地点单元（独立内容或系列）的 `repeatable` 为 `false` 且已完整做完至少一轮（单元内全部条目的最小完成轮数不小于 `1`），`unit_locked` 同样将其判为锁定/隐藏；若单元当前代表集 `unit_target_episode` 声明了 `prerequisite.city_ids` 且不含当前场馆所属城市 `location.city_id`，`unit_hidden_at_location` 亦在该异城场馆中隐藏该单元（不列在工具层、搜索地点单元与名称解析候选中，直接点名则由准入以 `CONTENT_PREREQUISITE_UNMET` 拒绝并引导至匹配城市的对应场馆）。仅因 `prerequisite.opens` 此刻不在开放时段内的本城地点单元不隐藏，在工具层保留该 `interact` 行并置 `available: false`，`reason` 与受理拒绝一字不差（附 `time_phrase` 开放时段说明）。开放与否只看本人此刻的状态值、完成轮数与场馆城市归属，与这个单元是否被暂停的活动占着无关：
 暂停中凭状态的活动已在开始时用掉开放，状态为 0 时这个单元不列出，恢复照旧走待办层的 `report_status`；状态再次开放时单元照旧列出，被占着时按单元被占不可用。
-未开放或不可重复已耗尽的单元不列在工具层（见[人物](06-agent.md)「提示与工具」），其余单元照旧完整列出；照写它的名称仍能解析到它，交给受理拒绝，
-与按名称购买未展示的商品同类；名称解析失败时给出的候选不含未开放或已耗尽的单元，即使它与写错的名称最接近。
+未开放、已耗尽或异城不匹配的单元不列在工具层（见[人物](06-agent.md)「提示与工具」），其余单元照旧完整列出；照写它的名称仍能解析到它，交给受理拒绝，
+与按名称购买未展示的商品同类；名称解析失败时给出的候选不含隐藏单元，即使它与写错的名称最接近。
 
 受理时按下表次序检查对象条件，按序最先遇到的不成立条件给出拒绝。
 
@@ -332,6 +331,7 @@ stateDiagram-v2
 | 取件 | `PARCEL_NOT_READY` | 地点是驿站，而本人在此没有已到站的包裹；有包裹时这次受理同时取件，见「购买、付款与收货」 |
 | 单元被占 | `RESOURCE_CONFLICT` | 该单元的某条内容是本人一项暂停中活动的当前内容；原因点名那项活动，其他单元不受影响 |
 | 未开放或已耗尽 | `ACTIVITY_PRECONDITION_UNMET` | 单元凭状态而本人这个状态小于 1，或 `repeatable` 为 `false` 且已完成一轮 |
+| 前提未满足 | `CONTENT_PREREQUISITE_UNMET` | 单元当前代表集 `unit_target_episode` 声明了 `prerequisite`（`opens` 或 `city_ids`）且此刻 `prerequisite_unmet` 非空；由 `location_prerequisite_refusal` 生成原因（复用 `time_phrase` 与匹配城市场馆指引），工具层与受理一字不差；地点系列单集完成后自动接续 `next_episode` 同步校验下一集 `prerequisite_unmet` |
 
 单元被占排在未开放之前，人物照写一件已暂停的事时得到先恢复的原因，而不是没开放。未开放与状态不足的拒绝由地点内容、限制边出发与商业住宿共用 `state_unavailable_reason`：
 
@@ -567,13 +567,13 @@ flowchart TD
 
 `search_world` 搜索的计划结束是离散时钟边界。时钟推进至 `planned_end_at` 且活动仍处于 `ACTIVE` 时，`RunHost` 通过 `LifeEngine.due_searches()` 在最新已提交世界状态上绑定只读 `SearchCatalogView`（按 `SearchTaskSpec` 仅注入本次 `query`、锁定的 `scoped_app_id`、当前停留地点与所属城市 `city_id`、当地时刻、当前城市天气标签、当前整数摄氏气温 `temperature_c` 与目录品类概览；人物人设、记忆与余额绝不进入子会话），并发运行隔离上下文的 `LLM Search Session`。
 
-子会话使用纯内存确定性只读工具集（`search_goods`、`inspect_goods_offers`、`search_places`、`submit_search_results`，见[人物](06-agent.md)），并仅在**当前停留城市（`store.city_id == current_city`）**范围内检索门店商品，在**当前停留城市与从当前地点存在跨城声明边直达的异地枢纽（`_place_in_scope`）**范围内检索地点（绑定 `app_ids` 的线上商品含 `instant: true` 电子凭证全图可检索）。`build_search_task` 不再读取模型档静态 `max_react_turns`，而是调用 `search_scope_counts` 统计当次搜索作用域内的可达商品数 $G_{\text{scope}}$（当前城市门店商品与全图线上商品并集，若指定 `scoped_app_id` 则收缩至该应用可售范围）与可达地点数 $L_{\text{scope}}$（当前城市全部地点与当前位置直达异地枢纽并集），按对数公式确定性派生 `SearchTaskSpec.turn_budget = clamp(4 + ceil(2 * log2(1 + G_scope / 25)) + ceil(1.5 * log2(1 + L_scope / 8)), 6, 32)`。子会话每轮只读查询回执末尾均附带 `remaining_turns`（执行完本轮后仅剩 1 轮时额外标记 `wrap_up_required: true`），引导模型在预算内经 `submit_search_results(goods_ids, place_ids, summary)` 交回候选身份清单（至多 20 个 `goods_id` 与 10 个地点 `location_id`）。若在预算用尽前未能通过提交，直接抛出 `ProtocolError("Search session turn budget exhausted")` 并由 `record_failed_evidence` 将占位时间戳对齐至 `state.current_time` 后保留完整子会话交互证据，**严禁静默回退旧版静态截断列表**。
+子会话使用纯内存确定性只读工具集（`search_goods`、`inspect_goods_offers`、`search_places`、`submit_search_results`，见[人物](06-agent.md)），并仅在**当前停留城市（`store.city_id == current_city`）**范围内检索门店商品，在**当前停留城市、从当前地点存在跨城声明边直达的异地枢纽，以及从当前地点经任一已登记出行方式存在 `shortest_route` 可达路径的异地地点（`place_in_scope`，与主循环 `lookup_targets` 共用同一作用域判定）**范围内检索地点（绑定 `app_ids` 的线上商品含 `instant: true` 电子凭证全图可检索）。`build_search_task` 不再读取模型档静态 `max_react_turns`，而是调用 `search_scope_counts` 统计当次搜索作用域内的可达商品数 $G_{\text{scope}}$（当前城市门店商品与全图线上商品并集，若指定 `scoped_app_id` 则收缩至该应用可售范围）与可达地点数 $L_{\text{scope}}$（满足 `place_in_scope` 的全部地点），按对数公式确定性派生 `SearchTaskSpec.turn_budget = clamp(4 + ceil(2 * log2(1 + G_scope / 25)) + ceil(1.5 * log2(1 + L_scope / 8)), 6, 32)`。子会话每轮只读查询回执末尾均附带 `remaining_turns`（执行完本轮后仅剩 1 轮时额外标记 `wrap_up_required: true`），引导模型在预算内经 `submit_search_results(goods_ids, place_ids, summary)` 交回候选身份清单（至多 20 个 `goods_id` 与 10 个地点 `location_id`）。若在预算用尽前未能通过提交，直接抛出 `ProtocolError("Search session turn budget exhausted")` 并由 `record_failed_evidence` 将占位时间戳对齐至 `state.current_time` 后保留完整子会话交互证据，**严禁静默回退旧版静态截断列表**。
 
 `search_goods` 的商品候选次序：此刻可下单的排在前面，同一组之内按这次搜索的确定性打散。每件候选商品按随机键 `search-order:{action_id}:{goods_id}` 抽一个数（键与取法见[配置](08-configuration.md#configuration-随机键)），按它升序，相同时按 `goods_id` 升序。次序不看单价、商铺评分、人设、记忆、口味表和余额，子会话的隔离不变。同一次搜索里翻页、换筛选条件时，同一件商品的相对先后不变；换一次搜索，次序就换；恢复和重放得到同一次序。人物想要便宜的，就在搜索意图里写预算，子会话用 `search_goods` 现有的单价上限 `max_price_yuan` 筛选。`search_places` 仍按最短路距离排。人物经 `lookup_targets` 按名称检索的商品目标只列名称、不带价格，次序照旧。下单后的选店规则不变，见「购买、付款与收货」。
 
 随后 `LifeEngine.complete_searches(outcomes)` 在单次主线程事务内完成确定性结算：
 
-- **`Fact Guard` 事实投影**：对子会话提交的 `goods_ids` 与 `place_ids` 执行二次白名单核验（校验门店商品在当前城市有售、地点属于当前城市或从当前地点直达的异地枢纽、线上商品与店铺商品均符合 `scoped_app_id` 约束），按搜索结束那一秒的实时 `WorldState` 调用 `quote_goods` 与 `project_goods_row` 统一生成结构化商品报价行 `goods_rows`（与实时购买报价共用价格、商铺评分、当前城市当天天气一半延长与同城不可下单原因口径；`Goods.summary` 参与关键词匹配，并仅在目录行声明时在 `inspect_goods_offers`、`goods_rows` 与记忆卡片全文 `format_card_lines` 中原样透传；`instant: true` 线上商品走 `fulfillment="instant"` 即时到账、`store_id=None`、`delivery_fee_fen=0`、`rating=None`；搜索恰在本地日期切换时完结则按当前城市新一天的天气报价）和地点行 `place_rows`（含营业状态、当日营业时段、商铺评分、已过滤未开放及已耗尽状态的当前可点名地点单元及从当前位置出发受 `city_wide` 与 `MapEdge` 限制的可行出行方式概览）；子会话自身不被允许输出价格、运费、评分、时长或可买状态。
+- **`Fact Guard` 事实投影**：对子会话提交的 `goods_ids` 与 `place_ids` 执行二次白名单核验（校验门店商品在当前城市有售、地点满足 `place_in_scope` 可达作用域、线上商品与店铺商品均符合 `scoped_app_id` 约束），按搜索结束那一秒的实时 `WorldState` 调用 `quote_goods` 与 `project_goods_row` 统一生成结构化商品报价行 `goods_rows`（与实时购买报价共用价格、商铺评分、当前城市当天天气一半延长与同城不可下单原因口径；`Goods.summary` 参与关键词匹配，并仅在目录行声明时在 `inspect_goods_offers`、`goods_rows` 与记忆卡片全文 `format_card_lines` 中原样透传；`instant: true` 线上商品走 `fulfillment="instant"` 即时到账、`store_id=None`、`delivery_fee_fen=0`、`rating=None`；搜索恰在本地日期切换时完结则按当前城市新一天的天气报价）和地点行 `place_rows`（含营业状态、当日营业时段、商铺评分、已过滤未开放、已耗尽及异城不匹配单元的当前可点名地点单元及从当前位置出发受 `city_wide` 与 `MapEdge` 限制的可行出行方式概览）；子会话自身不被允许输出价格、运费、评分、时长或可买状态。
 - **胃口结论**：生成 `goods_rows` 之后，按搜索结束那一秒对本人口味表只读换算（[交换引擎](02-exchange-engine.md)「吃腻与吃顺口」），给每一行写机器键 `palate`。只对食品商品判断（类别是 `meal`、`snack`、`drink` 的商品与食材包，定义见[人物](06-agent.md#agent-记忆的类别)「记忆的类别」），其余行为 null；对食品商品依次取第一个成立的：这件商品的行腻为 `fatigued`；这一行有实际卖出商铺 `store_id` 且这家店的行腻为 `store_fatigued`；这件商品的行顺口为 `familiar`；口味表里没有这件商品的行为 `untried`；都不成立为 null。只读，不写口味表，也不改别的结算。子会话的 `search_goods` 与 `inspect_goods_offers` 回执用的是同一个报价行构造，不带 `palate`；结论只在完结结算交还人物时附加，交给人物的短语写法见[人物](06-agent.md)「进度、待办与记忆」。
 - **`app_use` 归属结算**：若开始时 `data.app_id` 已由 `prefer` 锁定，沿用该 `app_id`；若开始时 `data.app_id` 为 `None`（`prefer` 为空或未匹配到合法下单应用），完成阶段按提交的 `goods_ids` 所属当前城市及线上关联下单应用（`local_selling_app_ids(catalog, gid, current_city)`）多数票归属 `data.app_id`（平手按 `app_id` 字典序取最小）；若未提交商品或所提商品仅支持纯线下到店无关联下单 app，不再抽取随机流兜底，直接保持 `app_use = None`（`data.app_id = None`）。凡 `data.app_id` 非空者，按该 `search` 活动执行区间登记 `app_use` 足迹（不写 `app_foreground`）；`data.app_id` 仍为 `None` 的纯地点或纯线下搜索不写 `app_use` 行。
 - **释放副槽位与安排恢复唤醒**：同时写入 `ended_at = current_time` 与 `concluded_at = current_time` 立刻释放副槽位，置 `agent.next_decision_at = current_time`。在同日恢复（`day_session` 非 `None`）时，`BarrierMerger._resume_search_payload` 直接以 `day_session.last_observed_layers` 为基准调用 `ObservationBuilder.layer_changes(day_session.last_observed_layers, obs)` 生成 `{"ok": true, "result": public_result(...), "search": search_details(...), "boundary": ..., "changes": ...}` 并经 `pending_tool_call_id` 对应的 `role: "tool"` 消息恢复原挂起上下文；若搜索跨越本地零点在 `D+1` 完成恢复（此时 `decide_midnight_rhythm` 已将 `day_session` 置为 `None`），则以当日纯净 `[system, init_user]` 开启新日会话（`进度层` 已直接包含本次完成的搜索结果），不追加孤立的 `role: "tool"` 消息。
@@ -811,7 +811,7 @@ stateDiagram-v2
 日历同样在实际本地午夜登记，时间回调只在数据集声明的时间登记；
 绝对时钟在夏令时变化时仍单调推进。停止时先完成真实结算和正常 run_end 回调，再写终态。
 
-零点边界（不是运行终点）的推进提交之后依次执行：日回顾、月回顾（每月第一个零点）、年回顾（每年第一个零点）、零点计划（`plan_inputs._persona` 在保持日内 `人设层` 剥离 `situation` 且整次运行不变的同时，向零点计划 `人物` 段注入 `本周事务`、`近期关注` 以及非空的 `日常习惯` 与 `常用媒介`），随后 `LifeEngine.decide_midnight_rhythm()` 在提交新一天世界状态时将全员 `agent.day_session` 置为 `None` 完成跨日重置（各人物手机应用内的 `agent.assistant_threads` 个人助手会话历史原样保留跨日延续）；`prepare_plan_day` 与 `memory_digest` 均不使用 `sort_keys=True`，保留静态字段前置、动态字段置后的构造顺序以配合网关前缀缓存。
+零点边界（不是运行终点）的推进提交之后依次执行：日回顾、月回顾（每月第一个零点）、年回顾（每年第一个零点）、零点计划（`plan_inputs._persona` 向零点计划 `人物` 段注入姓名、背景原文、非空的 `日常习惯` 与 `常用媒介`、健康习惯、社交风格及午饭至就寝时段，不再注入静态周维度处境，由计划日期、背景时间线、上一天目标与已核验经历自然驱动跨月演进），随后 `LifeEngine.decide_midnight_rhythm()` 在提交新一天世界状态时将全员 `agent.day_session` 置为 `None` 完成跨日重置（各人物手机应用内的 `agent.assistant_threads` 个人助手会话历史原样保留跨日延续）；`prepare_plan_day` 与 `memory_digest` 均不使用 `sort_keys=True`，保留静态字段前置、动态字段置后的构造顺序以配合网关前缀缓存。
 最后判定这一秒的唤醒与下一次唤醒时间，所以这一秒的第一次唤醒看得到刚登记的回顾与计划；运行宿主每次提交共同检查点之后（新建运行的初始检查点、反事实分支的干预检查点与每一步的检查点），以及普通恢复启动时、首次唤醒之前，
 按同一次序补做（触发点见[运行装配与决策循环](10-runtime.md)「时钟屏障与并发唤醒循环」）；运行到终点时都不做。回顾与计划都不是决策、不经人物，规则见[人物](06-agent.md#agent-日月年回顾)
 「日、月、年回顾」与[人物](06-agent.md#agent-零点计划)「零点计划」。

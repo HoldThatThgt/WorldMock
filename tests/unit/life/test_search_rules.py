@@ -17,7 +17,11 @@ from worldmock.simulation_engine.activities.search.search_activity import (
     search_seconds,
     search_turn_budget,
 )
-from worldmock.simulation_engine.activities.search.search_catalog import search_scope_counts
+from worldmock.simulation_engine.activities.search.search_catalog import (
+    place_in_scope,
+    search_scope_counts,
+    validate_fact_ids,
+)
 from worldmock.simulation_engine.commerce.purchase.order_apps import order_app_ids
 from worldmock.simulation_engine.observation.layers.result_projection import public_result
 from worldmock.simulation_engine.observation.layers.search_projection import (
@@ -179,7 +183,7 @@ def test_search_validation_and_complete_searches_attribute_app_and_release_slot(
 
 
 def _city_isolation_search_env(tmp_path):
-    """构造含双城直达枢纽、非直达远城、异城商铺、即时商品与一次性地点单元的隔离环境。"""
+    """构造含双城单跳专列枢纽、非直达远城、异城商铺、即时商品与一次性地点单元的隔离环境。"""
     root = copy_environment(tmp_path / "search-city-isolation")
     locs = catalog_rows(root, "location.jsonl")
     locs.extend([
@@ -189,6 +193,16 @@ def _city_isolation_search_env(tmp_path):
         {"app_ids": [], "city_id": "city-c", "kind": "park", "location_id": "station-c", "name": "丙城远站"},
     ])
     write_catalog_rows(root, "location.jsonl", sorted(locs, key=lambda row: row["location_id"]))
+    methods = catalog_rows(root, "travel-method.jsonl")
+    methods.append({
+        "city_wide": False, "exertion": "light", "name": "城际专列", "price_per_km_fen": 0,
+        "speed_meters_per_second": 50, "start_price_fen": 5000, "travel_method_id": "hsr",
+    })
+    write_catalog_rows(root, "travel-method.jsonl", sorted(methods, key=lambda row: row["travel_method_id"]))
+    apps = catalog_rows(root, "app-catalog.jsonl")
+    amap = next(row for row in apps if row["app_id"] == "amap")
+    amap["travel_method_ids"] = sorted([*amap["travel_method_ids"], "hsr"])
+    write_catalog_rows(root, "app-catalog.jsonl", apps)
     goods = catalog_rows(root, "merchant-catalog.jsonl")
     goods.extend([
         {"app_ids": ["bilibili"], "category": "goods", "goods_id": "instant-pass",
@@ -206,8 +220,8 @@ def _city_isolation_search_env(tmp_path):
     })
     write_catalog_rows(root, "content-catalog.jsonl", sorted(contents, key=lambda row: row["content_id"]))
     write_catalog_rows(root, "map.jsonl", [
-        {"a": "home", "b": "hub-b", "length_m": 10000, "travel_method_ids": ["driving"]},
-        {"a": "hub-b", "b": "station-c", "length_m": 20000, "travel_method_ids": ["driving"]},
+        {"a": "home", "b": "hub-b", "length_m": 10000, "travel_method_ids": ["hsr"]},
+        {"a": "hub-b", "b": "station-c", "length_m": 20000, "travel_method_ids": ["hsr"]},
     ])
     return root
 
@@ -303,3 +317,51 @@ def test_adaptive_search_turn_budget_tracks_reachable_scope_and_ignores_profile_
     advance_next(scoped_engine)
     [(spec_scoped, _)] = scoped_engine.due_searches()
     assert spec_scoped.turn_budget == search_turn_budget(g_eleme, l_eleme)
+
+
+def test_multihop_city_wide_methods_expand_place_scope_across_lookup_search_and_fact_guard(engine_factory, tmp_path):
+    """连续路网（city_wide=True）跨城多跳可达地点在 lookup_targets、search_places 与 Fact Guard 口径统一，常驻工具层保持克制。"""
+    root = _city_isolation_search_env(tmp_path)
+    write_catalog_rows(root, "map.jsonl", [
+        {"a": "home", "b": "hub-b", "length_m": 5000, "travel_method_ids": ["driving", "walking"]},
+        {"a": "hub-b", "b": "station-c", "length_m": 8000, "travel_method_ids": ["driving", "walking"]},
+    ])
+    engine = engine_factory(environment_root=root)
+    stage_day_plan(engine)
+    catalog = engine.context.catalog
+    assert place_in_scope(catalog, "home", "b-store") is True
+    assert place_in_scope(catalog, "home", "station-c") is True
+    assert validate_fact_ids(catalog, None, (), ("b-store", "station-c"), "home") == ((), ())
+
+    [wakeup] = engine.prepare_barrier((1,))
+    resident_names = {row["name"] for row in wakeup.observation["tool_layer"]["targets"]}
+    assert "乙城小铺" not in resident_names and "丙城远站" not in resident_names
+
+    sandbox = engine.open_sandbox(wakeup)
+    found_b = sandbox.lookup_targets({"kind": "location", "keyword": "乙城", "limit": 20, "offset": 0})
+    assert {"乙城枢纽", "乙城小铺"} <= {row["name"] for row in found_b["result"]["targets"]}
+    found_b_store = sandbox.lookup_targets({"kind": "location", "keyword": "乙城小铺", "limit": 20, "offset": 0})
+    assert [row["name"] for row in found_b_store["result"]["targets"]] == ["乙城小铺"]
+    found_c = sandbox.lookup_targets({"kind": "location", "keyword": "丙城", "limit": 20, "offset": 0})
+    assert [row["name"] for row in found_c["result"]["targets"]] == ["丙城远站"]
+
+    search_call = f"{wakeup.wakeup_id}:action:0001"
+    res = sandbox.dispatch_world_tool("search_world", {"query": "查乙城与丙城地点", "prefer": None}, search_call)
+    assert res.accepted is True
+    from tests.life.environment_runtime import _suspended_for
+
+    engine.commit_barrier([sandbox.finish_wakeup(
+        _suspended_for(wakeup, search_call, res.activity_id, "search"), stub_day_session(wakeup),
+    )])
+    advance_next(engine)
+    [(_, view)] = engine.due_searches()
+    places = view.search_places(SearchPlacesRequest(
+        keywords=["乙城", "丙城"], kind=None, open_only=False, limit=20, offset=0,
+    ))
+    by_id = {row["location_id"]: row for row in places["items"]}
+    assert {"hub-b", "b-store", "station-c"} <= set(by_id)
+    assert {opt["method"] for opt in by_id["b-store"]["travel_options"]} == {"步行", "驾车"}
+    assert {opt["method"] for opt in by_id["station-c"]["travel_options"]} == {"步行", "驾车"}
+    assert view.validate_submission(SubmitSearchResultsRequest(
+        goods_ids=[], place_ids=["b-store", "station-c"], summary="均可驾车或步行多跳直达",
+    ))["valid"] is True

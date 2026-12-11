@@ -9,7 +9,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 
@@ -140,6 +140,23 @@ def app_prerequisite_refusal(catalog: Catalog, app_id: str, stay: Location | Non
                    next_step=f"Go to {places[0]}." if places else default.next_step)
 
 
+def location_prerequisite_refusal(catalog: Catalog, action: Mapping, stay: Location, local_moment: datetime,
+                                  agent: AgentState | None = None) -> Refusal | None:
+    """@brief 地点内容单元代表集此刻不满足 prerequisite（时段或城市）时的拒绝；满足或已耗尽时为 None。"""
+    contents = tuple(catalog.contents[key] for key in action["content_ids"])
+    target = unit_target_episode(contents, agent)
+    if target is None:
+        return None
+    unmet = prerequisite_unmet(target, stay, local_moment)
+    if not unmet:
+        return None
+    clause, place = _clause(catalog, target, unmet, stay, local_moment.date())
+    here = "here " if place is not None else ""
+    default = refusal_for_code(PREREQUISITE_UNMET_CODE)
+    return replace(default, reason=f"{action['detail']} cannot start {here}now: {clause}.", unmet=unmet,
+                   next_step=f"Go to {place}." if place is not None else default.next_step)
+
+
 def app_time_state(catalog: Catalog, app_id: str, stay: Location | None, local_moment: datetime,
                    agent: AgentState | None = None) -> str | None:
     """@brief 工具层内容 app 目标的 state：全部单元已耗尽时写「无未读内容」，全被阻时写各代表集开放时间。"""
@@ -180,9 +197,10 @@ def _clause(catalog: Catalog, content: Content, unmet: tuple[str, ...], stay: Lo
     prerequisite = content.prerequisite
     place = None
     if LOCATION_UNMET in unmet:
+        required_kinds = prerequisite.location_kinds or content.location_kinds
         candidates = [item for _, item in sorted(catalog.locations.items())
                       if (not prerequisite.city_ids or item.city_id in prerequisite.city_ids)
-                      and (not prerequisite.location_kinds or item.kind in prerequisite.location_kinds)]
+                      and (not required_kinds or item.kind in required_kinds)]
         local_matches = [] if stay is None else [item for item in candidates if item.city_id == stay.city_id]
         shown = local_matches or candidates
         place = " or ".join(item.display_name for item in shown)

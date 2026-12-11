@@ -21,6 +21,7 @@ from worldmock.simulation_engine.actions.dispatcher import ActionHandlers
 from worldmock.simulation_engine.actions.start_group import ToolInvocation
 from worldmock.simulation_engine.activities.lifecycle import activity_control
 from worldmock.simulation_engine.activities.search.search_activity import start_search
+from worldmock.simulation_engine.activities.search.search_catalog import place_in_scope
 from worldmock.simulation_engine.activities.travel.navigation_foreground import settle_navigation
 from worldmock.simulation_engine.body.body import apply_relaxation_change
 from worldmock.simulation_engine.evidence.actions import (
@@ -299,13 +300,10 @@ class AgentSandbox:
         """@brief 按指定分类或默认顺序收集当前位置可达范围内的绑定行并排序。"""
         agent = self._state.agents[self._agent_id]
         origin = agent.location_id
-        graph = self._context.catalog.graph
-        current_city = graph.city_of(origin)
-        hubs = dict(graph.intercity_edges_from(origin))
+        catalog = self._context.catalog
         loc_rows = [
             row for row in catalog_rows
-            if row["kind"] == "location"
-            and (graph.city_of(row["object_id"]) == current_city or row["object_id"] in hubs)
+            if row["kind"] == "location" and place_in_scope(catalog, origin, row["object_id"])
         ]
         loc_rows.sort(key=lambda r: (not _location_reachable(ctx, origin, r), r["object"], r["object_id"]))
         app_rows = sorted((r for r in catalog_rows if r["kind"] == "app"), key=lambda r: (r["object"], r["object_id"]))

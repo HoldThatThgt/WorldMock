@@ -18,7 +18,7 @@ from math import ceil
 from worldmock.foundation.errors import IntegrityError
 from worldmock.recording_engine.events.callback_contract import ConsumeOnStartResult
 from worldmock.recording_engine.events.models import EventDraft
-from worldmock.resource_engine.catalog.models import Catalog, Content
+from worldmock.resource_engine.catalog.models import Catalog, Content, Location
 from worldmock.state.interaction.actions import binding_action
 from worldmock.simulation_engine.observation.wording.content_prerequisite import (
     content_units,
@@ -78,6 +78,15 @@ def unit_locked(contents: Sequence[Content], agent: AgentState) -> bool:
         return True
     state = contents[0].consumes_state
     return state is not None and agent.callback_states[state] < 1
+
+
+def unit_hidden_at_location(contents: Sequence[Content], agent: AgentState, location: Location) -> bool:
+    """@brief 地点单元在该具体场馆隐藏：未解锁/已耗尽，或代表集声明了不含该场馆城市的 city_ids。"""
+    if unit_locked(contents, agent):
+        return True
+    target = unit_target_episode(tuple(contents), agent)
+    return bool(target is not None and target.prerequisite is not None
+                and target.prerequisite.city_ids and location.city_id not in target.prerequisite.city_ids)
 
 
 def state_unavailable_reason(catalog: Catalog, state_name: str, subject: str) -> str:

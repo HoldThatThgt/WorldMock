@@ -2,7 +2,7 @@
 
 ## 人物身份与画像
 
-环境支持一名或多名数字人并发运行，每位人物各自来自严格 `personas/*.toml`（`PersonaConfig` v4，按文件名升序读取，全局 `agent_id` 与去空白后 `name` 唯一）。人物卡片是数据集输入：身份、关系、当前处境、作息、习惯、口味与应对方式
+环境支持一名或多名数字人并发运行，每位人物各自来自严格 `personas/*.toml`（`PersonaConfig` v5，按文件名升序读取，全局 `agent_id` 与去空白后 `name` 唯一）。人物卡片是数据集输入：身份、关系、作息、习惯、口味与应对方式
 都由数据集作者按[配置](08-configuration.md#configuration-人物声明)的表直接填写。
 引擎不读 `background_story` 来填卡片，新建运行不为人物发任何模型请求，也没有缺省值、取整、共识或互相迁就的步骤。
 各人物声明文件的原字节摘要映射 `persona_sha256s` 是人物输入身份，不使用故事正文摘要替代完整人设身份。
@@ -17,7 +17,7 @@ flowchart LR
     Table --> Evaluation["评估：下班与到家偏离"]
 ```
 
-卡片逐字段照搬对应 `personas/*.toml`，不调用模型：身份、关系、当前处境、习惯、口味与应对方式原样进入，口味的两个档位 `repeat_fatigue`、`familiar_attachment` 照填的档位名进卡片，人设层与卡片文本再把它们各写成下文两个口味档位表里那一档的一句话；
+卡片逐字段照搬对应 `personas/*.toml`，不调用模型：身份、关系、习惯、口味与应对方式原样进入，口味的两个档位 `repeat_fatigue`、`familiar_attachment` 照填的档位名进卡片，人设层与卡片文本再把它们各写成下文两个口味档位表里那一档的一句话；
 起床、出门、午饭、晚饭、就寝五个必填时段和下班、到家两个可省略的时段各成为一个时间锚点，
 没有写的下班、到家是 null，表示没有固定时刻；睡眠中点与每日睡眠需要原样进入。
 小时数不取整、不平移、不对 24 取模：`[5.0, 7.0]` 的就寝、与晚饭重叠或早于晚饭的就寝、写成 25.5 的下班，卡片里存的就是这些数。
@@ -28,12 +28,12 @@ flowchart LR
 | 用途 | 读什么 |
 | --- | --- |
 | 人设层、卡片文本 | 由对应 `personas/*.toml` 构造的卡片 |
-| 零点计划的人物段 | 对应 `personas/*.toml` 的姓名、`background_story`、`situation`（`本周事务`、`近期关注`）、非空的 `habits`（`日常习惯`）与 `tastes.media`（`常用媒介`）、健康习惯、社交风格与午饭、下班、到家、晚饭、就寝时段（日内 `人设层` 仍不带 `situation`，维持整次运行静态前缀缓存） |
+| 零点计划的人物段 | 对应 `personas/*.toml` 的姓名、`background_story`、非空的 `habits`（`日常习惯`）与 `tastes.media`（`常用媒介`）、健康习惯、社交风格与午饭、下班、到家、晚饭、就寝时段（不再包含已移除的静态 `situation`，跨月阶段日程由 `background_story`、计划日期与日际经历自然演进） |
 | 身体：饭点加成、困意、欠觉、社交需要增长 | 对应 `personas/*.toml` |
 | 口味表：每份加的厌倦量与习惯量 | 对应 `personas/*.toml` 的 `tastes.repeat_fatigue` 与 `tastes.familiar_attachment`，结算时直接读，不存进世界 |
 | 评估：下班、到家偏离 | 对应 `personas/*.toml` |
 
-每位人物卡片的两份派生物在每次运行开始时（新建、普通恢复、反事实）由冻结的 `personas/*.toml` 构造：结构化卡片 `persona_card_struct`（去掉当前处境）供人设层使用，
+每位人物卡片的两份派生物在每次运行开始时（新建、普通恢复、反事实）由冻结的 `personas/*.toml` 构造：结构化卡片 `persona_card_struct`（即 `PersonaCard` 完整 JSON 形状）供人设层使用，
 卡片文本 `persona_card` 去掉首尾空白后是该人物工作区 `MEMORY.md` 的「身份」段；日回顾的「人物卡片」输入由环境一侧从对应人设构造（`render_card(persona_card(persona))`），与卡片文本逐字相同（见「进度、待办与记忆」的「日、月、年回顾」）。卡片文本是确定性中文渲染，最多 600 汉字，不截断：
 加载 `personas/*.toml` 时就用整张表构造一次卡片文本，超出的人设表以 `PERSONA_INVALID` 拒绝，
 所以 `worldmock validate` 通过的人设表在运行开始时一定写得出卡片；人设层用的字段都在卡片文本里，汉字数不会比它多。
@@ -142,15 +142,15 @@ flowchart LR
 地点上的 interact 行与 sleep 行见下表。
 核心常驻工具层的目标收录遵循严格过滤规则（`_target_visible`）：
 - **地点（`kind == "location"`）**：仅收入人物当前所在地点（`agent.location_id`）、居住地（`home_location_ids[agent_id]`）与工作地点（`workplace_location_ids[agent_id]`，非 `None` 时）、当前所在城市全部驿站（`parcel_station`）与具备跨城直达出边的城市枢纽、从当前地点存在跨城声明直达边的异地枢纽，以及本周期经 `lookup_targets` 载入 `DaySessionState.loaded_target_keys` 的地点。其余同城与非邻接异地地点不占常驻篇幅；`catalog_bindings` 仍保留全量目录，以便已知或刚检索到的目标按全名直接调用并由 `name_resolution.py` 精确解析（对非邻接异地地点发起 `travel` 时由准入返回 `Travel to <hub display_name> first.`）。人在路上时 `agent.location_id` 仍锚定出发城市。
-- **同城与跨城出行方式**：同城其他地点的目标行下列出可用的同城出行方式：`walking` 在前（若允许），其余按 `travel_method_id` 升序；同城自由街区开放 `walking` 与全部 `city_wide: true` 的方式，`city_wide: false` 的方式只在该两点存在直接声明边且边上 `travel_method_ids` 列出它时才叠加出现（并受该边 `opens` 与 `consumes_state` 约束）。直接相连的异地枢纽目标行下，**只列出该跨城声明边声明的 `travel_method_ids`**（按 `travel_method_id` 升序，不含 `walking`）。所有已列出目的地的允许方式均不截断。
+- **同城与跨城出行方式**：凡从当前地点经 `Graph.shortest_route` 存在有效路径的方式均列出：`walking` 在前（若允许），其余按 `travel_method_id` 升序；`walking` 与 `city_wide: true` 方式支持同城自由街区及跨城连续路网多跳寻路（仅经过允许该方式的声明边），`city_wide: false` 方式只在该两点存在直接声明边且边上 `travel_method_ids` 列出它时才出现（并受路径途经限定边的 `opens` 与累计 `consumes_state` 约束）。所有已列出目的地的允许方式均不截断。
 地点目标行的 `state` 先写出当天的营业时段（未写 `opens` 写「全天营业」，否则以「、」连接当日时段或写「今日休息」）；若当前城市中的该地点连有至少一条跨城声明边，则在营业时段后紧接附加门户说明：`；城际可达：<dest1>（<method1>、<method2>）、...`，按目的枢纽 `location_id` 升序排列、每个目的枢纽下的出行方式显示名按 `travel_method_id` 升序以「、」相连。
-出行的 `price` 是车费的人读写法（免费写「0 元」），`duration` 是按当刻天气算出的用时（跨城边取起终两城当日天气系数的较小值），`quantity` 为 `null`，`note` 是「轻松」或「费力」；余额不够付车费、发车窗口外或缺少票证状态的声明边方式照样列出并标为不可用。
+出行的 `price` 是车费的人读写法（免费写「0 元」），`duration` 是按当刻天气算出的用时（取路径途经全部去重城市当日天气系数的最小值），`quantity` 为 `null`，`note` 是「轻松」或「费力」；余额不够付车费、发车窗口外或缺少票证状态的声明边方式照样列出并标为不可用。
 私有绑定的出行行另带 `travel_method_id`，不进入公开工具层；紧凑渲染的分组键仍是目标类别与动作，全部目的地的出行行落在同一组里，还原后与完整工具层逐值相同。
 同一个出行方式名称用于工具层的 `detail`、活动名、环境层路上的位置（键 `travel_method`）和到达句「<时刻> <出行方式名称>到了<地点显示名>」；步行写「步行」，其余写数据集起的名称。
 **行级 `available` 与 `reason` 解耦**：对于 `START_TOOLS`（`location`、`app`、`product`），工具层跳过 `pending_conclusions` 并改调 `admission.intrinsic_refusal`（跳过全局槽位占用与睡眠互斥检查），使目标行仅反映自身固有条件（营业时段、直达路线与方式、前置状态/票证、内容应用前提、在途对原地动作限制、余额不足）；全局门禁由顶层 `工具层.gate` 统一声明，并在实际调用 `dispatch_world_tool` 时由 `admission.group_refusal` 与 `StartGroups` 严格拒绝。活动目标行（`kind == "activity"`）继续保留单条活动的 `report_status`、`pause_activity`、`conclude_activity` 可用性判断。
 所以 `available` 为 `true` 且 `gate` 允许的行单独提交一定受理（开始组仍两项一起核验）；重复做同一件事、几件事谁先谁后，环境都不另加限制，
 凡是限制都已经写在顶层 `gate` 与那一行的 `available`、`reason` 里，这是[概述](00-overview.md)「核心原则」里人物自主性的落实，系统层有一句讲它。
-人物停留在某个地点时，该地点的目标行下为每个内容单元列一条 interact 行（凭状态而未开放、或 `repeatable: false` 且已完整做完一轮的单元除外，见下文「在地点做的一件事」表），完整列出，不截断，按单元键升序；
+人物停留在某个地点时，该地点的目标行下为每个内容单元列一条 interact 行（凭状态而未开放、`repeatable: false` 且已完整做完一轮、或代表集声明了不含当前场馆城市的 `prerequisite.city_ids` 的单元除外；仅不满足 `prerequisite.opens` 时段的单元照常保留并置 `available: false`、附开放时段 `reason`，见下文「在地点做的一件事」表），完整列出，不截断，按单元键升序；
 地点标了 `sleepable` 时 sleep 行排在其后（商业住宿地点若声明了 `sleep_consumes_state`，当前不在 `lodging_stays` 有效入住期内且状态不足时，该行标为 `available: false` 并给出购买对应房晚商品的拒绝原因）。人在路上时不列任何地点的 interact 行，其他地点只列出行；没有单元的地点没有 interact 行。
 
 **废除商品轮转窗口与常驻筛选**：已彻底移除每轮 20 项 `product:purchase` 商品滚动窗口；默认核心常驻工具层不主动列出静态 `product` 项，仅保留在 `DaySessionState.loaded_target_keys` 中通过 `lookup_targets` 显式检索过的商品（`("product", object_id)`）与 `callable_index` 汇总计数（检索及预览仍限定当前城市门店在售店铺商品，其中即时电子商品 `instant: true` 的 `note` 显示「运费0元，付款即收货」）。内容 app 仅保留当前具备有效内容或含置顶推送（`pinned_push_content(...) is not None`）的应用，或位于 `loaded_target_keys` 中的应用（`("app", object_id)`）；其余停用或无内容可播的应用不占常驻篇幅。工具层另有 `callable_index`：`goods` 是当前城市有门店售卖的店铺商品品类计数行（线上商品与同城搜索交由 `lookup_targets`、`search_world` 或 `ask_assistant` 检索），`prefer_apps` 是全部下单 app 的完整名称（按 `app_id` 升序，只取决于冻结目录、整次运行不变，没有下单 app 时为空数组）；当 `has_assistant` 为真时，`callable_index` 另含 `assistant_apps`，按 `catalog.assistant_app_ids` 顺序为每个个人助手 app 输出 `{"app": app.name, "session": "未开启对话" | "已聊 N 轮"}`（无会话记录或 `turn_count == 0` 时写 `"未开启对话"`，否则按累计 `turn_count` 写 `"已聊 N 轮"`；`has_assistant` 为假时完全省略 `assistant_apps` 键）。`callable_index` 不截断、不参加目标行分组，容量浓缩不删它。工具层没有搜索与个人助手的动作行，搜索、个人助手咨询与按需目录检索分别通过原生工具 `search_world`、`ask_assistant` 与 `lookup_targets` 提供。
@@ -274,7 +274,7 @@ conclude_activity 一行不受影响；做完这一集还会接下一集时 `rea
 | 已核验经历 | 回顾时段里已核验经历的句子，按时间先后，写法见「进度、待办与记忆」；请求达到上下文窗口的 85% 时从最早的一句起裁掉 |
 
 零点计划只读这些，不读身体数值，也不列出目录里的地点、单元、app 与商品（目录只用来把身份写成名称）；计划里的事做不到时，由人物决策时照系统层的规则改计划。
-模板写明的事项：依据上表的人物的真实档案与背景、本周事务与近期关注及当天工作安排和经历写今天的目标清单，记录里没有的事不编造；只调用一次 `submit_day_plan`，交齐零到八条按优先级排列、意图不重复的目标；
+模板写明的事项：依据上表的人物的真实档案与背景及当天工作安排和经历写今天的目标清单，记录里没有的事不编造；只调用一次 `submit_day_plan`，交齐零到八条按优先级排列、意图不重复的目标；
 目标只写今天特别要做的事，每条不超过三百字，平常的作息习惯不列；`remind_time` 是晚于生成时刻、早于次日零点的本地钟点或 `null`，提醒只在醒着时到点请人物决策，
 `around_time` 只是大概钟点，不触发提醒，正文尽量用上午、午饭后这类说法或先后关系说时段；个人事务已在待办里，不抄成目标，计划不替人物新建、办结或取消个人事务，目标办没办成也不由它判定；
 这一天上不上班只看上班安排的 `day`，与星期几无关：休息日不安排通勤与打卡，工作日按 `hours` 与 `place` 上班；
@@ -1018,7 +1018,7 @@ sequenceDiagram
 | 契约维度 | 精确约束 |
 | --- | --- |
 | 最小隔离上下文 | 仅注入 `SearchTaskSpec` 携带的 `query`、`prefer`、`scoped_app_id`、当前停留地点与所属城市 `city_id`、当地时刻、当前城市天气标签、当前整数摄氏气温 `temperature_c`、可用应用与目录品类计数；数字人 `personas/*.toml` 人设、个人记忆、`MEMORY.md` 与资金余额绝不进入搜索子会话；口味表与胃口短语同样不进入：`search_goods`、`inspect_goods_offers` 回执里的行不带 `palate`，胃口结论只在 `complete_searches` 交还人物时附加 |
-| 严格工具集 | 全部定义于 [search_requests.py](../../src/worldmock/state/interaction/search_requests.py) 并遵循 `deepseek_strict_schema`（无默认值、无 JSON Schema 关键字 `minLength`/`maxLength`/`minItems`/`maxItems`/`oneOf`）：`search_goods`（限定当前城市门店及全图线上商品，含 `instant: true` 即时到账商品，`category` 同时接受内部品类键与中文品类展示名）、`inspect_goods_offers`、`search_places`（限定当前城市地点及从当前地点直达的异地枢纽，附带受 `city_wide`/`MapEdge` 约束的出行选项）与 `submit_search_results` |
+| 严格工具集 | 全部定义于 [search_requests.py](../../src/worldmock/state/interaction/search_requests.py) 并遵循 `deepseek_strict_schema`（无默认值、无 JSON Schema 关键字 `minLength`/`maxLength`/`minItems`/`maxItems`/`oneOf`）：`search_goods`（限定当前城市门店及全图线上商品，含 `instant: true` 即时到账商品，`category` 同时接受内部品类键与中文品类展示名）、`inspect_goods_offers`、`search_places`（限定当前城市地点、从当前地点直达的异地枢纽及经连续路网多跳可达的异地地点，附带受 `city_wide`/`MapEdge` 约束的出行选项）与 `submit_search_results` |
 | 交卷与 `Fact Guard` | 子会话严禁输出商品价格、运费、商铺评分、配送时长或可下单状态；仅通过 `submit_search_results` 提交至多 20 个合法 `goods_id` 与 10 个地点 `location_id`（`place_ids` 元素）及自然语言 `summary`；允许双列表均为空的零命中提交，此时 `summary` 必须明确说明未找到原因；提交时由 `SearchCatalogView.validate_submission` 校验（门店商品限当前城市、地点限当前城市及直达异地枢纽、且受 `scoped_app_id` 约束），交回后由 `LifeEngine.complete_searches` 执行二次 `Fact Guard` 白名单核对与实时报价/营业投影（线上 `instant: true` 商品按 `prompt_schemas.py` `_SEARCH_ROW` 输出 `"即时到账"` 途径、`store=null` 与 `delivery_fee="0 元"`） |
 | 回合预算与证据归属 | `SearchTaskSpec.turn_budget` 由 `search_turn_budget(G_scope, L_scope)` 在 `[6, 32]` 确定性派生（不再读取搜索模型档 `max_react_turns`）；`_search_turn_tools` 全回合恒定下发 4 个工具定义，`_execute_search_calls` 在每轮只读查询回执末尾附带 `remaining_turns`（剩 `1` 轮时标 `wrap_up_required: true`）；耗尽仍未交卷则抛出 `ProtocolError("Search session turn budget exhausted")` 并由 `record_failed_evidence` 将 `occurred_at == 0` 的草稿对齐当前 `state.current_time` 落盘；每次模型请求与响应草稿均在信封标明 `EventDraft.activity_id = search_activity_id` 且 `data.purpose = "search_session"` |
 

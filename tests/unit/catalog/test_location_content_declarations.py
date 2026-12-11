@@ -186,7 +186,7 @@ def test_series_episodes_declare_their_own_completion_effects(root):
 
 @pytest.mark.parametrize("content_id,update,code,detail", [
     ("c-rest", {"prerequisite": {"location_kinds": ["home"]}, "completion_effects": {}},
-     "CONTENT_PREREQUISITE_INVALID", "c-rest is a location content."),
+     "CONTENT_PREREQUISITE_INVALID", "c-rest is a location content and cannot declare prerequisite.location_kinds."),
     ("c-article", {"prerequisite": {"location_kinds": ["moon"]}, "consumes_state": "groceries"},
      "CONTENT_BINDING_DANGLING", "c-article prerequisite names moon."),
 ])
@@ -221,3 +221,28 @@ def test_a_state_with_cap_zero_may_be_consumed(root):
     change_content(root, "c-rest", {"consumes_state": "groceries"})
     validate_catalog_files(root / "catalog")
     assert load_catalog(root / "catalog", 7).contents["c-rest"].consumes_state == "groceries"
+
+
+def test_location_content_allows_opens_and_city_ids_prerequisite_and_requires_pushable_false(root):
+    """地点内容可声明 opens 与 city_ids 前提（含地点系列分集独立前提），但禁止 pushable=true 与 prerequisite.location_kinds。"""
+    opens = {"weekly": {"mon": [["06:00", "10:00"]]}}
+    change_content(root, "c-rest", {"prerequisite": {"city_ids": ["test-city"], "opens": opens}})
+    add_dinner_series(root, {}, {"prerequisite": {"opens": opens}}, {})
+    validate_catalog_files(root / "catalog")
+    catalog = load_catalog(root / "catalog", 7)
+    assert catalog.contents["c-rest"].prerequisite.city_ids == ("test-city",)
+    assert catalog.contents["dinner-2"].prerequisite.opens is not None
+
+    change_content(root, "c-rest", {"prerequisite": {"location_kinds": []}})
+    bad_kinds = refused(root)
+    assert (bad_kinds.code, bad_kinds.detail) == (
+        "CONTENT_PREREQUISITE_INVALID",
+        "c-rest is a location content and cannot declare prerequisite.location_kinds.",
+    )
+
+    change_content(root, "c-rest", {"prerequisite": {"opens": opens}, "pushable": True})
+    bad_push = refused(root)
+    assert (bad_push.code, bad_push.detail) == (
+        "ENVIRONMENT_KIND_INVALID",
+        "c-rest is a location content and cannot declare pushable=true.",
+    )

@@ -11,7 +11,6 @@ from tests.life.persona_inputs import persona_document, persona_with
 from tests.profile.conftest import make_card
 from worldmock.configuration.persona.persona_card import (
     PersonaCard,
-    PersonaCardStruct,
     TimeAnchors,
     TimeWindow,
     persona_card,
@@ -31,14 +30,14 @@ def _spans(card: PersonaCard) -> dict:
 
 
 def test_card_is_the_persona_table_field_by_field():
-    """卡片的每个字段都是人设表里写的那个值：身份、处境、关系、口味、应对方式照搬，时段成为锚点，习惯的时段成为时段对象。"""
+    """卡片的每个字段都是人设表里写的那个值：身份、关系、口味、应对方式照搬，时段成为锚点，习惯的时段成为时段对象。"""
     document = persona_document()
     card = persona_card(persona_with())
     dumped = card.model_dump(mode="json")
     assert set(PersonaCard.model_fields) == {
-        "identity", "relationships", "situation", "time_anchors", "chronotype_midsleep",
+        "identity", "relationships", "time_anchors", "chronotype_midsleep",
         "sleep_need_hours", "habits", "tastes", "coping"}
-    for name in ("identity", "situation", "relationships", "tastes", "coping", "chronotype_midsleep",
+    for name in ("identity", "relationships", "tastes", "coping", "chronotype_midsleep",
                  "sleep_need_hours"):
         assert dumped[name] == document[name]
     assert _spans(card) == {
@@ -94,15 +93,15 @@ def test_empty_relationships_and_habits_give_empty_card_lists():
     assert card.relationships == () and card.habits == ()
 
 
-def test_card_struct_drops_the_situation_and_round_trips_through_json():
-    """结构化卡片去掉当下处境，经 JSON 往返后逐值相等，时段是 {start_hour, end_hour} 对象。"""
+def test_card_struct_matches_persona_card_and_round_trips_through_json():
+    """结构化卡片不含已删除的 situation 字段，与 PersonaCard 同构，经 JSON 往返后逐值相等。"""
     card = make_card()
     struct = persona_card_struct(card)
-    assert "situation" not in struct and set(struct) == set(PersonaCard.model_fields) - {"situation"}
+    assert "situation" not in struct and set(struct) == set(PersonaCard.model_fields)
     assert struct["time_anchors"]["lunch"] == {"start_hour": 12.0, "end_hour": 13.0}
     assert struct["time_anchors"]["leave_work"] is None
-    restored = PersonaCardStruct.model_validate(json.loads(json.dumps(struct, ensure_ascii=False)))
-    assert persona_card_struct(restored) == struct
+    restored = PersonaCard.model_validate(json.loads(json.dumps(struct, ensure_ascii=False)))
+    assert restored == card and persona_card_struct(restored) == struct
     assert PersonaCard.model_validate_json(card.model_dump_json()) == card
 
 
@@ -118,7 +117,7 @@ def test_card_shape_requires_every_anchor_key_and_rejects_unknown_fields():
     with pytest.raises(ValidationError):
         TimeWindow.model_validate({"start_hour": 7.0, "end_hour": 7.5, "label": "wake"})
     with pytest.raises(ValidationError):
-        PersonaCardStruct.model_validate({**persona_card_struct(make_card()), "big_five": {"openness": 4}})
+        PersonaCard.model_validate({**persona_card_struct(make_card()), "big_five": {"openness": 4}})
 
 
 def test_card_has_no_time_order_rule_of_its_own():

@@ -252,3 +252,26 @@ def test_held_refusal_ignores_units_without_a_paused_activity(engine_factory):
     engine = engine_factory()
     unit = unit_binding(location_units(engine.context.catalog, "home")[0], False)
     assert held_refusal(engine.context.state, 1, unit, {}) is None
+
+
+def test_location_prerequisite_refusal_handles_exhausted_met_and_unmet_units(tmp_path, person):
+    """location_prerequisite_refusal 在单元已耗尽或前提满足时返回 None，在时段未满足时返回含时段提示的拒绝。"""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from worldmock.simulation_engine.observation.wording.content_prerequisite import location_prerequisite_refusal
+
+    row = _content(
+        "home-once-am", "晨间打卡", 300, location_kinds=["home"], repeatable=False,
+        prerequisite={"opens": {"weekly": {"mon": [["06:00", "10:00"]]}}},
+    )
+    catalog = load_catalog(_catalog_dir(tmp_path, (row,)), 7)
+    home = catalog.locations["home"]
+    action = unit_binding(location_units(catalog, "home")[0], False)
+    am = datetime(2026, 1, 5, 8, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
+    pm = datetime(2026, 1, 5, 15, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
+
+    assert location_prerequisite_refusal(catalog, action, home, pm, person({"home-once-am": (0.0, 1)})) is None
+    assert location_prerequisite_refusal(catalog, action, home, am, person({})) is None
+    refusal = location_prerequisite_refusal(catalog, action, home, pm, person({}))
+    assert refusal is not None and refusal.code == "CONTENT_PREREQUISITE_UNMET"
+    assert refusal.reason == "晨间打卡 cannot start now: it is available 06:00–10:00 today."

@@ -80,7 +80,7 @@ class AssistantContextHandle(Protocol):
         """@brief 批量试算指定商品编号的实时权威报价、门店营业与在途可买状态。"""
 
     def search_places(self, request: BaseModel) -> dict[str, Any]:
-        """@brief 在锚定城市与直达邻城枢纽目录中检索候选地点与实时出行方案。"""
+        """@brief 在锚定城市、直达邻城枢纽及连续路网可达异地地点目录中检索候选地点与实时出行方案。"""
 
     def validate_submission(self, request: BaseModel) -> dict[str, Any]:
         """@brief 核验个人助手提交的推荐商品与地点编号全部属于真实可见白名单。"""

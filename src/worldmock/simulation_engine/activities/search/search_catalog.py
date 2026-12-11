@@ -15,7 +15,10 @@ from worldmock.foundation.randomness import random_stream
 from worldmock.foundation.time.readable import duration_phrase, interval_phrases, iso_time, money_phrase
 from worldmock.resource_engine.catalog.travel_methods import travel_method, travel_methods
 from worldmock.simulation_engine.actions import admission
-from worldmock.simulation_engine.activities.content.location_activities import location_units, unit_locked
+from worldmock.simulation_engine.activities.content.location_activities import (
+    location_units,
+    unit_hidden_at_location,
+)
 from worldmock.simulation_engine.activities.travel.travel import plan_trip
 from worldmock.simulation_engine.commerce.purchase.order_apps import order_app_ids, preferred_app_id
 from worldmock.simulation_engine.commerce.purchase.purchase_offers import quote_goods
@@ -63,7 +66,7 @@ class SearchCatalogView:
         return {"items": items}
 
     def search_places(self, request: SearchPlacesRequest | Mapping[str, Any]) -> dict[str, Any]:
-        """@brief 按距离排序检索同城及直达异地枢纽地点、营业状态、可做内容单元与各出行方式耗时和车费。"""
+        """@brief 按距离排序检索同城、直达枢纽及连续路网可达异地地点的营业状态、内容单元与出行方案。"""
         req = request if isinstance(request, SearchPlacesRequest) else SearchPlacesRequest.model_validate(request)
         rows = _matching_place_rows(self._inputs, self._state, self._task, req)
         page = rows[req.offset:req.offset + req.limit]
@@ -92,7 +95,7 @@ def validate_fact_ids(catalog, scoped_app_id: str | None,
                       goods_ids: tuple[str, ...] | list[str],
                       place_ids: tuple[str, ...] | list[str],
                       here_location_id: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """@brief 校验商品与地点身份均为冻结环境真实对象、满足意向 app 及同城与直达异地枢纽作用域。"""
+    """@brief 校验商品与地点身份均为冻结环境真实对象、满足意向 app 及当前可达地点作用域。"""
     current_city = catalog.graph.city_of(here_location_id)
     bad_goods = tuple(
         gid for gid in goods_ids
@@ -100,7 +103,7 @@ def validate_fact_ids(catalog, scoped_app_id: str | None,
     )
     bad_places = tuple(
         pid for pid in place_ids
-        if pid not in catalog.locations or not _place_in_scope(catalog, here_location_id, pid)
+        if pid not in catalog.locations or not place_in_scope(catalog, here_location_id, pid)
     )
     return bad_goods, bad_places
 
@@ -141,19 +144,24 @@ def _goods_in_scope(catalog, goods_id: str, current_city: str, scoped_app_id: st
     return scoped_app_id is None or scoped_app_id in local_selling_app_ids(catalog, goods_id, current_city)
 
 
-def _place_in_scope(catalog, here: str, loc_id: str) -> bool:
-    """@brief 地点可见当且仅当位于当前所在城市，或是从当前地点直达的异地枢纽。"""
+def place_in_scope(catalog, here: str, loc_id: str) -> bool:
+    """@brief 地点在检索作用域内当且仅当位于当前城市、存在单跳跨城声明边，或经任一已登记出行方式可达。"""
     graph = catalog.graph
     if graph.city_of(loc_id) == graph.city_of(here):
         return True
-    return loc_id in dict(graph.intercity_edges_from(here))
+    if loc_id in dict(graph.intercity_edges_from(here)):
+        return True
+    return any(
+        graph.shortest_route(here, loc_id, method.travel_method_id, method.city_wide) is not None
+        for method in travel_methods(catalog)
+    )
 
 
 def search_scope_counts(catalog: Any, here_location_id: str, scoped_app_id: str | None = None) -> tuple[int, int]:
     """@brief 统计当前停留地点与限定应用作用域内的可达商品数与可达地点数。"""
     current_city = _anchor_city(catalog, here_location_id)
     goods_count = sum(1 for gid in catalog.goods if _goods_in_scope(catalog, gid, current_city, scoped_app_id))
-    place_count = sum(1 for pid in catalog.locations if _place_in_scope(catalog, here_location_id, pid))
+    place_count = sum(1 for pid in catalog.locations if place_in_scope(catalog, here_location_id, pid))
     return goods_count, place_count
 
 
@@ -357,7 +365,7 @@ def _matching_place_rows(inputs: EnvironmentInputs, state: WorldState,
     local = datetime.fromtimestamp(state.current_time, ZoneInfo(inputs.config.timezone))
     rows: list[tuple[tuple, dict[str, Any]]] = []
     for loc_id in sorted(catalog.locations):
-        if not _place_in_scope(catalog, here, loc_id):
+        if not place_in_scope(catalog, here, loc_id):
             continue
         location = catalog.locations[loc_id]
         if req.kind is not None and location.kind != req.kind:
@@ -373,10 +381,14 @@ def _matching_place_rows(inputs: EnvironmentInputs, state: WorldState,
 
 
 def _matches_place_keywords(catalog, location, keywords: tuple[str, ...] | list[str]) -> bool:
-    """@brief 匹配地点显示名、类型或该地点内容单元名。"""
+    """@brief 匹配地点显示名、类型或归属该场馆城市的内容单元名。"""
     if not keywords:
         return True
-    units = " ".join(u.name for u in location_units(catalog, location.kind))
+    units = " ".join(
+        unit.name for unit in location_units(catalog, location.kind)
+        if any(item.prerequisite is None or not item.prerequisite.city_ids
+               or location.city_id in item.prerequisite.city_ids for item in unit.contents)
+    )
     haystack = " ".join((location.display_name, location.kind, units)).casefold()
     return any(kw.casefold() in haystack for kw in keywords)
 
@@ -391,7 +403,10 @@ def project_place_row(inputs: EnvironmentInputs, state: WorldState,
     local = datetime.fromtimestamp(state.current_time, ZoneInfo(inputs.config.timezone))
     intervals = location.opening_intervals(local.date())
     opening_hours = ["全天营业"] if location.opens is None else (list(interval_phrases(intervals)) or ["今日休息"])
-    unlocked = [unit.name for unit in location_units(catalog, location.kind) if not unit_locked(unit.contents, agent)]
+    unlocked = [
+        unit.name for unit in location_units(catalog, location.kind)
+        if not unit_hidden_at_location(unit.contents, agent, location)
+    ]
     return {
         "location_id": loc_id, "name": location.display_name, "kind": location.kind,
         "open_now": location.is_open(local), "today_hours": "、".join(opening_hours),
@@ -405,17 +420,20 @@ def project_place_row(inputs: EnvironmentInputs, state: WorldState,
 
 def _travel_options(inputs: EnvironmentInputs, state: WorldState,
                     origin: str, destination: str) -> list[dict[str, Any]]:
-    """@brief 计算当前天气下前往目标地点的全部合法出行方式报价。"""
+    """@brief 计算当前路径天气下前往目标地点的全部合法出行方式报价。"""
     if origin == destination:
         return []
-    weather = trip_weather_factor(
-        inputs.catalog, state, inputs.catalog.locations[origin].city_id, inputs.catalog.locations[destination].city_id,
-    )
+    catalog = inputs.catalog
     options: list[dict[str, Any]] = []
-    for method in travel_methods(inputs.catalog):
+    for method in travel_methods(catalog):
+        route = catalog.graph.shortest_route(origin, destination, method.travel_method_id, method.city_wide)
+        if route is None:
+            continue
+        cities = tuple(dict.fromkeys(catalog.locations[node].city_id for node in route[1]))
+        weather = trip_weather_factor(catalog, state, *cities)
         try:
-            trip = plan_trip(inputs.catalog.graph, origin, destination,
-                             travel_method(inputs.catalog, method.travel_method_id), weather)
+            trip = plan_trip(catalog.graph, origin, destination,
+                             travel_method(catalog, method.travel_method_id), weather)
         except BusinessRuleError:
             continue
         options.append({"method": method.name, "fare_fen": trip.fare_fen,

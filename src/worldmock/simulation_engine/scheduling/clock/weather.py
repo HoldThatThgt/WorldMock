@@ -26,6 +26,6 @@ def city_weather_factor(catalog, state, city_id: str) -> float:
     return WEATHER_FACTORS[current_weather(catalog, state, city_id)]
 
 
-def trip_weather_factor(catalog, state, origin_city: str, destination_city: str) -> float:
-    """@brief 所有出行统一按起终点所在城市天气系数较小值冻结天气系数。"""
-    return min(city_weather_factor(catalog, state, origin_city), city_weather_factor(catalog, state, destination_city))
+def trip_weather_factor(catalog, state, *city_ids: str) -> float:
+    """@brief 所有出行统一按行程路径途经全部城市当日天气系数最小值冻结天气系数。"""
+    return min(city_weather_factor(catalog, state, cid) for cid in dict.fromkeys(city_ids))

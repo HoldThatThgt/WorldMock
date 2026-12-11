@@ -12,7 +12,7 @@
 ## 一份完整的例子
 
 ```toml
-schema_version = 4
+schema_version = 5
 agent_id = 1
 name = "林悦"
 background_story = "林悦在一家互联网公司做产品经理，和伴侣合租在公司附近。工作日朝九晚六，周末喜欢去公园慢跑。"
@@ -39,10 +39,6 @@ coping = "拼高达模型"
 age = 32
 occupation = "产品经理"
 living_arrangement = "与伴侣合租两居室"
-
-[situation]
-busy_this_week = "新版上线收尾"
-cares_about = "父母的体检结果"
 
 [[relationships]]
 name_or_appellation = "母亲"
@@ -89,7 +85,7 @@ TOML 要求顶层的键写在所有表之前，所以 `coping` 和各个时段�
 
 | 栏 | 必填 | 怎么填 | 谁在用 |
 | --- | --- | --- | --- |
-| `schema_version` | 是 | 写 `4` | 加载 |
+| `schema_version` | 是 | 写 `5` | 加载 |
 | `agent_id`、`name` | 是 | 全局唯一正整数、全局唯一非空白姓名 | 全程 |
 | `background_story` | 是 | 人物的来历和日常，长短不限 | 每天零点的计划原样读它 |
 | `health_habits`、`social_style` | 否 | 一两句话 | 每天零点的计划 |
@@ -105,7 +101,6 @@ TOML 要求顶层的键写在所有表之前，所以 `coping` 和各个时段�
 | `leave_work_window`、`arrive_home_window` | 否 | 时段；不写就是没有固定时刻 | 人物看到的作息、零点计划、评估里的下班与到家偏离 |
 | `coping` | 是 | 压力时做什么，不超过 60 个字符 | 人物看到的自己 |
 | `identity` | 是 | `age` 写整数，不限范围；`occupation` 不超过 20 个字符，`living_arrangement` 不超过 30 个字符 | 人物看到的自己 |
-| `situation` | 是 | `busy_this_week`、`cares_about` 各不超过 60 个字符 | 零点计划 `人物` 段、工作区 `MEMORY.md` 身份段与日回顾读的卡片文本（日内 `人设层` 不带 `situation`） |
 | `relationships` | 是 | 至多 4 个人，没有就写 `relationships = []` | 人物看到的关系，以及记忆里能写到的人 |
 | `habits` | 是 | 至多 5 条，没有就写 `habits = []` | 人物看到的习惯，非空时同步供零点计划参考 |
 | `tastes` | 是 | 三个数组都要写，可以是空数组；`repeat_fatigue`、`familiar_attachment` 各写 `none`、`low`、`medium`、`high` 之一，没有缺省值 | 人物看到的口味（`media` 非空时同步供零点计划参考）；吃腻与吃顺口的快慢 |

@@ -271,7 +271,7 @@ class StartGroups:
                            and item.status == ActivityStatus.COMPLETED)]
 
     def _start_travel(self, state: WorldState, pending: ToolInvocation, row: dict) -> WorldState:
-        """@brief 受理行程冻结出行方式、天气、路线和车费，若走限定边则扣减状态并记收支，出发只付款一次。"""
+        """@brief 受理行程冻结出行方式、天气、路线和车费，按路径途经限定边逐边扣减状态并记收支，出发只付款一次。"""
         catalog = self.context.catalog
         method = travel_method(catalog, row["selected_action"]["travel_method_id"])
         places = place_names(catalog)
@@ -279,16 +279,14 @@ class StartGroups:
         context = admission.Context(state, pending.agent_id, current, places, {}, self.context.inputs)
         trip = admission.planned_trip(context, row)
         changed, receipt = pay_travel_fare(state, pending.agent_id, trip)
-        edge = catalog.graph.declared_edge(trip.origin_id, trip.destination_id)
-        if (edge is not None and trip.path == (trip.origin_id, trip.destination_id)
-                and edge.consumes_state is not None):
-            changed, draft = consume_callback_state(
-                changed, pending.agent_id, edge.consumes_state, (pending.requested_event_id, None),
-            )
-            self.event_drafts.append(draft)
-        factor = trip_weather_factor(
-            catalog, state, catalog.locations[trip.origin_id].city_id, catalog.locations[trip.destination_id].city_id,
-        )
+        for _, _, step_edge in catalog.graph.path_gated_steps(trip.path):
+            if step_edge.consumes_state is not None:
+                changed, draft = consume_callback_state(
+                    changed, pending.agent_id, step_edge.consumes_state, (pending.requested_event_id, None),
+                )
+                self.event_drafts.append(draft)
+        cities = tuple(dict.fromkeys(catalog.locations[node].city_id for node in trip.path))
+        factor = trip_weather_factor(catalog, state, *cities)
         data = travel_activity_data(trip, method, factor)
         params = ActivityStartParams("travel", trip.duration_seconds, row["object_id"], method.travel_method_id, data)
         self.resource_changes[pending.action_id] = dict(receipt["resource_changes"])

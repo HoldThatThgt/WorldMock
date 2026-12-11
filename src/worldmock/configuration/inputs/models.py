@@ -115,13 +115,6 @@ class Identity(InputModel):
     living_arrangement: str = Field(min_length=1, max_length=30)
 
 
-class Situation(InputModel):
-    """@brief 人物卡片的当下处境：本周在忙什么、在意什么。"""
-
-    busy_this_week: str = Field(min_length=1, max_length=60)
-    cares_about: str = Field(min_length=1, max_length=60)
-
-
 class Relationship(InputModel):
     """@brief 人物卡片的一条关系：姓名或称谓、角色、亲密度（0 到 30）与一到三个联系渠道。
 
@@ -161,7 +154,7 @@ class PersonaConfig(InputModel):
     卡片字段没有缺省值；下班、到家两个时段不写表示没有固定时刻。时段之间不做任何先后或重叠检查。
     """
 
-    schema_version: Literal[4]
+    schema_version: Literal[5]
     agent_id: int = Field(gt=0)
     name: str = Field(min_length=1, pattern=r"\S")
     background_story: str = Field(min_length=1)
@@ -185,7 +178,6 @@ class PersonaConfig(InputModel):
     leave_work_window: HourWindow | None = None
     arrive_home_window: HourWindow | None = None
     identity: Identity
-    situation: Situation
     relationships: Array[Relationship] = Field(max_length=4)
     habits: Array[HabitDeclaration] = Field(max_length=5)
     tastes: Tastes

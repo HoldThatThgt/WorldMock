@@ -307,3 +307,152 @@ def test_location_repeatable_unit_locked_and_pause_under_three_minutes_matches_n
             assert ref.data["unmet"] == ["content_repeatable"]
     except KeyError as error:
         raise AssertionError(f"locked_refusal dereferenced None callback_state: {error}") from error
+
+
+def test_location_content_opens_keeps_disabled_row_in_tool_layer_and_matches_refusal(engine_factory, tmp_path):
+    """@brief 全天场馆内声明 opens 的地点内容在窗外仍保留于工具层且 available=False、reason 与受理一致，窗内正常开始。"""
+    root = _series_and_repeatable_env(copy_environment(tmp_path / "env"))
+    rows = catalog_rows(root, "content-catalog.jsonl")
+    rows.append(_synth_content(
+        "home-morning-run", "晨间拉伸", 120, location_kinds=["home"], repeatable=True,
+        prerequisite={"opens": {"weekly": {"mon": [["06:00", "10:00"]]}}},
+    ))
+    write_catalog_rows(root, "content-catalog.jsonl", sorted(rows, key=lambda r: r["content_id"]))
+
+    engine_pm = engine_factory(environment_root=root, mutate=_start_at("家", hour=15, minute=0))
+    obs_pm = observe_only(engine_pm, "obs-pm")
+    morning_row = next(row for row in action_rows(obs_pm, "家", "interact") if row["detail"] == "晨间拉伸")
+    expected_reason = "晨间拉伸 cannot start now: it is available 06:00–10:00 today."
+    assert morning_row["available"] is False and morning_row["reason"] == expected_reason
+
+    _, refused = act(engine_pm, "pm-stretch", do_at("家", "晨间拉伸"))
+    assert refused.status == "rejected" and refused.error_code == "CONTENT_PREREQUISITE_UNMET"
+    assert refused.data["reason"] == expected_reason
+    assert refused.data["unmet"] == ["content_time"]
+
+    engine_am = engine_factory(environment_root=root, mutate=_start_at("家", hour=8, minute=0))
+    obs_am = observe_only(engine_am, "obs-am")
+    am_row = next(row for row in action_rows(obs_am, "家", "interact") if row["detail"] == "晨间拉伸")
+    assert am_row["available"] is True and am_row["reason"] is None
+
+    _, started = act(engine_am, "am-stretch", do_at("家", "晨间拉伸"))
+    assert started.status == "in_progress"
+    finish_activity(engine_am, started, "done-stretch")
+
+
+def test_location_content_city_ids_hides_in_other_city_and_refuses_direct_invocation(engine_factory, tmp_path):
+    """@brief 同类型跨城场馆下声明 city_ids 的地点内容在其他城市工具层、名称候选与 search_places 隐藏，直接点名报 CONTENT_PREREQUISITE_UNMET。"""
+    from tests.life.conftest import search_world
+    from worldmock.state.interaction.search_requests import SearchPlacesRequest
+
+    root = _series_and_repeatable_env(copy_environment(tmp_path / "env"))
+    rows = catalog_rows(root, "content-catalog.jsonl")
+    rows.append(_synth_content(
+        "office-b-only", "乙城专属早会", 180, location_kinds=["office"], repeatable=True,
+        prerequisite={"city_ids": ["city-b"]},
+    ))
+    write_catalog_rows(root, "content-catalog.jsonl", sorted(rows, key=lambda r: r["content_id"]))
+
+    engine_a = engine_factory(environment_root=root, mutate=_start_at("公司", hour=9, minute=0))
+    obs_a = observe_only(engine_a, "obs-office-a")
+    assert "乙城专属早会" not in {row["detail"] for row in action_rows(obs_a, "公司", "interact")}
+
+    # 拼错单元名时，其他城市的 city_ids 专属内容不进候选与 allowed_values。
+    _, typo = act(engine_a, "typo-office-a", do_at("公司", "乙城专属"))
+    assert typo.status == "rejected" and typo.error_code == "NAME_NOT_FOUND"
+    assert "乙城专属早会" not in typo.data["items"][0]["allowed_values"]
+
+    # 直接点名仍按 CONTENT_PREREQUISITE_UNMET 拒绝并指明合格城市的对应场馆。
+    _, direct = act(engine_a, "direct-office-a", do_at("公司", "乙城专属早会"))
+    assert direct.status == "rejected" and direct.error_code == "CONTENT_PREREQUISITE_UNMET"
+    assert direct.data["reason"] == "乙城专属早会 cannot start here now: it requires presence at 乙城分部."
+    assert direct.data["next_step"] == "Go to 乙城分部."
+    assert direct.data["unmet"] == ["content_location"]
+
+    # search_places 下「公司」的 units 不列「乙城专属早会」，而「乙城分部」列它。
+    _, srch = act(engine_a, "search-offices", search_world("找公司活动"))
+    assert srch.status == "in_progress"
+    while not engine_a.due_searches():
+        if engine_a.scheduling_state().ready_agent_ids:
+            settle_decision(engine_a, f"wait-search-{engine_a.context.state.current_time}")
+        else:
+            advance_next(engine_a)
+    [(_, view)] = engine_a.due_searches()
+    places = view.search_places(SearchPlacesRequest(
+        keywords=["公司", "乙城分部"], kind="office", open_only=False, limit=10, offset=0,
+    ))
+    by_id = {row["location_id"]: row for row in places["items"]}
+    assert "乙城专属早会" not in by_id["office"]["units"]
+    assert "乙城专属早会" in by_id["b-office"]["units"]
+
+    # 到达乙城分部：工具层可见且可用，正常开始。
+    engine_b = engine_factory(environment_root=root, mutate=_start_at("乙城分部", hour=9, minute=0))
+    obs_b = observe_only(engine_b, "obs-office-b")
+    b_row = next(row for row in action_rows(obs_b, "乙城分部", "interact") if row["detail"] == "乙城专属早会")
+    assert b_row["available"] is True and b_row["reason"] is None
+    _, started_b = act(engine_b, "start-office-b", do_at("乙城分部", "乙城专属早会"))
+    assert started_b.status == "in_progress"
+
+
+def test_location_series_episode_prerequisite_governs_continuation_and_three_minute_pause(engine_factory, tmp_path):
+    """@brief 地点系列后序集声明 opens 前提时，窗外不自动续播且 3 分钟内暂停提示不写续播，入窗后从该集恢复并正常续播。"""
+    root = _series_and_repeatable_env(copy_environment(tmp_path / "env"))
+    rows = catalog_rows(root, "content-catalog.jsonl")
+    rows.extend([
+        _synth_content("loc-cond-1", "热身段", 300, location_kinds=["home"], repeatable=True,
+                       series={"episode": 1, "title": "分时训练"}),
+        _synth_content("loc-cond-2", "进阶段", 300, location_kinds=["home"], repeatable=True,
+                       series={"episode": 2, "title": "分时训练"},
+                       prerequisite={"opens": {"weekly": {"mon": [["10:00", "12:00"]]}}}),
+    ])
+    write_catalog_rows(root, "content-catalog.jsonl", sorted(rows, key=lambda r: r["content_id"]))
+
+    # 09:00 开始：第 2 集在 10:00 才开放；余 120s 时暂停提示不写 continues with the next episode，第 1 集做完自动结束。
+    engine = engine_factory(environment_root=root, mutate=_start_at("家", hour=9, minute=0, feedback=180))
+    _, s1 = act(engine, "start-cond-1", do_at("家", "分时训练"))
+    act_c1 = engine.context.state.activities[s1.activity_id]
+    assert act_c1.data["content_id"] == "loc-cond-1"
+    while not engine.scheduling_state().ready_agent_ids:
+        advance_next(engine)
+    _, p1 = act(engine, "pause-cond-1", pause_request(act_c1.name), "pause_activity")
+    assert p1.status == "rejected" and p1.error_code == "ACTIVITY_PAUSE_UNAVAILABLE"
+    assert p1.data["reason"] == f"The activity {act_c1.name} ends in under three minutes and cannot be paused."
+
+    while engine.context.state.activities[s1.activity_id].status == "active":
+        if engine.scheduling_state().ready_agent_ids:
+            settle_decision(engine, f"cond1-wait-{engine.context.state.current_time}")
+        else:
+            advance_next(engine)
+    done_c1 = engine.context.state.activities[s1.activity_id]
+    assert [row["content_id"] for row in done_c1.data["played"]] == ["loc-cond-1"]
+    _, concl1 = act(engine, "conclude-cond-1", conclude_request(done_c1.name), "conclude_activity")
+    assert concl1.status == "completed"
+
+    # 仍在 10:00 之前，代表集已推进到第 2 集（loc-cond-2），再次点名被 CONTENT_PREREQUISITE_UNMET 拒绝。
+    _, blocked = act(engine, "retry-cond-early", do_at("家", "分时训练"))
+    assert blocked.status == "rejected" and blocked.error_code == "CONTENT_PREREQUISITE_UNMET"
+    assert blocked.data["reason"] == "分时训练 cannot start now: it is available 10:00–12:00 today."
+
+    # 推进至 10:00 后再点名：直接从第 2 集开始。
+    from tests.life.current_world import stage_moment
+
+    t1000 = int(datetime(2026, 1, 5, 10, 0, tzinfo=ZoneInfo("Asia/Shanghai")).timestamp())
+    stage_moment(engine, t1000, "home")
+    _, s2 = act(engine, "start-cond-2", do_at("家", "分时训练"))
+    assert s2.status == "in_progress"
+    assert engine.context.state.activities[s2.activity_id].data["content_id"] == "loc-cond-2"
+
+    # 对照：10:00 全新开做「分时训练」，第 1 集余 120s 时第 2 集在窗内，暂停提示写 continues with the next episode 并自动续播第 2 集。
+    engine_open = engine_factory(environment_root=root, mutate=_start_at("家", hour=10, minute=0, feedback=180))
+    _, open_s1 = act(engine_open, "open-cond-1", do_at("家", "分时训练"))
+    open_act = engine_open.context.state.activities[open_s1.activity_id]
+    while not engine_open.scheduling_state().ready_agent_ids:
+        advance_next(engine_open)
+    _, open_p1 = act(engine_open, "open-pause-1", pause_request(open_act.name), "pause_activity")
+    assert open_p1.status == "rejected" and "continues with the next episode" in open_p1.data["reason"]
+    while engine_open.context.state.activities[open_s1.activity_id].data["content_id"] == "loc-cond-1":
+        if engine_open.scheduling_state().ready_agent_ids:
+            settle_decision(engine_open, f"open-wait-{engine_open.context.state.current_time}")
+        else:
+            advance_next(engine_open)
+    assert engine_open.context.state.activities[open_s1.activity_id].data["content_id"] == "loc-cond-2"

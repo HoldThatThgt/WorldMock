@@ -28,7 +28,8 @@ REGISTRATION_REASONS = {
     "CONTENT_CONTAINER_SIDE_EXCLUSIVE": "A content must be bound either to apps or to location kinds, not both.",
     "CONTENT_BINDING_DANGLING": "A content names a location kind that no registered location declares.",
     "CONTENT_PREREQUISITE_INVALID":
-        "A content prerequisite must belong to an app content and declare location kinds, opening hours, or both.",
+        "A content prerequisite must declare at least one allowed condition, "
+        "and location contents cannot declare prerequisite.location_kinds.",
     "CONTENT_SERIES_INVALID":
         "Episodes of a series must share one container binding and one prerequisite and have unique episode numbers.",
     "CONTENT_SUMMARY_TOO_LONG": "A content summary exceeds the registration limit.",

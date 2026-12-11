@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -17,6 +18,7 @@ from worldmock.exchange_engine.conditions.activity_rules import activity_slot
 from worldmock.simulation_engine.commerce.purchase.basket import quoted_basket
 from worldmock.simulation_engine.observation.wording.content_prerequisite import (
     app_prerequisite_refusal,
+    location_prerequisite_refusal,
     time_phrase,
 )
 from worldmock.simulation_engine.observation.wording.guidance import (
@@ -30,7 +32,7 @@ from worldmock.state.world.activity import ActivityState
 from worldmock.state.world.world import WorldState
 from worldmock.simulation_engine.activities.lifecycle.sessions import current_session
 from worldmock.simulation_engine.activities.travel.travel import Trip, plan_trip
-from worldmock.resource_engine.catalog.travel_methods import travel_method
+from worldmock.resource_engine.catalog.travel_methods import travel_method, travel_methods
 from worldmock.simulation_engine.scheduling.clock.weather import trip_weather_factor
 
 _LOGGER = logging.getLogger(__name__)
@@ -154,12 +156,17 @@ def assistant_refusal(context: Context) -> Refusal | None:
 
 
 def planned_trip(context: Context, row: Mapping[str, Any]) -> Trip:
-    """@brief 出行行按出发前地点、所选出行方式与两城较小天气系数形成同源行程报价。"""
+    """@brief 出行行按出发前地点、所选出行方式与路径途经全部城市最小天气系数形成同源行程报价。"""
     origin, destination = context.state.agents[context.agent_id].location_id, row["object_id"]
     catalog = context.inputs.catalog
     method = travel_method(catalog, row["selected_action"]["travel_method_id"])
-    factor = trip_weather_factor(catalog, context.state, catalog.locations[origin].city_id,
-                                 catalog.locations[destination].city_id)
+    route = catalog.graph.shortest_route(origin, destination, method.travel_method_id, method.city_wide)
+    cities = (
+        (catalog.locations[origin].city_id, catalog.locations[destination].city_id)
+        if route is None
+        else tuple(dict.fromkeys(catalog.locations[node].city_id for node in route[1]))
+    )
+    factor = trip_weather_factor(catalog, context.state, *cities)
     return plan_trip(catalog.graph, origin, destination, method, factor)
 
 
@@ -226,28 +233,46 @@ def _travel_refusal(context: Context, row: Mapping[str, Any]) -> Refusal | None:
 
 
 def _route_refusal(context: Context, row: Mapping[str, Any]) -> Refusal | None:
-    """@brief 按跨城非直达、方式许可、耗时上限、检票时段与票证状态核验行程。"""
+    """@brief 按方式可达性、跨城枢纽指引、耗时上限、路径途经限定边检票时段与累计票证状态核验行程。"""
     catalog, origin = context.inputs.catalog, context.state.agents[context.agent_id].location_id
     destination = row["object_id"]
     origin_loc, dest_loc = catalog.locations[origin], catalog.locations[destination]
     edge = catalog.graph.declared_edge(origin, destination)
-    if origin_loc.city_id != dest_loc.city_id and edge is None:
-        hub_id = catalog.graph.next_hub_toward(origin, destination)
-        hub = catalog.locations[hub_id].display_name
-        return Refusal("ACTIVITY_PRECONDITION_UNMET",
-                       f"No direct route connects {origin_loc.display_name} to {dest_loc.display_name}.",
-                       f"Travel to {hub} first.", ("travel_route",))
     method = travel_method(catalog, row["selected_action"]["travel_method_id"])
     if catalog.graph.shortest_route(origin, destination, method.travel_method_id, method.city_wide) is None:
-        return _method_unavailable_refusal(catalog, edge, method, (origin_loc, dest_loc))
+        return _missing_route_refusal(catalog, method, (origin_loc, dest_loc), edge)
     try:
         trip = planned_trip(context, row)
     except BusinessRuleError as error:
         _LOGGER.error("Travel route was refused: %s", error)
         return refusal_from_error(error)
-    if edge is not None and trip.path == (origin, destination):
-        return _gated_edge_refusal(context, edge, method, dest_loc)
-    return None
+    return _gated_path_refusal(context, trip.path, method, dest_loc)
+
+
+def _missing_route_refusal(catalog, method, endpoints, edge) -> Refusal:
+    """@brief 所选方式在起终点间无有效路线时，按直连限定边、其他连续路网可达方式或跨城枢纽依次指引。"""
+    origin_loc, dest_loc = endpoints
+    if edge is not None and edge.travel_method_ids is not None:
+        return _method_unavailable_refusal(catalog, edge, method, endpoints)
+    if origin_loc.city_id != dest_loc.city_id:
+        reachable = [item for item in travel_methods(catalog)
+                     if catalog.graph.shortest_route(
+                         origin_loc.location_id, dest_loc.location_id, item.travel_method_id, item.city_wide,
+                     ) is not None]
+        if method.city_wide and reachable:
+            allowed = " or ".join(item.name for item in reachable)
+            return Refusal(
+                "ACTIVITY_PRECONDITION_UNMET",
+                f"{method.name} cannot travel from {origin_loc.display_name} to {dest_loc.display_name}; "
+                f"use {allowed}.",
+                f"Travel using {allowed}.", ("travel_method",),
+            )
+        hub_id = catalog.graph.next_hub_toward(origin_loc.location_id, dest_loc.location_id)
+        hub = catalog.locations[hub_id].display_name
+        return Refusal("ACTIVITY_PRECONDITION_UNMET",
+                       f"No direct route connects {origin_loc.display_name} to {dest_loc.display_name}.",
+                       f"Travel to {hub} first.", ("travel_route",))
+    return _method_unavailable_refusal(catalog, edge, method, endpoints)
 
 
 def _method_unavailable_refusal(catalog, edge, method, endpoints) -> Refusal:
@@ -267,20 +292,29 @@ def _method_unavailable_refusal(catalog, edge, method, endpoints) -> Refusal:
     )
 
 
-def _gated_edge_refusal(context: Context, edge, method, dest_loc) -> Refusal | None:
-    """@brief 核验限定直达边的检票开放时段与前置票证状态。"""
+def _gated_path_refusal(context: Context, path: Sequence[str], method, dest_loc) -> Refusal | None:
+    """@brief 按路径行进顺序逐边核验途经限定边的开放时段，再按累计点数核验全部前置票证状态。"""
+    catalog = context.inputs.catalog
+    steps = catalog.graph.path_gated_steps(path)
+    if not steps:
+        return None
     moment = _local_moment(context)
-    origin_loc = context.inputs.catalog.locations[context.state.agents[context.agent_id].location_id]
-    if edge.opens is not None and not edge.opens.is_open(moment):
-        phrase = time_phrase(edge.opens, moment.date())
-        return Refusal("LOCATION_CLOSED",
-                       f"{method.name} from {origin_loc.display_name} to {dest_loc.display_name} is {phrase}.",
-                       unmet=("opening_hours",))
+    for left, right, step_edge in steps:
+        if step_edge.opens is not None and not step_edge.opens.is_open(moment):
+            left_name = catalog.locations[left].display_name
+            right_name = catalog.locations[right].display_name
+            phrase = time_phrase(step_edge.opens, moment.date())
+            return Refusal("LOCATION_CLOSED", f"{method.name} from {left_name} to {right_name} is {phrase}.",
+                           unmet=("opening_hours",))
     agent = context.state.agents[context.agent_id]
-    if edge.consumes_state is not None and agent.callback_states[edge.consumes_state] < 1:
-        return location_activities.state_unavailable_refusal(
-            context.inputs.catalog, edge.consumes_state, f"{method.name} to {dest_loc.display_name}",
-        )
+    needed: Counter[str] = Counter()
+    for _, _, step_edge in steps:
+        if step_edge.consumes_state is not None:
+            needed[step_edge.consumes_state] += 1
+            if agent.callback_states[step_edge.consumes_state] < needed[step_edge.consumes_state]:
+                return location_activities.state_unavailable_refusal(
+                    catalog, step_edge.consumes_state, f"{method.name} to {dest_loc.display_name}",
+                )
     return None
 
 
@@ -298,12 +332,13 @@ def _local_moment(context: Context) -> datetime:
 
 
 def _location_refusal(context: Context, row: Mapping[str, Any]) -> Refusal | None:
-    """@brief 在地点做事按营业、取件、单元被占、未开放的次序判定，第一条不成立的给出拒绝。
+    """@brief 在地点做事按营业、取件、单元被占、未开放与内容前提的次序判定，第一条不成立的给出拒绝。
 
     单元被占排在未开放之前：照写一件已暂停的事得到先恢复的原因，而不是没开放。
     """
     location = context.inputs.catalog.locations[row["object_id"]]
-    if not location.is_open(_local_moment(context)):
+    moment = _local_moment(context)
+    if not location.is_open(moment):
         return refusal_for_code("LOCATION_CLOSED")
     ready = any(order.agent_id == context.agent_id and order.destination_id == location.location_id
                 and order.status == "ready_for_pickup" for order in context.state.deliveries.values())
@@ -314,7 +349,10 @@ def _location_refusal(context: Context, row: Mapping[str, Any]) -> Refusal | Non
     if held is not None:
         return held
     agent = context.state.agents[context.agent_id]
-    return location_activities.locked_refusal(context.inputs.catalog, agent, row["selected_action"])
+    locked = location_activities.locked_refusal(context.inputs.catalog, agent, row["selected_action"])
+    if locked is not None:
+        return locked
+    return location_prerequisite_refusal(context.inputs.catalog, row["selected_action"], location, moment, agent)
 
 
 def _sleep_place_refusal(context: Context) -> Refusal | None:

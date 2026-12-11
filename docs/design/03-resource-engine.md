@@ -28,17 +28,17 @@ flowchart LR
 
 | 文件 | 是否必需 | 登记内容 | 不存在时 |
 | --- | --- | --- | --- |
-| `manifest.json` | 必需 | `format_version: 9`、环境身份和版本、`rules_version: 10`、每个存在的目录 JSONL 的路径、摘要和字节数，以及 `catalog_content_sha256` | 加载失败 |
+| `manifest.json` | 必需 | `format_version: 9`、环境身份和版本、`rules_version: 11`、每个存在的目录 JSONL 的路径、摘要和字节数，以及 `catalog_content_sha256` | 加载失败 |
 | `app-catalog.jsonl` | 必需 | app 身份、名称、角色（`content`、`function`、`assistant`），以及功能 app 的购买绑定与出行方式绑定，可选的记忆类别覆盖 `memory_category` | 加载失败 |
 | `location.jsonl` | 必需 | 全部实际地点、所属城市 `city_id`、显示名、自由类型、内容 app、住宿（含可选 `sleep_consumes_state`）和驿站资格、营业安排、实际售卖商品的商铺评分 | 加载失败 |
 | `merchant-catalog.jsonl` | 必需 | 商品身份、名称、四类商品、固定价格、地点类型或内容 app 绑定，线上商品可选的即时电子履约标记 `instant`，以及可选商品说明 `summary` | 加载失败 |
-| `content-catalog.jsonl` | 必需 | 内容身份、标题、时长、体力消耗、推送与自动接续资格、心理缓解档位、摘要与容器；可选是否可重复消费 `repeatable`；绑定到 app 的内容可以另写前提 `prerequisite`（含 `city_ids`、`location_kinds` 与 `opens`）；绑定到地点类型的内容可以另写凭状态 `consumes_state` 与完成效果 `completion_effects`；任何内容都可以另写记忆类别覆盖 `memory_category` | 加载失败 |
+| `content-catalog.jsonl` | 必需 | 内容身份、标题、时长、体力消耗、推送与自动接续资格、心理缓解档位、摘要与容器；可选是否可重复消费 `repeatable`；内容可以另写前提 `prerequisite`（app 内容支持 `city_ids`、`location_kinds` 与 `opens`，地点内容支持 `opens` 与可选 `city_ids`、禁止重复写 `location_kinds` 且强制 `pushable: false`）；绑定到地点类型的内容可以另写凭状态 `consumes_state` 与完成效果 `completion_effects`；任何内容都可以另写记忆类别覆盖 `memory_category` | 加载失败 |
 | `callbacks.jsonl` | 可选 | 状态声明（`reset_on_goods` 与可选 `gain_on_goods`）和触发规则 | 没有状态，没有规则 |
 | `map.jsonl` | 可选 | 声明的两地距离与可选边限制（`travel_method_ids`、`consumes_state` 与 `opens`） | 没有声明，分城内部全随机生成（不跨城建边） |
 | `travel-method.jsonl` | 可选 | 数据集定义的出行方式与可选的同城通用标记 `city_wide` | 只有引擎自带的步行 |
 | `weather.jsonl` | 可选 | 分城逐日天气条件与摄氏日极值（`city_id`、`local_date`、`condition`、`min_temp_c`、`max_temp_c`）；整表全有或全无 | 由 `Catalog` 按季节曲线、分城常驻温差与温度门控确定性合成 |
 
-规则版本 `RULES_VERSION` 是 `10`（定义于 `exchange_engine/definitions/constants.py`），目录格式 `format_version` 是 `9`；这两个号只在本节维护，直接拒绝规则版本 `9` 及更早的环境包。
+规则版本 `RULES_VERSION` 是 `11`（定义于 `exchange_engine/definitions/constants.py`），目录格式 `format_version` 是 `9`；这两个号只在本节维护，直接拒绝规则版本 `10` 及更早的环境包。
 
 内容行与 app 行的 `memory_category` 取「饮食」「工作」「生活」之一，省略表示按推导规则；它只用于记忆的类别（[人物](06-agent.md#agent-记忆的类别)「记忆的类别」中的目录覆盖规则），不参与索引、准入、结算、名称解析和任何提示层。
 写成 `null` 由行模型拒绝；同一系列各集必须写同一个值或都不写，系列检查在比较 `consumes_state` 之后比较它，接着再比较 `repeatable`。
@@ -84,8 +84,8 @@ app、地点显示名、商品名分别在所属文件唯一。app 名不得与�
 
 内容前提分两步校验，加载与纯校验都执行。行解析时由严格行模型检查 `prerequisite` 及其成员（`city_ids`、`location_kinds`、`opens`）的形状与可选 `repeatable` 的严格布尔类型，失败详情以 `content-catalog.jsonl:<行号>` 开头。
 登记核对在内容逐行校验里进行，排在该行的容器、引用、摘要和来源检查之后、系列检查之前，按下面的次序先遇到的先报：
-写在地点内容上、三个成员都没写（`city_ids` 与 `location_kinds` 均为空且未写 `opens`）、`city_ids` 的重复与排序、`city_ids` 悬空、`location_kinds` 的重复与排序、`location_kinds` 悬空、`opens` 的时段写法。
-绑定到 app 的系列不再要求同一系列各集的 `prerequisite` 完全相同（地点内容系列仍不得声明前提），系列检查继续核对容器绑定、集号唯一、`consumes_state`、`memory_category` 与 `repeatable` 在同系列各集间一致。
+地点内容重复声明 `prerequisite.location_kinds`、三个成员都没写（`city_ids` 与 `location_kinds` 均为空且未写 `opens`）、`city_ids` 的重复与排序、`city_ids` 悬空、`location_kinds` 的重复与排序、`location_kinds` 悬空、`opens` 的时段写法。
+无论绑定到 app 还是绑定到地点类型的系列，均不再要求同一系列各集的 `prerequisite` 完全相同（各集可独立声明前提或省略），系列检查继续核对容器绑定、集号唯一、`consumes_state`、`memory_category` 与 `repeatable` 在同系列各集间一致。
 
 地点内容的凭状态 `consumes_state` 与完成效果 `completion_effects` 同样分两步。行解析时由严格行模型检查形状：
 两个字段或完成效果的成员写成 `null`、类型不对、`consumes_state` 空白、`completion_effects` 不是对象或含未知成员、成员不是所属档位表里的档位名，
@@ -94,9 +94,10 @@ app、地点显示名、商品名分别在所属文件唯一。app 名不得与�
 
 | 次序 | 检查 | 登记码 | 详情 |
 | --- | --- | --- | --- |
-| 1 | 写了 `consumes_state` 或 `completion_effects`，而这是 app 内容（`app_ids` 非空） | `ENVIRONMENT_KIND_INVALID` | `<content_id> is an app content; consumes_state and completion_effects belong to location contents.` |
-| 2 | `completion_effects` 三个成员都省略 | `ENVIRONMENT_KIND_INVALID` | `<content_id> declares an empty completion_effects.` |
-| 3 | `consumes_state` 不是登记的状态名 | `ENVIRONMENT_REF_UNKNOWN` | `<content_id> consumes_state names <状态名>.` |
+| 1 | 地点内容声明了 `pushable: true` | `ENVIRONMENT_KIND_INVALID` | `<content_id> is a location content and cannot declare pushable=true.` |
+| 2 | 写了 `consumes_state` 或 `completion_effects`，而这是 app 内容（`app_ids` 非空） | `ENVIRONMENT_KIND_INVALID` | `<content_id> is an app content; consumes_state and completion_effects belong to location contents.` |
+| 3 | `completion_effects` 三个成员都省略 | `ENVIRONMENT_KIND_INVALID` | `<content_id> declares an empty completion_effects.` |
+| 4 | `consumes_state` 不是登记的状态名 | `ENVIRONMENT_REF_UNKNOWN` | `<content_id> consumes_state names <状态名>.` |
 
 同一系列各集的 `consumes_state` 是否相同属于系列检查，排在容器绑定与集号检查之后、`memory_category` 与 `repeatable` 检查之前。
 
@@ -124,7 +125,7 @@ app、地点显示名、商品名分别在所属文件唯一。app 名不得与�
 | `ENVIRONMENT_LINE_INVALID` | 某行不是恰好一个 JSON 对象，含 `map.jsonl` 与 `travel-method.jsonl` 的行 |
 | `ENVIRONMENT_ID_DUPLICATE` | 身份、名称或引用列表重复，含内容前提的 `city_ids` 与 `location_kinds`、`map.jsonl` 的 `travel_method_ids`、`callbacks.jsonl` 的 `gain_on_goods`；`map.jsonl` 同一对地点出现两行；出行方式的身份或名称重复、使用保留身份 `walking` 或自带名称「步行」；同一地点类型下单元名重复时详情为 `content-catalog.jsonl:<先登记一行的行号> and content-catalog.jsonl:<当前行的行号> give location kind <类型> the same activity name <先登记的单元名>.` |
 | `ENVIRONMENT_REF_UNKNOWN` | app、商品等对象引用未登记；`location.jsonl` 的 `sleep_consumes_state` 不是登记的状态；`map.jsonl` 的端点不是登记地点、`travel_method_ids` 引用的出行方式既未登记也不是 `walking`、或 `consumes_state` 不是登记的状态；`callbacks.jsonl` 的 `gain_on_goods` 或 `reset_on_goods` 引用未登记商品；功能 app 或回调规则引用的出行方式既没有登记、也不是 `walking`；地点内容的 `consumes_state` 不是登记的状态；`weather.jsonl` 的 `city_id` 不在已登记城市集合中 |
-| `ENVIRONMENT_KIND_INVALID` | 未知字段、非法闭集值、坏字符串或布尔、未排序列表、非法营业时段；`location.jsonl` 的 `city_id` 缺失、空白、非字符串或 `null`，或 `sleep_consumes_state` 写成 `null`、空白、非字符串、或声明在 `sleepable: false` 或 `is_home: true` 的地点上；`travel-method.jsonl` 的行未按身份升序或 `city_wide` 写成 `null` 或非布尔；`map.jsonl` 的端点不满足 `a < b` 或行未排序、`travel_method_ids`/`consumes_state`/`opens` 写成 `null`、跨城边缺失 `travel_method_ids` 或为空或包含 `walking`、未声明 `travel_method_ids` 的自由边携带 `consumes_state` 或 `opens`、`travel_method_ids` 写成 `[]`、含空白项、未升序或含非法值；`merchant-catalog.jsonl` 的 `instant` 写成 `null`、非布尔或声明在店铺商品（`store_kinds` 非空）上；`callbacks.jsonl` 的 `gain_on_goods` 写成 `null`、含空白项、未升序或与同一状态的 `reset_on_goods` 存在重叠商品；功能 app 的 `actions` 出现 `purchase` 以外的值；回调的出行触发缺少 `travel_method_id`，或其他动作触发带了它；`weather.jsonl` 存在未知键、非法 `local_date`、不在五类枚举内的 `condition` 或未按 `(city_id, local_date)` 升序。内容前提写成 `null`、不是对象或含未知键，`city_ids` 或 `location_kinds` 不是字符串数组、有空白项或未按升序，前提的 `opens` 写成 `null`、形状不符或时段写法不合法，内容 `repeatable` 写成 `null` 或非布尔，都属于这一项；其中前提与营业时段 `null` 的详情分别是 `A declared content prerequisite must be an object.` 与 `A declared opening schedule must be an object.`，后一句地点行与内容前提及边 `opens` 共用。app 行写了已删除的 `browse_duration_seconds` 按未知字段处理，详情以 `app-catalog.jsonl:<行号>` 开头、含字段名和 `Extra inputs are not permitted`。app 内容写了 `consumes_state` 或 `completion_effects`；`consumes_state` 类型不对、空白或写成 `null`；`completion_effects` 不是对象、写成 `null`、为空、有未知成员，或成员的档位不在表内（含 `none`、数字和 `null`），都属于这一项；三种 `null` 的详情分别带 `A declared consumed state must be a state name.`、`A declared completion effect must be an object.` 与 `A declared completion effect tier must be a tier name.`，登记核对的两句详情见上文的次序表。内容行或 app 行的 `memory_category` 写成 `null`（详情带 `A declared memory category must be a category name.`）或闭集外的值（空串、别的词、数字、数组）也属于这一项 |
+| `ENVIRONMENT_KIND_INVALID` | 未知字段、非法闭集值、坏字符串或布尔、未排序列表、非法营业时段；`location.jsonl` 的 `city_id` 缺失、空白、非字符串或 `null`，或 `sleep_consumes_state` 写成 `null`、空白、非字符串、或声明在 `sleepable: false` 或 `is_home: true` 的地点上；`travel-method.jsonl` 的行未按身份升序或 `city_wide` 写成 `null` 或非布尔；`map.jsonl` 的端点不满足 `a < b` 或行未排序、`travel_method_ids`/`consumes_state`/`opens` 写成 `null`、跨城边缺失 `travel_method_ids` 或为空、未声明 `travel_method_ids` 的自由边携带 `consumes_state` 或 `opens`、`travel_method_ids` 写成 `[]`、含空白项、未升序或含非法值；`merchant-catalog.jsonl` 的 `instant` 写成 `null`、非布尔或声明在店铺商品（`store_kinds` 非空）上；`callbacks.jsonl` 的 `gain_on_goods` 写成 `null`、含空白项、未升序或与同一状态的 `reset_on_goods` 存在重叠商品；功能 app 的 `actions` 出现 `purchase` 以外的值；回调的出行触发缺少 `travel_method_id`，或其他动作触发带了它；`weather.jsonl` 存在未知键、非法 `local_date`、不在五类枚举内的 `condition` 或未按 `(city_id, local_date)` 升序。内容前提写成 `null`、不是对象或含未知键，`city_ids` 或 `location_kinds` 不是字符串数组、有空白项或未按升序，前提的 `opens` 写成 `null`、形状不符或时段写法不合法，内容 `repeatable` 写成 `null` 或非布尔，都属于这一项；其中前提与营业时段 `null` 的详情分别是 `A declared content prerequisite must be an object.` 与 `A declared opening schedule must be an object.`，后一句地点行与内容前提及边 `opens` 共用。app 行写了已删除的 `browse_duration_seconds` 按未知字段处理，详情以 `app-catalog.jsonl:<行号>` 开头、含字段名和 `Extra inputs are not permitted`。app 内容写了 `consumes_state` 或 `completion_effects`；地点内容声明 `pushable: true`；`consumes_state` 类型不对、空白或写成 `null`；`completion_effects` 不是对象、写成 `null`、为空、有未知成员，或成员的档位不在表内（含 `none`、数字和 `null`），都属于这一项；三种 `null` 的详情分别带 `A declared consumed state must be a state name.`、`A declared completion effect must be an object.` 与 `A declared completion effect tier must be a tier name.`，登记核对的两句详情见上文的次序表。内容行或 app 行的 `memory_category` 写成 `null`（详情带 `A declared memory category must be a category name.`）或闭集外的值（空串、别的词、数字、数组）也属于这一项 |
 | `ENVIRONMENT_NUMBER_INVALID` | 严格整数类型或范围不符；`map.jsonl` 的 `length_m` 缺失、不是严格整数或小于 1；出行方式的速度不是大于 0 的有限数值，或两个价格不是不小于 0 的严格整数；`weather.jsonl` 的 `min_temp_c` 或 `max_temp_c` 非有限数值（含布尔、`NaN`、`Inf`）、越出 `[-60.0, 55.0]` 或 `min_temp_c > max_temp_c` |
 | `WEATHER_COVERAGE_INVALID` | 非空 `weather.jsonl` 未覆盖 `location.jsonl` 全部已登记城市、同城日期存在断档、不同城市覆盖日期区间不一致，或在环境加载时未完整包含运行活跃覆盖日前后各扩一天 `[first_day - 1, last_day + 1]` |
 | `WEATHER_TEMPERATURE_CONFLICT` | `weather.jsonl` 声明 `condition == "snow"` 时 `min_temp_c > 2.0 ℃` |
@@ -137,8 +138,8 @@ app、地点显示名、商品名分别在所属文件唯一。app 名不得与�
 | `GOODS_BINDING_MISSING`、`GOODS_BINDING_SIDE_EXCLUSIVE`、`GOODS_BINDING_DANGLING` | 商品容器缺失、两侧同时绑定、类型没有实际地点 |
 | `CONTENT_CONTAINER_MISSING`、`CONTENT_CONTAINER_SIDE_EXCLUSIVE` | 内容容器缺失、两侧同时绑定 |
 | `CONTENT_BINDING_DANGLING` | 内容写的地点类型没有任何登记地点声明（顶层绑定与内容前提的 `location_kinds` 都算），或内容前提的 `city_ids` 出现没有任何登记地点声明的城市身份；原因 `A content names a location kind that no registered location declares.`（或城市前提悬空详情 `<content_id> prerequisite names <city_id>.`），前提类型悬空时详情为 `<content_id> prerequisite names <kind>.` |
-| `CONTENT_PREREQUISITE_INVALID` | 内容前提写在绑定到地点类型的内容上，或 `city_ids` 与 `location_kinds` 均为空且没写 `opens`；原因覆盖地点类型或开放时段或城市前提缺失 |
-| `CONTENT_SERIES_INVALID` | 同系列容器不同、集号重复，各集的 `consumes_state` 不同，各集的 `memory_category` 不同，或各集的 `repeatable` 不同；绑定到 app 的系列不再要求各集 `prerequisite` 相同，仅地点内容系列保持无前提约束 |
+| `CONTENT_PREREQUISITE_INVALID` | 地点内容重复声明了 `prerequisite.location_kinds`，或内容前提的 `city_ids`、`location_kinds` 与 `opens` 均为空 |
+| `CONTENT_SERIES_INVALID` | 同系列容器不同、集号重复，各集的 `consumes_state` 不同，各集的 `memory_category` 不同，或各集的 `repeatable` 不同；app 系列与地点内容系列均允许各集声明独立的 `prerequisite` |
 | `CONTENT_SUMMARY_TOO_LONG`、`CONTENT_SOURCE_URL_MISSING` | 摘要超过 200 字符或真实来源缺少 URL |
 | `CALLBACK_STATE_UNREGISTERED`、`CALLBACK_FOOTPRINT_EMPTY`、`CALLBACK_NOTIFY_MISMATCH` | 回调状态未知、足迹为空、提醒与效果不配对 |
 | `MAP_DISTANCE_CONTRADICTED` | 某条同城自由声明边的两端经其他自由声明边有一条严格更短的路线，详情指出行号、声明值、更短的路线和它的总长 |
@@ -191,13 +192,13 @@ app、地点显示名、商品名分别在所属文件唯一。app 名不得与�
 | `a` | 非空白字符串；登记的 `location_id`；按字符串比较严格小于 `b` | 一个端点 |
 | `b` | 非空白字符串；登记的 `location_id` | 另一个端点 |
 | `length_m` | 不小于 1 的严格整数，不设固定上限，受对应轨道一天上限约束 | 两地的距离，单位米，往返共用 |
-| `travel_method_ids` | 可选数组，省略时为 `None`（未声明，显式 `null` 拒绝）；非空且元素为 `travel-method.jsonl` 已登记方式身份或 `walking`，升序去重；跨城边（两端 `city_id` 不同）**必填非空且不得包含 `walking`** | 限制该边仅允许这些出行方式作为单边直达通行；省略时表示普通同城自由街区距离声明 |
+| `travel_method_ids` | 可选数组，省略时为 `None`（未声明，显式 `null` 拒绝）；非空且元素为 `travel-method.jsonl` 已登记方式身份或 `walking`，升序去重；跨城边（两端 `city_id` 不同）**必填非空**（允许包含 `walking`） | 限制该边仅允许这些出行方式通行（`city_wide: false` 方式仅作单边直达，`city_wide: true` 方式与步行可接入跨城连续路网）；省略时表示普通同城自由街区距离声明 |
 | `consumes_state` | 可选非空白字符串，省略时为 `None`（显式 `null` 拒绝）；须引用 `callbacks.jsonl` 已登记状态名；仅允许声明了 `travel_method_ids` 的边携带 | 出发受理时校验该状态不小于 `1` 并在开始时扣减 `1` |
 | `opens` | 可选 `OpeningHours` 对象（`{weekly, exceptions}`），省略时为 `None`（显式 `null` 拒绝）；复用 `_check_opening_hours` 校验；仅允许声明了 `travel_method_ids` 的边携带 | 限制允许受理出发的日期与发车检票时段 |
 
 行按 `(a, b)` 升序，同一对地点只能出现一次；端点写 `location_id`，不写显示名。
 声明的地点对之间不需要彼此连通，也不需要覆盖全部地点。
-行解析之后依次检查：每行 `a < b`；两个端点都已登记；同一对不重复；行已排序；跨城边必填非空 `travel_method_ids` 且不含 `walking`；自由边（省略 `travel_method_ids`）不携带 `consumes_state` 与 `opens`；`travel_method_ids` 非空有序去重且方式已登记（含 `walking`）、`consumes_state` 已登记、`opens` 合法；自由声明边之间互不矛盾。
+行解析之后依次检查：每行 `a < b`；两个端点都已登记；同一对不重复；行已排序；跨城边必填非空 `travel_method_ids`（允许包含 `walking`）；自由边（省略 `travel_method_ids`）不携带 `consumes_state` 与 `opens`；`travel_method_ids` 非空有序去重且方式已登记（含 `walking`）、`consumes_state` 已登记、`opens` 合法；自由声明边之间互不矛盾。
 这些检查不需要种子，加载与纯校验都执行，失败详情以 `map.jsonl:<行号>` 开头。
 
 互相矛盾的声明这样判定：用全部地点作节点、全部未声明 `travel_method_ids` 的自由声明边作边建一张只含自由声明边的图，按自由声明边行序逐行取 `a` 到 `b` 的最短距离；
@@ -242,10 +243,10 @@ flowchart LR
 `map_sha256` 是整张生成结果的摘要：由 `map_bytes` 输出 `{"edges": [...], "nodes": [...]}` 的规范 JSON 加一个 LF 求 SHA-256；每条边写入时**省略取值为 `None` 的扩展字段**（未声明扩展字段的边仍仅含 `{"a", "b", "length_m"}`，声明了 `travel_method_ids`、`consumes_state` 或 `opens` 的边按实际非空字段写入）。它取决于地点及其 `city_id`、声明边（含扩展字段值）和运行种子，不取决于 `travel-method.jsonl`，也不取决于 `map.jsonl` 的行内空白和键序。
 地图只在内存维护，生成结果不写进环境包。
 
-`Graph` 提供按出行方式隔离的确定性最短路与直达边查询：
-- **带限制的声明边（`travel_method_ids` 非空）只作为两端点之间的单边直达跳（single-edge direct hop）**，仅对列出在内的 `travel_method_id` 开放，不参与多跳串联中转路径，也不允许未列出的方式借道。
-- **自带的 `walking` 与所有 `city_wide: true` 的出行方式**只在当前所在城市的**自由街区边（未声明 `travel_method_ids`）**上寻路，等长时取完整地点元组字典序最小的一条。
-- **`city_wide: false` 的出行方式**不可在自由街区边上寻路，仅可用于显式包含该 `travel_method_id` 的单条声明边。
+`Graph` 提供按出行方式隔离的确定性最短路与路径限定边查询：
+- **自带的 `walking` 与所有 `city_wide: true` 的出行方式**在「全部城市的同城自由街区边（未声明 `travel_method_ids`）与显式列出该 `travel_method_id` 的全部声明边（含跨城与同城限定边）」组成的连续路网子图上求确定性 Dijkstra 最短路，等长时取完整地点元组字典序最小的一条；未列出该方式的限定边不得借道。
+- **`city_wide: false` 的出行方式**不可在自由街区边上寻路，也不参与多跳串联中转，仅可用于起终点之间显式包含该 `travel_method_id` 的单条声明边。
+- `Graph.path_gated_steps(path)` 按实际行进顺序返回路径上途经的全部限定声明边 `(left, right, MapEdge)`，供模拟引擎逐边核验 `opens` 与汇总核验/扣减 `consumes_state`。
 住处最近驿站 `nearest_parcel_station` 仅在对应人物 `home_location` 所属城市（`home_location.city_id`）内检索 `accepts_parcels: true` 的地点，先比较最短距离，同距取较小地点身份；所属城市无驿站时（且目录需要驿站时）报 `PARCEL_STATION_REQUIRED`。
 出行方式的登记见下一节，天气、用时和车费的公式见[交换引擎](02-exchange-engine.md)。
 
@@ -390,18 +391,18 @@ app 行只有 `app_id`、`name`、`role`、可选 `memory_category` 和功能 ap
 绑定到 app 的内容标题不是可写的名称，人物只写 app 名。
 目录提供按集号排序的系列索引；挑选、进度、自动接续和恢复由模拟引擎处理。
 
-绑定到 app 的内容可以另写前提 `prerequisite`，声明这条内容只有人在某座城市、某类地点、或当地时间落在某些时段内才能开始。
+绑定到 app 或绑定到地点类型的内容均可以另写前提 `prerequisite`，声明这条内容只有人在某座城市、某类地点、或当地时间落在某些时段内才能开始。
 省略表示没有前提，随时随地能开始；「没有前提」只有省略一种写法，显式 `null` 拒绝。前提对象只有三个成员，其他键拒绝。
 
 | 成员 | 类型 | 约束 | 含义 |
 | --- | --- | --- | --- |
 | `city_ids` | 字符串数组 | 省略与 `[]` 等价；显式 `null` 拒绝；每项非空白，无重复并按字符串升序；每项须为至少一个登记地点的 `city_id`（悬空报 `CONTENT_BINDING_DANGLING`） | 人的停留地点所属城市属于其中之一时才能开始；为空表示不限城市 |
-| `location_kinds` | 字符串数组 | 省略与 `[]` 等价；每项非空白，无重复并按字符串升序；每项须与至少一个登记地点的 `kind` 逐字相等，不做归一 | 人的停留地点属于其中一类时才能开始；为空表示不限地点类型 |
+| `location_kinds` | 字符串数组 | 仅 app 内容允许声明（地点内容声明报 `CONTENT_PREREQUISITE_INVALID`）；省略与 `[]` 等价；显式 `null` 拒绝；每项非空白，无重复并按字符串升序；每项须与至少一个登记地点的 `kind` 逐字相等，不做归一 | 人的停留地点属于其中一类时才能开始；为空表示不限地点类型 |
 | `opens` | 营业时段对象 | 形状与地点行的 `opens` 完全相同，用同一套校验；省略表示不限时间，显式 `null` 拒绝 | 当地时间落在这些时段内才能开始 |
 
 三个成员至少写一项（均省略或为空报 `CONTENT_PREREQUISITE_INVALID`），多项都写时要全部满足。`opens` 里一个时段都没有是合法写法，表示这条内容永远不能开始。
-内容行顶层的 `location_kinds` 把内容绑定到地点，是地点内容，没有 app 记录；前提里的同名成员只是 app 内容的开始条件，内容仍由 `app_ids` 绑定。写了顶层 `location_kinds` 的行不能写前提，地点内容也没有可用时段字段。
-`_check_series` 对绑定到 app 的系列（`app_ids` 非空）**不再要求各集的 `prerequisite` 完全相同**：同一系列各集可以各自声明独立的 `city_ids`、`location_kinds` 与 `opens` 前提或省略前提（地点内容系列仍不得声明前提）。目录不为前提建索引；前提的判定、全集代表筛选和拒绝归模拟引擎。
+内容行顶层的 `location_kinds` 把内容绑定到地点，是地点内容，没有 app 记录，且强制 `pushable` 为 `false`（声明 `pushable: true` 报 `ENVIRONMENT_KIND_INVALID`）；地点内容可以声明 `prerequisite.opens`（解耦场馆营业时段与场馆内特定活动合法时段）与可选 `prerequisite.city_ids`（限定同类型场馆中的适用城市），禁止在 `prerequisite` 中重复填写 `location_kinds`。
+`_check_series` 对 app 系列与地点内容系列均允许各集各自声明独立的 `prerequisite` 或省略前提。目录不为前提建索引；前提的判定、全集代表筛选、工具层展示和拒绝归模拟引擎。
 同时卖商品的 app 每条内容都带前提时，前提都不满足它就打不开，登记不拦。它卖的商品照常可以通过 `search_world` 搜索和购买。
 候选投影见[人物](06-agent.md)「提示与工具」。
 
@@ -483,6 +484,6 @@ app 侧只出现在 app 商品索引，不虚构店铺。任何类别都可绑�
 ## 验证边界
 
 目录单元测试消费清单和它登记的 JSONL，核对字节身份、严格行定位、对象引用、清单检查的次序与错误优先级，
-并验证全量供给索引（含 `instant` 与条件性本城驿站检查）、内容系列（含放宽的应用系列分集前提与 `repeatable` 一致性）、营业安排、内容前提（含 `city_ids`）的登记、凭状态与完成效果的登记、地点 `city_id` 与 `sleep_consumes_state`、个人助手 app（`role = "assistant"`）排他绑定与 `assistant_app_ids` 升序索引、app 行已删字段的拒绝、回调登记（含 `gain_on_goods` 排重与与 `reset_on_goods` 互斥）、声明边限制、出行方式（含 `city_wide`）、分城运行种子地图生成（不跨城建随机边、单节点城合法）与双轨 `validate_route_limit` 检查；
+并验证全量供给索引（含 `instant` 与条件性本城驿站检查）、内容系列（含 app 与地点系列分集前提与 `repeatable` 一致性）、营业安排、内容前提（含地点内容 `opens` 与 `city_ids` 及 `pushable: false` 约束）的登记、凭状态与完成效果的登记、地点 `city_id` 与 `sleep_consumes_state`、个人助手 app（`role = "assistant"`）排他绑定与 `assistant_app_ids` 升序索引、app 行已删字段的拒绝、回调登记（含 `gain_on_goods` 排重与与 `reset_on_goods` 互斥）、声明边限制（含跨城 `walking`）、出行方式（含 `city_wide`）、分城运行种子地图生成（不跨城建随机边、单节点城合法）与双轨 `validate_route_limit` 检查；
 测试夹具只放出行方式一个可选文件，其余带可选文件或只有步行的情形由测试在夹具副本上构造并刷新清单。
 环境加载再检查人物名称、每位人物住处所在城市驿站与冻结身份；动作、交易、实际消费、回调效果和恢复由对应集成及系统测试证明。

@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from worldmock.agents.prompt.narration import PERSONA_CARD_HANZI_BUDGET, RenderBudgetExceededError, count_hanzi
-from worldmock.configuration.persona.persona_card import PersonaCardStruct, TimeWindow
+from worldmock.configuration.persona.persona_card import PersonaCard, TimeWindow
 from worldmock.configuration.persona.persona_text import (
     FAMILIAR_ATTACHMENT_TEXTS,
     REPEAT_FATIGUE_TEXTS,
@@ -49,9 +49,9 @@ def persona_layer(card: Mapping[str, Any], name: str | None) -> dict[str, Any]:
     return layer
 
 
-def card_struct(card: Mapping[str, Any]) -> PersonaCardStruct:
+def card_struct(card: Mapping[str, Any]) -> PersonaCard:
     """@brief 核验结构化人物卡片。"""
-    return PersonaCardStruct.model_validate(card)
+    return PersonaCard.model_validate(card)
 
 
 def known_persons(card: Mapping[str, Any], relationship_names: list[str]) -> frozenset[str]:
@@ -60,7 +60,7 @@ def known_persons(card: Mapping[str, Any], relationship_names: list[str]) -> fro
     return frozenset(names | set(relationship_names))
 
 
-def _card_fields(card: PersonaCardStruct) -> dict[str, Any]:
+def _card_fields(card: PersonaCard) -> dict[str, Any]:
     """@brief 从已核验的结构化人物卡片派生公开字段。"""
     anchors = card.time_anchors
     return {

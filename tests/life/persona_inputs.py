@@ -13,7 +13,7 @@ REQUIRED_PERSONA_FIELDS = (
     "initial_balance_fen", "initial_relaxation_need", "initial_social_need", "social_need_growth_per_hour",
     "chronotype_midsleep", "sleep_need_hours", "wake_window", "leave_home_window", "lunch_window", "dinner_window",
     "bedtime_window", "coping", "identity", "identity.age", "identity.occupation", "identity.living_arrangement",
-    "situation", "situation.busy_this_week", "situation.cares_about", "relationships",
+    "relationships",
     "relationships.0.name_or_appellation", "relationships.0.role", "relationships.0.intimacy",
     "relationships.0.channels", "habits", "habits.0.trigger", "habits.0.response", "habits.0.time_window",
     "tastes", "tastes.content_genres", "tastes.food_preferences", "tastes.media", "tastes.repeat_fatigue",

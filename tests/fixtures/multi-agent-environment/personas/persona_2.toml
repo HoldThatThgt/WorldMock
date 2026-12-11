@@ -1,4 +1,4 @@
-schema_version = 4
+schema_version = 5
 agent_id = 2
 name = "陈默"
 background_story = "陈默是一名住在同一社区里的运营专员，平时习惯早睡早起，工作日在公司处理日常运营数据。他喜欢喝黑咖啡、吃清淡面食，偶尔去公园散步放松。消费习惯理性务实，对时间安排比较克制。"
@@ -21,10 +21,6 @@ coping = "整理手账与听播客"
 age = 29
 occupation = "运营专员"
 living_arrangement = "合租两居室"
-
-[situation]
-busy_this_week = "活动复盘统计"
-cares_about = "周末的运动恢复"
 
 [[relationships]]
 name_or_appellation = "姐姐"

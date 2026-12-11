@@ -35,7 +35,6 @@ def render_card(card: PersonaCard) -> str:
     """
     lines = [
         _identity_line(card),
-        _situation_line(card),
         _relationship_line(card),
         _rhythm_line(card),
         _habit_line(card),
@@ -79,11 +78,6 @@ def _identity_line(card: PersonaCard) -> str:
     """@brief 身份行：职业、年龄、居住方式。"""
     identity = card.identity
     return f"{identity.occupation}，{identity.age}岁，{identity.living_arrangement}。"
-
-
-def _situation_line(card: PersonaCard) -> str:
-    """@brief 当下处境行：本周在忙什么、在意什么。"""
-    return f"本周在忙{card.situation.busy_this_week}；在意{card.situation.cares_about}。"
 
 
 #: 亲密度的四档文字，由高到低。

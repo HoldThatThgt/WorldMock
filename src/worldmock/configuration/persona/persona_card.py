@@ -1,17 +1,15 @@
 """@brief 人物卡片的承载结构，以及由人设表直接构造卡片（docs/design/06-agent.md「人物身份与画像」）。
 
-人物卡片是数据集输入：身份、关系、当下处境、口味与应对方式照搬 personas/*.toml，作息的每个时段成为一个时间锚点，
+人物卡片是数据集输入：身份、关系、口味与应对方式照搬 personas/*.toml，作息的每个时段成为一个时间锚点，
 习惯签名的时段换成同一种时段对象。构造不调用模型，没有缺省值，不取整、不平移、不检查时间先后；
 取值范围只在加载 personas/*.toml 时由 worldmock.configuration.inputs.models 检查一次，本模块的结构只规定形状。
-卡片经确定性渲染成不超过 600 汉字的中文文本，并以结构化形式（去掉当下处境）保存在人物工作区。
+卡片经确定性渲染成不超过 600 汉字的中文文本，并以结构化形式保存在人物工作区。
 """
 
 from __future__ import annotations
 
-from pydantic import Field
-
 from worldmock.foundation.models import FrozenModel
-from worldmock.configuration.inputs.models import Identity, PersonaConfig, Relationship, Situation, Tastes
+from worldmock.configuration.inputs.models import Identity, PersonaConfig, Relationship, Tastes
 
 #: 卡片渲染汉字上限（docs/design/06-agent.md「人物身份与画像」，与 life/narration.py 同源常数；不互相
 #: import，
@@ -55,23 +53,12 @@ class PersonaCard(FrozenModel):
 
     identity: Identity
     relationships: tuple[Relationship, ...]
-    situation: Situation
     time_anchors: TimeAnchors
     chronotype_midsleep: float
     sleep_need_hours: float
     habits: tuple[HabitSignature, ...]
     tastes: Tastes
     coping: str
-
-
-class PersonaCardStruct(PersonaCard):
-    """@brief 人物 profile 中的结构化卡片 persona_card_struct：PersonaCard 去掉当下处境（situation 不进提示）。
-
-    新建运行时由卡片导出（persona_card_struct），人设层读取时按本模型核对形状
-    （docs/design/06-agent.md「提示与工具」）。
-    """
-
-    situation: None = Field(default=None, exclude=True)
 
 
 def persona_card(persona: PersonaConfig) -> PersonaCard:
@@ -88,14 +75,14 @@ def persona_card(persona: PersonaConfig) -> PersonaCard:
     habits = tuple(HabitSignature(trigger=item.trigger, response=item.response,
                                   time_window=_window(item.time_window)) for item in persona.habits)
     return PersonaCard(
-        identity=persona.identity, relationships=tuple(persona.relationships), situation=persona.situation,
+        identity=persona.identity, relationships=tuple(persona.relationships),
         time_anchors=anchors, chronotype_midsleep=persona.chronotype_midsleep,
         sleep_need_hours=persona.sleep_need_hours, habits=habits, tastes=persona.tastes, coping=persona.coping)
 
 
 def persona_card_struct(card: PersonaCard) -> dict:
-    """@brief 卡片 → profile 保存的结构化字段（JSON 形状，去掉 situation）。"""
-    return card.model_dump(mode="json", exclude={"situation"})
+    """@brief 卡片 → profile 保存的结构化字段（JSON 形状）。"""
+    return card.model_dump(mode="json")
 
 
 def _window(window: tuple[float, float]) -> TimeWindow:

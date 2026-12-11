@@ -259,7 +259,7 @@ MUTATIONS = (
         ("tests/integration/footprints/test_acs_export.py"
          "::test_location_stays_artifact_is_compared_with_the_projection_of_the_events",)),
     SourceMutation("rules_version_still_five", 'worldmock.exchange_engine.definitions.constants::RULES_VERSION',
-        "RULES_VERSION = 10", "RULES_VERSION = 9",
+        "RULES_VERSION = 11", "RULES_VERSION = 10",
         ("tests/unit/exchange/test_constants.py::test_fixed_travel_delivery_map_and_push_constants",)),
     SourceMutation("catalog_format_version_still_five", 'worldmock.resource_engine.catalog.models::CatalogManifest',
         "format_version: Literal[9]", "format_version: Literal[8]",
@@ -503,8 +503,8 @@ MUTATIONS = (
          "tests/integration/life/test_grocery_cooking.py"
          "::test_received_groceries_open_cooking_and_starting_it_uses_them")),
     SourceMutation("locked_unit_starts", 'worldmock.simulation_engine.actions.admission::_location_refusal',
-        'return location_activities.locked_refusal(context.inputs.catalog, agent, row["selected_action"])',
-        "return None",
+        'locked = location_activities.locked_refusal(context.inputs.catalog, agent, row["selected_action"])',
+        "locked = None",
         ("tests/unit/start_interfaces/test_grocery_units.py"
          "::test_a_locked_unit_is_refused_with_the_goods_that_open_it",
          "tests/unit/start_interfaces/test_grocery_units.py"
@@ -1467,8 +1467,8 @@ MUTATIONS = (
          "::test_per_city_mapgen_seed_isolation_and_single_node_city",
          "tests/unit/catalog/test_mapgen.py::test_frozen_tree_extra_edge_and_length_stream")),
     SourceMutation("graph_uses_free_network_when_city_wide_false", 'worldmock.resource_engine.map.graph::Graph.shortest_route',
-        "if city_wide and self._city_by_node[origin] == self._city_by_node[destination]:",
-        "if self._city_by_node[origin] == self._city_by_node[destination]:",
+        "if not city_wide:",
+        "if False:",
         ("tests/unit/catalog/test_multi_city_and_edge_admission.py"
          "::test_graph_intercity_bfs_hub_tiebreak_and_method_isolation",)),
     SourceMutation("graph_skips_city_bfs_in_hub_guidance", 'worldmock.resource_engine.map.graph::Graph.next_hub_toward',
@@ -1516,18 +1516,18 @@ MUTATIONS = (
         ("tests/integration/life/test_intercity_travel_and_hotel.py"
          "::test_tool_layer_city_isolation_portal_suffix_and_city_wide_false",)),
     SourceMutation("non_adjacent_intercity_travel_not_guided",
-        'worldmock.simulation_engine.actions.admission::_route_refusal',
-        "if origin_loc.city_id != dest_loc.city_id and edge is None:", "if False:",
+        'worldmock.simulation_engine.actions.admission::_missing_route_refusal',
+        "if origin_loc.city_id != dest_loc.city_id:", "if False:",
         ("tests/integration/life/test_intercity_travel_and_hotel.py"
          "::test_non_direct_intercity_refusal_uses_progressive_hub_guidance",)),
     SourceMutation("gated_edge_opens_ignored",
-        'worldmock.simulation_engine.actions.admission::_gated_edge_refusal',
-        "if edge.opens is not None and not edge.opens.is_open(moment):", "if False:",
+        'worldmock.simulation_engine.actions.admission::_gated_path_refusal',
+        "if step_edge.opens is not None and not step_edge.opens.is_open(moment):", "if False:",
         ("tests/integration/life/test_intercity_travel_and_hotel.py"
          "::test_gated_edge_opens_and_consumes_state_with_travel_callback_cause",)),
     SourceMutation("gated_edge_consumes_state_ignored",
-        'worldmock.simulation_engine.actions.admission::_gated_edge_refusal',
-        "if edge.consumes_state is not None and agent.callback_states[edge.consumes_state] < 1:", "if False:",
+        'worldmock.simulation_engine.actions.admission::_gated_path_refusal',
+        "if agent.callback_states[step_edge.consumes_state] < needed[step_edge.consumes_state]:", "if False:",
         ("tests/integration/life/test_intercity_travel_and_hotel.py"
          "::test_gated_edge_opens_and_consumes_state_with_travel_callback_cause",)),
     SourceMutation("intercity_conclude_allowed_mid_trip",
@@ -1537,8 +1537,8 @@ MUTATIONS = (
          "::test_intercity_conclude_activity_forbidden_while_intracity_allowed",)),
     SourceMutation("intercity_weather_uses_origin_only",
         'worldmock.simulation_engine.scheduling.clock.weather::trip_weather_factor',
-        "return min(city_weather_factor(catalog, state, origin_city), city_weather_factor(catalog, state, destination_city))",
-        "return city_weather_factor(catalog, state, origin_city)",
+        "return min(city_weather_factor(catalog, state, cid) for cid in dict.fromkeys(city_ids))",
+        "return city_weather_factor(catalog, state, city_ids[0])",
         ("tests/integration/life/test_intercity_travel_and_hotel.py"
          "::test_intercity_weather_uses_min_factor_freezes_and_switches_environment",)),
     SourceMutation("hotel_checkout_ignores_0600_daycut",
@@ -1839,9 +1839,9 @@ MUTATIONS = (
         '"medium": "天天吃也不腻",',
         ("tests/unit/profile/test_textgen.py::test_every_tier_pair_renders_its_two_sentences",)),
     SourceMutation("previous_persona_version_accepted", 'worldmock.configuration.inputs.models::PersonaConfig',
-        "schema_version: Literal[4]", "schema_version: Literal[3, 4]",
+        "schema_version: Literal[5]", "schema_version: Literal[4, 5]",
         ("tests/unit/test_environment_inputs.py"
-         "::test_old_schema_versions_are_rejected_without_an_old_format_reader[3]",)),
+         "::test_old_schema_versions_are_rejected_without_an_old_format_reader[4]",)),
     SourceMutation("taste_level_gets_a_default", 'worldmock.configuration.inputs.models::Tastes',
         "repeat_fatigue: ReliefLevel", 'repeat_fatigue: ReliefLevel = "none"',
         ("tests/unit/test_environment_inputs.py"
@@ -1926,11 +1926,11 @@ MUTATIONS = (
         ("tests/integration/life/test_weather_temperature_runtime.py"
          "::test_midnight_weather_events_and_weather_jsonl_export_roundtrip[True]",)),
     # ---- 分城气象与昼夜温度结束 ----
-    # ---- 人设当下处境与线上商品索引开始 ----
-    SourceMutation("midnight_plan_drops_persona_situation",
+    # ---- 人设习惯、线上商品索引与跨城连续路网/地点内容前提开始 ----
+    SourceMutation("midnight_plan_drops_persona_habits",
         'worldmock.simulation_engine.scheduling.plans.day_plan_inputs::_persona',
-        '"本周事务": config.situation.busy_this_week,',
-        '"本周事务": None,',
+        '"日常习惯": habits or None,',
+        '"日常习惯": None,',
         ("tests/integration/runtime/test_persona_profile.py::test_midnight_plan_input_reads_the_persona_table",
          "tests/integration/life/test_persona_situation_and_online_goods.py"
          "::test_midnight_plan_carries_situation_habits_and_media_while_persona_layer_stays_static")),
@@ -1945,5 +1945,45 @@ MUTATIONS = (
         'if False:\n        base["summary"] = goods.summary',
         ("tests/integration/life/test_persona_situation_and_online_goods.py"
          "::test_goods_summary_validation_keyword_matching_and_card_passthrough",)),
-    # ---- 人设当下处境与线上商品索引结束 ----
+    SourceMutation("city_wide_true_ignores_gated_intercity_edges",
+        'worldmock.resource_engine.map.graph::Graph.shortest_route',
+        "network = self._method_networks.get(travel_method_id, self._free_network)",
+        "network = self._free_network",
+        ("tests/unit/catalog/test_multi_city_and_edge_admission.py"
+         "::test_graph_continuous_road_multihop_and_path_gated_steps",
+         "tests/integration/life/test_intercity_travel_and_hotel.py"
+         "::test_door_to_door_multihop_intercity_driving_and_walking_weather_and_method_guidance")),
+    SourceMutation("gated_path_skips_cumulative_state_count",
+        'worldmock.simulation_engine.actions.admission::_gated_path_refusal',
+        "needed[step_edge.consumes_state] += 1",
+        "needed[step_edge.consumes_state] = 1",
+        ("tests/integration/life/test_intercity_travel_and_hotel.py"
+         "::test_multihop_gated_edges_check_each_opens_and_accumulate_consumes_state",)),
+    SourceMutation("place_scope_ignores_multihop_routes",
+        'worldmock.simulation_engine.activities.search.search_catalog::place_in_scope',
+        "graph.shortest_route(here, loc_id, method.travel_method_id, method.city_wide) is not None",
+        "False",
+        ("tests/unit/life/test_search_rules.py"
+         "::test_multihop_city_wide_methods_expand_place_scope_across_lookup_search_and_fact_guard",)),
+    SourceMutation("location_content_pushable_accepted",
+        'worldmock.resource_engine.registration.admission::_check_location_declarations',
+        "if content.location_kinds and content.pushable:",
+        "if False:",
+        ("tests/unit/catalog/test_location_content_declarations.py"
+         "::test_location_content_allows_opens_and_city_ids_prerequisite_and_requires_pushable_false",)),
+    SourceMutation("location_prerequisite_unmet_allowed",
+        'worldmock.simulation_engine.actions.admission::_location_refusal',
+        'return location_prerequisite_refusal(context.inputs.catalog, row["selected_action"], location, moment, agent)',
+        "return None",
+        ("tests/integration/life/test_series_prerequisites_and_repeatable.py"
+         "::test_location_content_opens_keeps_disabled_row_in_tool_layer_and_matches_refusal",
+         "tests/integration/life/test_series_prerequisites_and_repeatable.py"
+         "::test_location_content_city_ids_hides_in_other_city_and_refuses_direct_invocation")),
+    SourceMutation("location_city_mismatch_not_hidden",
+        'worldmock.simulation_engine.activities.content.location_activities::unit_hidden_at_location',
+        "and target.prerequisite.city_ids and location.city_id not in target.prerequisite.city_ids)",
+        "and False)",
+        ("tests/integration/life/test_series_prerequisites_and_repeatable.py"
+         "::test_location_content_city_ids_hides_in_other_city_and_refuses_direct_invocation",)),
+    # ---- 人设习惯、线上商品索引与跨城连续路网/地点内容前提结束 ----
 )

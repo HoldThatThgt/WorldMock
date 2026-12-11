@@ -77,7 +77,7 @@ def test_frozen_persona_identity_reaches_the_native_agent_prompt_as_the_persona_
     assert [list(row) for row in persona["relationships"]] == [["person", "role", "closeness", "channels"]] * 2
     assert "你不是AI助手" not in system and person.name not in system
     assert profile["persona_card"] == render_card(card)
-    assert render_card(card) not in user and card.situation.busy_this_week not in user
+    assert render_card(card) not in user and '"situation"' not in user
     tastes = card.tastes.model_dump(mode="json")
     assert list(persona["tastes"]) == ["content_genres", "food_preferences", "media", "repeat_fatigue",
                                        "familiar_attachment"]
@@ -272,13 +272,13 @@ def test_memory_view_identity_is_the_card_text_rendered_from_the_persona_table(t
     assert identity == "\n".join("> " + line for line in card.splitlines())
     for phrase in ("约6点三刻到7点一刻起床、8点6分到8点24分出门", "午餐11点三刻到12点三刻、晚餐19点到20点",
                    "就寝23点半到0点半，睡眠中点约4点6分，需睡7.6小时；下班18点到18点半；到家18点一刻到18点三刻",
-                   "压力时去江边散步", "本周在忙新版上线收尾"):
+                   "压力时去江边散步"):
         assert phrase in card and phrase in identity
 
 
 def test_midnight_plan_input_reads_the_persona_table(tmp_path, engine_factory):
-    """@brief 零点计划这一处：真实引擎装配的计划输入里，人物段的背景、本周事务、近期关注、习惯、常用媒介与时段是
-    persona.toml 的原值，分钟与人设层相同；没有写的下班、到家、健康习惯与社交风格不出现。"""
+    """@brief 零点计划这一处：真实引擎装配的计划输入里，人物段的背景、习惯、常用媒介与时段是
+    persona.toml 的原值，分钟与人设层相同；已移除的本周事务与近期关注及未写的下班、到家、健康习惯与社交风格不出现。"""
     from worldmock.simulation_engine.scheduling.plans.day_plan_inputs import plan_inputs
 
     story = "林舟住在公司附近，喜欢去江边散步。"
@@ -289,11 +289,10 @@ def test_midnight_plan_input_reads_the_persona_table(tmp_path, engine_factory):
         "下班到家：公园慢跑半小时（19:00–20:00）",
         "睡前：读几页小说（22:30–23:00）",
     ]
+    assert "本周事务" not in planned and "近期关注" not in planned
     assert planned == {
         "名字": "林舟",
         "背景": story,
-        "本周事务": "新版上线收尾",
-        "近期关注": "父母的体检结果",
         "日常习惯": expected_habits,
         "常用媒介": ["长视频", "短视频"],
         "健康习惯": "晚饭后不喝咖啡",
@@ -306,7 +305,7 @@ def test_midnight_plan_input_reads_the_persona_table(tmp_path, engine_factory):
     plain = engine_factory()
     fixture = plan_inputs(plain.context, plain.observations, plain.midnight_rhythm_pending, 1).payload["人物"]
     assert set(fixture) == {
-        "名字", "背景", "本周事务", "近期关注", "日常习惯", "常用媒介", "午饭时段", "晚饭时段", "就寝时段",
+        "名字", "背景", "日常习惯", "常用媒介", "午饭时段", "晚饭时段", "就寝时段",
     }
     assert (fixture["午饭时段"], fixture["晚饭时段"], fixture["就寝时段"]) == (
         "12:00–13:00", "18:30–19:30", "23:00–00:00")
@@ -395,7 +394,7 @@ async def test_a_table_whose_card_text_exceeds_the_budget_is_refused_before_a_ru
     long_tastes = {"content_genres": ["纪" * 300, "录" * 300], "food_preferences": ["川菜"], "media": ["长视频"],
                    "repeat_fatigue": "none", "familiar_attachment": "none"}
     root = _declared_environment(tmp_path, tastes=long_tastes)
-    reason = "persona card render exceeds budget: 772 hanzi > 600 (input-side problem, not truncated)"
+    reason = "persona card render exceeds budget: 753 hanzi > 600 (input-side problem, not truncated)"
     with pytest.raises(EnvironmentInputError) as caught:
         _loaded(root)
     assert (caught.value.path, caught.value.code, caught.value.reason) == (

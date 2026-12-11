@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict, deque
+from collections.abc import Sequence
 from dataclasses import dataclass
 import heapq
 import logging
@@ -41,6 +42,8 @@ class Graph:
     _network: nx.Graph
     #: 仅含同城自由边（未声明 travel_method_ids）的子图。
     _free_network: nx.Graph
+    #: 按限定边出现过的出行方式预构建的连续路网只读子图（全部同城自由边并上允许该方式的声明边）。
+    _method_networks: Mapping[str, nx.Graph]
     #: 地点身份到城市身份的只读映射。
     _city_by_node: Mapping[str, str]
     #: 规范无向键 (a, b) 到原始 MapEdge 的只读映射。
@@ -58,9 +61,20 @@ class Graph:
             cities = {node: city_by_node[node] for node in map_data.nodes}
         free_edges = [edge for edge in map_data.edges
                       if edge.travel_method_ids is None and cities[edge.a] == cities[edge.b]]
+        method_ids = sorted({mid for edge in map_data.edges
+                             if edge.travel_method_ids is not None for mid in edge.travel_method_ids})
+        method_networks = {
+            mid: _freeze_nx(
+                map_data.nodes,
+                (*free_edges, *(edge for edge in map_data.edges
+                                if edge.travel_method_ids is not None and mid in edge.travel_method_ids)),
+            )
+            for mid in method_ids
+        }
         edges_map = {(edge.a, edge.b) if edge.a < edge.b else (edge.b, edge.a): edge for edge in map_data.edges}
         object.__setattr__(self, "_network", _freeze_nx(map_data.nodes, map_data.edges))
         object.__setattr__(self, "_free_network", _freeze_nx(map_data.nodes, free_edges))
+        object.__setattr__(self, "_method_networks", MappingProxyType(method_networks))
         object.__setattr__(self, "_city_by_node", MappingProxyType(cities))
         object.__setattr__(self, "_edges", MappingProxyType(edges_map))
 
@@ -111,27 +125,32 @@ class Graph:
             return None
         return best[2] if origin != best[2] else best[3]
 
+    def path_gated_steps(self, path: Sequence[str]) -> tuple[tuple[str, str, MapEdge], ...]:
+        """@brief 按路径行进顺序返回途经的全部限定声明边及其方向端点 (left, right, edge)。"""
+        steps = []
+        for left, right in zip(path, path[1:]):
+            edge = self.declared_edge(left, right)
+            if edge is not None and edge.travel_method_ids is not None:
+                steps.append((left, right, edge))
+        return tuple(steps)
+
     def shortest_route(self, origin: str, destination: str, travel_method_id: str | None = None,
                        city_wide: bool = True) -> tuple[int, tuple[str, ...]] | None:
-        """@brief 按出行方式隔离条件查询确定性最短路；不可达时返回 None。"""
+        """@brief 按出行方式隔离条件查询确定性最短路；city_wide=True 支持连续路网多跳，不可达返回 None。"""
         if origin not in self._network or destination not in self._network:
             _LOGGER.error("Unknown endpoint in shortest_route: origin=%s destination=%s", origin, destination)
             raise RegistrationError("ENVIRONMENT_REF_UNKNOWN")
-        if travel_method_id is None and not city_wide:
-            return self._dijkstra(self._network, origin, destination).get(destination)
-        edge = self.declared_edge(origin, destination)
-        direct: tuple[int, tuple[str, ...]] | None = None
-        if (edge is not None and edge.travel_method_ids is not None
-                and travel_method_id is not None and travel_method_id in edge.travel_method_ids):
-            direct = (edge.length_m, (origin, destination))
-        free_route: tuple[int, tuple[str, ...]] | None = None
-        if city_wide and self._city_by_node[origin] == self._city_by_node[destination]:
-            free_route = self._dijkstra(self._free_network, origin, destination).get(destination)
-        if direct is None:
-            return free_route
-        if free_route is None:
-            return direct
-        return direct if direct[0] < free_route[0] else free_route
+        if travel_method_id is None:
+            network = self._free_network if city_wide else self._network
+            return self._dijkstra(network, origin, destination).get(destination)
+        if not city_wide:
+            edge = self.declared_edge(origin, destination)
+            if (edge is not None and edge.travel_method_ids is not None
+                    and travel_method_id in edge.travel_method_ids):
+                return (edge.length_m, (origin, destination))
+            return None
+        network = self._method_networks.get(travel_method_id, self._free_network)
+        return self._dijkstra(network, origin, destination).get(destination)
 
     def shortest_paths(self, origin: str) -> Mapping[str, tuple[int, tuple[str, ...]]]:
         """@brief 在完整图上运行 Dijkstra，等长时取完整路径字典序最小的一条。"""

@@ -147,7 +147,7 @@ def test_assistant_tools_and_sha256_fingerprints_react_to_changes(monkeypatch) -
     base_prompt_sha = assistant_prompt_sha256()
     base_tools_sha = assistant_tool_schema_sha256()
     assert base_prompt_sha == "a970ad4c7dd4bff24e50477541ffbf54774cf96dbf2d9efca0728103f5989257"
-    assert base_tools_sha == "16c32d9f05958b3b9770fd16bd5c8f1d6e4a98745ff70db7f856297345a15489"
+    assert base_tools_sha == "d5e2bf3978afde39430ef8ab86df54bb4e0d40c5087ab162668f1659112245b1"
 
     monkeypatch.setattr(assistant_prompt, "ASSISTANT_SYSTEM_PROMPT", ASSISTANT_SYSTEM_PROMPT + "补充。")
     assert assistant_prompt_sha256() != base_prompt_sha

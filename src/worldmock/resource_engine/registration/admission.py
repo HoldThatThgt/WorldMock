@@ -274,13 +274,17 @@ def _check_contents(rows, apps, kinds, cities: frozenset[str], states: frozenset
 
 
 def _check_prerequisite(content, kinds, cities: frozenset[str]) -> None:
-    """@brief 内容前提只能写在 app 内容上并至少声明城市、地点类型或时段之一；城市与地点类型有序去重并指向登记地点。"""
+    """@brief 内容前提至少声明城市、地点类型或时段之一；地点内容禁止声明 location_kinds，引用须有序去重且已登记。"""
     prerequisite = content.prerequisite
     if prerequisite is None:
         return
-    if content.location_kinds:
-        _LOGGER.error("Location content %s declares prerequisite", content.content_id)
-        raise RegistrationError("CONTENT_PREREQUISITE_INVALID", f"{content.content_id} is a location content.")
+    if content.location_kinds and (
+        prerequisite.location_kinds or "location_kinds" in prerequisite.model_fields_set
+    ):
+        _LOGGER.error("Location content %s declares prerequisite.location_kinds", content.content_id)
+        raise RegistrationError(
+            "CONTENT_PREREQUISITE_INVALID",
+            f"{content.content_id} is a location content and cannot declare prerequisite.location_kinds.")
     if not prerequisite.city_ids and not prerequisite.location_kinds and prerequisite.opens is None:
         _LOGGER.error("Content %s declares empty prerequisite", content.content_id)
         raise RegistrationError(
@@ -301,7 +305,12 @@ def _check_prerequisite(content, kinds, cities: frozenset[str]) -> None:
 
 
 def _check_location_declarations(content, states: frozenset[str]) -> None:
-    """@brief 凭的状态与完成效果只属于地点内容；完成效果至少声明一个成员；凭的状态必须是登记的状态名。"""
+    """@brief 地点内容强制 pushable=false；凭的状态与完成效果只属于地点内容，完成效果非空且状态须已登记。"""
+    if content.location_kinds and content.pushable:
+        _LOGGER.error("Location content %s declares pushable=true", content.content_id)
+        raise RegistrationError(
+            "ENVIRONMENT_KIND_INVALID",
+            f"{content.content_id} is a location content and cannot declare pushable=true.")
     if content.app_ids and (content.consumes_state is not None or content.completion_effects is not None):
         raise RegistrationError("ENVIRONMENT_KIND_INVALID", f"{content.content_id} is an app content; "
                                 "consumes_state and completion_effects belong to location contents.")
@@ -315,7 +324,7 @@ def _check_location_declarations(content, states: frozenset[str]) -> None:
 
 
 def _check_series(series: dict, episodes: set, content) -> None:
-    """@brief 同系列各集容器绑定、凭的状态、记忆类别与 repeatable 须一致且集号唯一；app 系列允许分集独立前提。
+    """@brief 同系列各集容器绑定、凭的状态、记忆类别与 repeatable 须一致且集号唯一；app 与地点系列均允许分集独立前提。
 
     :param series: 系列名到首集（app_ids，location_kinds，凭的状态，记忆类别，repeatable）。
     :param episodes: 已登记的（系列名，集号）。
@@ -516,8 +525,6 @@ def _check_one_edge(number: int, edge, city_by_node: Mapping[str, str],
     if cross_city:
         if not edge.travel_method_ids:
             _reject_map_row("ENVIRONMENT_KIND_INVALID", number, "Intercity edges must declare travel_method_ids.")
-        if WALKING_TRAVEL_METHOD_ID in edge.travel_method_ids:
-            _reject_map_row("ENVIRONMENT_KIND_INVALID", number, "Intercity edges may not allow walking.")
     if edge.travel_method_ids is None:
         if edge.consumes_state is not None or edge.opens is not None:
             _reject_map_row("ENVIRONMENT_KIND_INVALID", number,

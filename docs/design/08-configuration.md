@@ -19,7 +19,7 @@ flowchart LR
 ```
 
 环境包根目录下允许的条目为严格闭集 `{"catalog", "personas", "config.toml"}`：根目录下存在旧式 `persona.toml` 或未知文件、或 `personas/` 下包含非 `.toml` 文件及子目录时均以 `ENVIRONMENT_STALE_FILE` 拒绝；出现符号链接时以 `ENVIRONMENT_IDENTITY_MISMATCH` 拒绝。
-`personas/*.toml` 的 `schema_version` 为严格整数 `4`，`config.toml` 的 `schema_version` 为严格整数 `5`；
+`personas/*.toml` 的 `schema_version` 为严格整数 `5`，`config.toml` 的 `schema_version` 为严格整数 `5`；
 写其他值的文件直接拒绝，没有读取旧格式的分支。所有声明文件都须采用 UTF-8 无 BOM、只用 LF。
 文件、编码、解析、类型、未知字段、范围与卡片文本超长的失败在创建世界和运行资产前拒绝。
 输入按原字节冻结 SHA-256（全员人物各自登记于 `persona_sha256s`），不规范化后计算。纯加载不请求生成模型、不创建资产。
@@ -34,7 +34,7 @@ flowchart LR
 
 | 字段 | 必填 | 规则 |
 | --- | --- | --- |
-| `schema_version` | 必填 | 严格整数 `4` |
+| `schema_version` | 必填 | 严格整数 `5` |
 | `agent_id`、`name` | 必填 | 全局唯一正严格整数身份与去除首尾空白后全局唯一的非空白姓名 |
 | `background_story` | 必填 | 非空文字；零点计划原样读它，引擎不从中抽取任何字段，不限最短长度 |
 | `health_habits`、`social_style` | 可省略 | 生活习惯与社交风格散文，零点计划原样读 |
@@ -48,7 +48,6 @@ flowchart LR
 | `leave_work_window`、`arrive_home_window` | 可省略 | 时段；不写表示没有固定的下班或到家时刻，与 `work_schedule` 写没写无关 |
 | `coping` | 必填 | 压力时做什么，1 到 60 个字符 |
 | `identity` | 必填 | 表：`age` 严格整数，不设范围；`occupation` 1 到 20 个字符，`living_arrangement` 1 到 30 个字符 |
-| `situation` | 必填 | 表：`busy_this_week`、`cares_about` 各 1 到 60 个字符 |
 | `relationships` | 必填 | 数组，0 到 4 项；每项 `name_or_appellation`、`role` 各 1 到 12 个字符，`intimacy` 严格整数 0 到 30，`channels` 是 1 到 3 项非空白文字 |
 | `habits` | 必填 | 数组，0 到 5 项；每项 `trigger` 1 到 30 个字符，`response` 1 到 40 个字符，`time_window` 是时段 |
 | `tastes` | 必填 | 表：`content_genres` 至多 6 项，`food_preferences` 至多 6 项，`media` 至多 4 项，每项是非空白文字；`repeat_fatigue`（重样厌倦度）与 `familiar_attachment`（熟店依恋度）必填，各取 `none`、`low`、`medium`、`high` 之一，没有缺省值。每一档对人物写成哪句话见[人物](06-agent.md)「人物身份与画像」，每一档的数值见[交换引擎](02-exchange-engine.md)「吃腻与吃顺口」 |
@@ -80,7 +79,7 @@ flowchart LR
 | 缺少必填字段 | `<字段> is required`，例如 `identity.age is required` |
 | 未知字段 | `<字段> is not a persona field` |
 | 时段不合格 | `<字段>: must be two finite hours with start < end`，习惯的时段写成 `habits.0.time_window` |
-| 其余类型或取值错误 | `<字段>: <英文说明>`；`schema_version = 3` 得到 `schema_version: Input should be 4`，`tastes.repeat_fatigue = "mid"` 得到 `tastes.repeat_fatigue: Input should be 'none', 'low', 'medium' or 'high'` |
+| 其余类型或取值错误 | `<字段>: <英文说明>`；`schema_version = 4` 得到 `schema_version: Input should be 5`，`tastes.repeat_fatigue = "mid"` 得到 `tastes.repeat_fatigue: Input should be 'none', 'low', 'medium' or 'high'` |
 | 初始能量超过系统上限 | `initial energy exceeds maximum energy` |
 | 卡片文本超过 600 汉字 | `persona card render exceeds budget: <汉字数> hanzi > 600 (input-side problem, not truncated)`，不带字段路径 |
 

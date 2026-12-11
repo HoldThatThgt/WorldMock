@@ -224,6 +224,7 @@ def test_manifest_reader_rejects_noncanonical_or_nonobject_document(directory, p
     ({"rules_version": 7}, "RULES_VERSION_MISMATCH"),
     ({"rules_version": 8}, "RULES_VERSION_MISMATCH"),
     ({"rules_version": 9}, "RULES_VERSION_MISMATCH"),
+    ({"rules_version": 10}, "RULES_VERSION_MISMATCH"),
     ({"files": ()}, "ENVIRONMENT_FILE_UNLISTED"),
 ])
 def test_manifest_validator_checks_version_and_complete_file_table(directory, change, code):
@@ -419,7 +420,7 @@ def test_manifest_checks_report_the_earliest_failing_step(directory, changes, co
         if "bad_shape" in changes:
             payload["format_version"] = 8
         if "old_rules" in changes:
-            payload["rules_version"] = 9
+            payload["rules_version"] = 10
 
     if "stale_entry" in changes:
         (directory / "notes.txt").write_bytes(b"")
@@ -592,8 +593,8 @@ def test_callback_rule_line_number_counts_the_state_rows_before_it(bare):
 
 
 KIND_INVALID = "ENVIRONMENT_KIND_INVALID"
-PREREQUISITE_REASON = ("A content prerequisite must belong to an app content and declare location kinds, "
-                       "opening hours, or both.")
+PREREQUISITE_REASON = ("A content prerequisite must declare at least one allowed condition, "
+                       "and location contents cannot declare prerequisite.location_kinds.")
 
 
 def set_prerequisite(directory, content_id, prerequisite, **fields):
@@ -621,7 +622,12 @@ def test_prerequisite_shape_errors_are_reported_on_their_content_line(directory,
 
 
 @pytest.mark.parametrize("content_id,prerequisite,code,detail", [
-    ("c-rest", {"location_kinds": ["home"]}, "CONTENT_PREREQUISITE_INVALID", "c-rest is a location content."),
+    ("c-rest", {"location_kinds": ["home"]}, "CONTENT_PREREQUISITE_INVALID",
+     "c-rest is a location content and cannot declare prerequisite.location_kinds."),
+    ("c-rest", {"location_kinds": []}, "CONTENT_PREREQUISITE_INVALID",
+     "c-rest is a location content and cannot declare prerequisite.location_kinds."),
+    ("c-rest", {}, "CONTENT_PREREQUISITE_INVALID",
+     "c-rest declares neither city_ids, location_kinds, nor opening hours."),
     ("c-article", {}, "CONTENT_PREREQUISITE_INVALID",
      "c-article declares neither city_ids, location_kinds, nor opening hours."),
     ("c-article", {"location_kinds": []}, "CONTENT_PREREQUISITE_INVALID",
@@ -640,7 +646,8 @@ def test_prerequisite_shape_errors_are_reported_on_their_content_line(directory,
      "Opening intervals must be sorted and disjoint."),
     ("c-article", {"opens": {"weekly": {"mon": [["9:00", "10:00"]]}}}, KIND_INVALID,
      "Time must use a valid HH:MM value."),
-], ids=["location-content", "empty-object", "empty-kinds-without-opens", "duplicate-kinds", "unsorted-kinds",
+], ids=["location-content-kinds", "location-content-empty-kinds", "location-content-empty",
+        "empty-object", "empty-kinds-without-opens", "duplicate-kinds", "unsorted-kinds",
         "dangling-kind", "second-kind-dangling", "weekday-name", "exception-not-a-date", "exception-not-canonical",
         "intervals-overlap", "time-not-hhmm"])
 def test_prerequisite_registration_failures_carry_their_code_and_detail(directory, content_id, prerequisite, code,
@@ -655,13 +662,15 @@ def test_prerequisite_registration_failures_carry_their_code_and_detail(director
 
 
 @pytest.mark.parametrize("content_id,prerequisite,code,detail", [
-    ("c-rest", {}, "CONTENT_PREREQUISITE_INVALID", "c-rest is a location content."),
-    ("c-rest", {"location_kinds": ["home", "home"]}, "CONTENT_PREREQUISITE_INVALID", "c-rest is a location content."),
+    ("c-rest", {}, "CONTENT_PREREQUISITE_INVALID",
+     "c-rest declares neither city_ids, location_kinds, nor opening hours."),
+    ("c-rest", {"location_kinds": ["home", "home"]}, "CONTENT_PREREQUISITE_INVALID",
+     "c-rest is a location content and cannot declare prerequisite.location_kinds."),
     ("c-article", {"location_kinds": ["school", "school"]}, "ENVIRONMENT_ID_DUPLICATE", None),
     ("c-article", {"location_kinds": ["school", "home"]}, KIND_INVALID, None),
     ("c-article", {"location_kinds": ["school"], "opens": {"weekly": {"monday": []}}}, "CONTENT_BINDING_DANGLING",
      "c-article prerequisite names school."),
-], ids=["location-content-before-neither", "location-content-before-duplicate", "duplicate-before-dangling",
+], ids=["location-content-empty", "location-content-before-duplicate", "duplicate-before-dangling",
         "unsorted-before-dangling", "dangling-before-opening-hours"])
 def test_prerequisite_checks_run_in_the_declared_order(directory, content_id, prerequisite, code, detail):
     """一个前提同时违反两条规则时报排在前面的那条：写在地点内容上、两项都没写、location_kinds 的重复与排序、

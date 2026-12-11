@@ -450,3 +450,92 @@ def test_sleep_guidance_follows_same_city_five_tier_priority_and_cross_city_fall
     )
     _, tier5 = act(engine_5, "tier5-cross-city", sleep(20))
     assert tier5.status == "rejected" and tier5.data["next_step"] == f"Go to {nearest_home.display_name}."
+
+
+def test_door_to_door_multihop_intercity_driving_and_walking_weather_and_method_guidance(engine_factory, tmp_path):
+    """@brief 连续路网允许跨城驾车与步行门到门多跳直达，按全路径含中间城最差天气冻结耗时，未许可城内方式给出可达方式指引。"""
+    seed = next(
+        s for s in range(2000)
+        if _weather_for(s, "test-city", "2026-01-05") == "sunny"
+        and _weather_for(s, "city-b", "2026-01-05") == "heavy_rain"
+        and _weather_for(s, "city-c", "2026-01-05") == "sunny"
+    )
+    root = _multicity_environment(copy_environment(tmp_path / "env"), ticket_initial=5)
+    map_rows = [
+        {"a": "b-shuttle-dest", "b": "hub-b", "length_m": 1500, "travel_method_ids": ["shuttle"]},
+        {"a": "hub-b", "b": "hub-c", "length_m": 4000, "travel_method_ids": ["driving", "hsr", "walking"]},
+        {"a": "hub-b", "b": "station-a", "length_m": 3000, "travel_method_ids": ["driving", "hsr", "walking"]},
+        {"a": "station-a", "b": "z-hub-d", "length_m": 80000, "travel_method_ids": ["hsr"]},
+    ]
+    write_catalog_rows(root, "map.jsonl", sorted(map_rows, key=lambda r: (r["a"], r["b"])))
+
+    engine_drive = engine_factory(environment_root=root, mutate=_start_at("家", seed=seed))
+    _, bus_refused = act(engine_drive, "bus-remote", travel("乙城小馆", "公共交通"))
+    assert bus_refused.status == "rejected" and bus_refused.error_code == "ACTIVITY_PRECONDITION_UNMET"
+    assert bus_refused.data["unmet"] == ["travel_method"]
+    assert bus_refused.data["next_step"] == "Travel using 步行 or 驾车."
+
+    _, drive = act(engine_drive, "drive-c", travel("丙城东站", "驾车"))
+    assert drive.status == "in_progress"
+    drive_act = engine_drive.context.state.activities[drive.activity_id]
+    assert drive_act.data["path"][0] == "home" and drive_act.data["path"][-1] == "hub-c"
+    assert "station-a" in drive_act.data["path"] and "hub-b" in drive_act.data["path"]
+    # 起终点均为晴天（1.0），中间途径 city-b 为大雨（0.7），冻结系数必须取全路径最小值 0.7。
+    assert drive_act.data["weather_factor"] == WEATHER_FACTORS["heavy_rain"]
+    finish_activity(engine_drive, drive, "arrived-c-drive")
+    assert engine_drive.context.state.agents[1].location_id == "hub-c"
+
+    engine_walk = engine_factory(environment_root=root, mutate=_start_at("家", seed=seed))
+    _, walk = act(engine_walk, "walk-c", travel("丙城东站", "步行"))
+    assert walk.status == "in_progress"
+    walk_act = engine_walk.context.state.activities[walk.activity_id]
+    assert walk_act.data["weather_factor"] == WEATHER_FACTORS["heavy_rain"]
+    finish_activity(engine_walk, walk, "arrived-c-walk")
+    assert engine_walk.context.state.agents[1].location_id == "hub-c"
+
+
+def test_multihop_gated_edges_check_each_opens_and_accumulate_consumes_state(engine_factory, tmp_path):
+    """@brief 多跳连续路网途经多条限定边时逐边检查 opens 窗口，按累计所需点数校验并在出发时逐边扣减 consumes_state。"""
+    from tests.life.conftest import purchase
+
+    root = _multicity_environment(copy_environment(tmp_path / "env"), ticket_initial=1, hotel_initial=2)
+    map_rows = [
+        {"a": "b-shuttle-dest", "b": "hub-b", "length_m": 1500, "travel_method_ids": ["shuttle"]},
+        {"a": "hub-b", "b": "hub-c", "consumes_state": "rail-ticket", "length_m": 10000,
+         "opens": _all_days([["10:00", "12:00"]]), "travel_method_ids": ["driving", "hsr"]},
+        {"a": "hub-b", "b": "station-a", "consumes_state": "rail-ticket", "length_m": 10000,
+         "opens": _all_days([["08:00", "18:00"]]), "travel_method_ids": ["driving", "hsr"]},
+        {"a": "station-a", "b": "z-hub-d", "length_m": 80000, "travel_method_ids": ["hsr"]},
+    ]
+    write_catalog_rows(root, "map.jsonl", sorted(map_rows, key=lambda r: (r["a"], r["b"])))
+    engine = engine_factory(environment_root=root, mutate=_start_at("家"))
+
+    # 08:00：首段甲城北站—乙城中心站已开放，次段乙城中心站—丙城东站未到 10:00，报次段 LOCATION_CLOSED。
+    _, closed = act(engine, "early-multihop", travel("丙城东站", "驾车"))
+    assert closed.status == "rejected" and closed.error_code == "LOCATION_CLOSED"
+    assert "乙城中心站 to 丙城东站" in closed.data["reason"]
+
+    # 10:00：两段均开放，但路径共需 2 点 rail-ticket 而人物仅有 1 点，工具层与受理均拒绝并提示补票商品。
+    ten_am = int(datetime.fromisoformat("2026-01-05T10:00:00+08:00").timestamp())
+    stage_moment(engine, ten_am, "home")
+    obs_short = observe_only(engine, "obs-short-ticket", (("location", "hub-c"),))
+    row_short = travel_rows(obs_short, "丙城东站")["驾车"]
+    assert row_short["available"] is False
+    assert row_short["reason"] == "驾车 to 丙城东站 is not available now; receiving 高铁次票 makes it available."
+
+    _, short_ref = act(engine, "short-ticket", travel("丙城东站", "驾车"))
+    assert short_ref.status == "rejected" and short_ref.error_code == "ACTIVITY_PRECONDITION_UNMET"
+    assert short_ref.data["reason"] == row_short["reason"]
+
+    # 补买 1 张高铁次票（1 -> 2）后出发，一次出发按途经两条限定边顺序扣减 2 -> 1 -> 0。
+    _, buy = act(engine, "buy-second-ticket", purchase("高铁次票"))
+    finish_activity(engine, buy, "second-ticket-ready")
+    assert engine.context.state.agents[1].callback_states["rail-ticket"] == 2
+
+    _, depart = act(engine, "depart-multihop", travel("丙城东站", "驾车"))
+    assert depart.status == "in_progress"
+    assert engine.context.state.agents[1].callback_states["rail-ticket"] == 0
+    consumes = [e for e in events(engine, "environment_event")
+                if e.data.get("type") == "consume_on_start" and e.data.get("state") == "rail-ticket"]
+    assert [(e.data["before"], e.data["after"], e.data["content_id"]) for e in consumes] == [
+        (2, 1, None), (1, 0, None)]

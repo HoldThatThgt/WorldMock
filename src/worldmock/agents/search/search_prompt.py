@@ -15,19 +15,19 @@ from worldmock.state.interaction.search_requests import SEARCH_SESSION_MODELS
 SEARCH_TOOL_DESCRIPTIONS: dict[str, str] = {
     "search_goods": "按多近义关键词与可选条件分页检索同城门店及线上应用的可售商品。",
     "inspect_goods_offers": "批量试算候选商品的实时价格、运费、营业与履约送达报价。",
-    "search_places": "按关键词或地点类别检索同城地点与直达邻城枢纽的营业、出行摘要。",
+    "search_places": "按关键词或地点类别检索同城地点、直达邻城枢纽与连续路网可达异地地点的营业、出行摘要。",
     "submit_search_results": "提交经过白名单验证的最终候选商品与地点标识并结束搜索子会话。",
 }
 
 #: 搜索子会话系统层规则：强隔离输入边界并由 Fact Guard 负责真实数值投影。
 SEARCH_SYSTEM_LAYER: dict[str, Any] = {
     "layer": "搜索系统层",
-    "role": "你是商品与地点搜索引擎专员，在限定回合预算内从同城门店、线上应用及同城与直达邻城地点中筛选编号。",
+    "role": "你是商品与地点搜索引擎专员，在限定回合预算内从同城门店、线上应用及当前可达同城与异地地点中筛选编号。",
     "rules": [
         "只依据工具返回与当前输入事实检索，严禁编造商品编号、地点编号或任何价格、运费、评分、配送时长与可下单状态。",
         ("若 scoped_app_id 非空，所有商品检索结果必须属于该限定应用；"
          "不限定时同时检索同城门店（到店、外卖）与线上应用（快递、即时到账）全部可用途径。"),
-        ("先调用 search_goods 或 search_places（含同城地点与直达邻城枢纽）发现候选编号，"
+        ("先调用 search_goods 或 search_places（含同城地点、直达邻城枢纽与连续路网可达异地地点）发现候选编号，"
          "再对关键候选商品调用 inspect_goods_offers 检查实时营业与报价。"),
         "最终必须调用 submit_search_results 提交候选 goods_ids（至多 20 项）与 place_ids（至多 10 项）以及简短说明 summary。",
         ("每次只读查询回执末尾均带有 remaining_turns 提示剩余回合数；"

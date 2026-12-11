@@ -38,7 +38,7 @@ flowchart LR
 | JSONL 结构 | 每行恰是一个完整 JSON 对象；禁止空行、纯空白行、跨行 JSON 或 `NaN`、`Infinity` |
 | 主键与引用数组 | 行与行按主键升序无重复；`app_ids`、`city_ids`、`location_kinds`、`store_kinds`、`travel_method_ids`、`reset_on_goods`、`gain_on_goods` 等数组按 ASCII 字符串升序无重复 |
 | 省略优于 `null` | 除了 `Location.branch_label`、`Content.series`、`SummarySource.url`、`SummarySource.notice` 四个明确允许 `null` 的字段外，不声明某项可选功能就直接省略该键（或按字段要求填布尔值或空数组）；写 `null` 会触发 `ENVIRONMENT_KIND_INVALID` |
-| 规则与格式版本 | `manifest.json` 的 `format_version` 写 `9`，`rules_version` 写 `10` |
+| 规则与格式版本 | `manifest.json` 的 `format_version` 写 `9`，`rules_version` 写 `11` |
 
 字段完整定义与加载校验顺序见[资源引擎](../design/03-resource-engine.md)。
 
@@ -142,7 +142,7 @@ WorldMock 不在环境包里保存 `map.json`；每次加载时，引擎按 `cit
 | `a` | 是 | 已登记的 `location_id`，按字符串比较严格小于 `b` | 无向边的较小端点 |
 | `b` | 是 | 已登记的 `location_id` | 无向边的较大端点 |
 | `length_m` | 是 | 大于等于 `1` 的严格整数 | 两地之间的直达米数，往返共用 |
-| `travel_method_ids` | 跨城边必填，同城边可选 | `travel_method_id` 或 `"walking"` 的升序去重数组；跨城边（端点 `city_id` 不同）必填非空且不得包含 `"walking"`；禁止写 `null` | 限制此声明边允许使用的直达出行方式；省略代表普通同城自由街区边 |
+| `travel_method_ids` | 跨城边必填，同城边可选 | `travel_method_id` 或 `"walking"` 的升序去重数组；跨城边（端点 `city_id` 不同）必填非空（允许包含 `"walking"`）；禁止写 `null` | 限制此声明边允许使用的出行方式（`city_wide: false` 仅作单边直达，`city_wide: true` 与步行可接入跨城连续路网）；省略代表普通同城自由街区边 |
 | `consumes_state` | 否（仅限写了 `travel_method_ids` 的边） | 非空白字符串，须是 `callbacks.jsonl` 已登记状态；普通自由边携带或写 `null` 报 `ENVIRONMENT_KIND_INVALID` | 在这条声明边受理出发时核验不小于 `1` 并扣减 `1` 点的票证状态 |
 | `opens` | 否（仅限写了 `travel_method_ids` 的边） | 对象 `{weekly, exceptions}`；普通自由边携带或写 `null` 报 `ENVIRONMENT_KIND_INVALID` | 限制允许在这条声明边受理出发的发车或登机检票时段 |
 
@@ -156,12 +156,12 @@ WorldMock 不在环境包里保存 `map.json`；每次加载时，引擎按 `cit
 设计地图与跨城连接有以下核心规律：
 
 - **声明长距离通勤边会劈出两簇同城地点**：如果只写了 `home` 到 `office` 距离 `12600` 米，而周边商铺、餐馆、咖啡店、驿站都没声明距离，同城随机边（最多 `2000` 米）会把该城拉成靠这条长边相连的两簇，导致“公司旁边的咖啡店”随机挂到“家那一侧”。因此，凡是要放在家附近或公司附近的同城地点（午餐店、咖啡店、便利店、驿站），都请在 `map.jsonl` 里各自写一行连到 `home` 或 `office`。
-- **直达距离不能比绕行总长更长，且不得抄近道绕过声明边**：同城自由声明边之间若经由其他同城自由声明边绕行的最短路严格短于它自己的 `length_m`，会报 `MAP_DISTANCE_CONTRADICTED`（等长不报错）。同时同城随机补边不会绕过任何声明边（包括带 `travel_method_ids` 的同城直达边）。带 `travel_method_ids` 的声明边在路由中只作两端点之间的单跳直达通道，不参与自由街区中途路径拼接。
+- **直达距离不能比绕行总长更长，且不得抄近道绕过声明边**：同城自由声明边之间若经由其他同城自由声明边绕行的最短路严格短于它自己的 `length_m`，会报 `MAP_DISTANCE_CONTRADICTED`（等长不报错）。同时同城随机补边不会绕过任何声明边（包括带 `travel_method_ids` 的同城直达边）。`city_wide: false` 干线方式只在显式列出它的单条声明边上直达通行；`walking` 与 `city_wide: true` 方式可在「全城自由边与允许该方式的声明边」组成的连续路网上多跳门到门通行（途经限定边会逐边核验 `opens` 并按累计点数核验/扣减 `consumes_state`）。
 - **双轨一日时限门禁（`MAP_ROUTE_TOO_LONG`）与全图连通（`MAP_DISCONNECTED`）**：
   - 同城街区时限：对每个至少有两个地点的城市内部自由图，取 `walking`（`1.2` 米/秒）与全部 `city_wide: true` 出行方式中最慢的速度乘雪天系数 `0.6`，城内最长最短路用时不得超过 `86400` 秒（只有步行时上限为 `62208` 米；若存在 `0.5` 米/秒且 `city_wide: true` 的方式则上限降为 `25920` 米）。
   - 跨城与受限干线时限：对每条显式声明了 `travel_method_ids` 的边，按该边允许方式中最慢的速度乘雪天系数 `0.6`，校验单边直达耗时不超过 `86400` 秒；因此京泰 `450` 公里高铁、京乌 `2500` 公里航线只要配置对应高速方式即可合法通过。
   - 全图仍须经跨城声明边连成一个整体连通图，存在孤立城市或孤立地点时报 `MAP_DISCONNECTED`。
-  - 跨城干线出行时取起终两城当日天气系数的较小值计算耗时，且在到达目的枢纽之前禁止 `conclude_activity` 提前结束。
+  - 跨城出行时取路径途经全部城市当日天气系数的最小值计算耗时，且在到达目的地点之前禁止 `conclude_activity` 提前结束。
 
 ### 配置出行方式与手机 app
 
@@ -177,7 +177,7 @@ WorldMock 不在环境包里保存 `map.json`；每次加载时，引擎按 `cit
 | `start_price_fen` | 是 | 大于等于 `0` 的整数分 | 起步价，与每公里价均写 `0` 表示免费 |
 | `price_per_km_fen` | 是 | 大于等于 `0` 的整数分 | 每公里费率，车费取起步价与按公里计价中的较大值 |
 | `exertion` | 是 | `idle`、`light`、`moderate`、`heavy` 之一 | 体力档位；`idle`、`light` 显示为`轻松`，`moderate`、`heavy` 与步行显示为`费力` |
-| `city_wide` | 否 | 严格布尔（缺省 `true`，写 `null` 或非布尔值报 `ENVIRONMENT_KIND_INVALID`） | 为 `true` 时开放给同城全部普通街区出行；为 `false`（如高铁、航班、长途大巴）时**仅限**用于 `map.jsonl` 显式列出它的声明边 |
+| `city_wide` | 否 | 严格布尔（缺省 `true`，写 `null` 或非布尔值报 `ENVIRONMENT_KIND_INVALID`） | 为 `true` 时开放给同城全部普通街区并可沿显式列出它的跨城声明边多跳连续出行；为 `false`（如高铁、航班、长途大巴）时**仅限**用于 `map.jsonl` 显式列出它的单跳声明边 |
 
 ```json
 {"exertion":"light","name":"公共交通","price_per_km_fen":0,"speed_meters_per_second":5,"start_price_fen":200,"travel_method_id":"bus"}
@@ -186,7 +186,7 @@ WorldMock 不在环境包里保存 `map.json`；每次加载时，引擎按 `cit
 {"exertion":"light","name":"打车","price_per_km_fen":300,"speed_meters_per_second":7,"start_price_fen":1400,"travel_method_id":"taxi"}
 ```
 
-核心常驻工具层只列出关键生活锚点（当前地点、住处、工作地点、本城驿站、跨城枢纽）、从当前地点存在跨城声明边直连的异地枢纽，以及本周期经 `lookup_targets` 载入的地点：同城已列目的地下展示 `步行`（如有）与允许的同城方式（`city_wide: true` 及直连边允许的方式），跨城枢纽下只展示该跨城声明边 `travel_method_ids` 允许的方式（同城其余地点可通过 `lookup_targets` 或 `search_world` 检索，或按全名直呼）。所有出行方式（含 `city_wide: false`）均沿用同一张天气系数表；余额不足、发车窗口外或缺少票证状态的声明边方式照样列出并标明此刻不可用。
+核心常驻工具层只列出关键生活锚点（当前地点、住处、工作地点、本城驿站、跨城枢纽）、从当前地点存在跨城声明边直连的异地枢纽，以及本周期经 `lookup_targets` 载入的地点：每个已列目的地下展示所有经 `shortest_route` 可达的方式（`步行`在前，其余按 `travel_method_id` 升序；含同城方式、直连干线方式以及连续路网多跳可达的自驾/步行等）。其余同城与经连续路网多跳可达的异地地点可通过 `lookup_targets`、`search_world` 或 `ask_assistant` 检索，或按全名直呼。所有出行方式（含 `city_wide: false`）均沿用同一张天气系数表；余额不足、途经声明边发车窗口外或累计票证状态不足的方式照样列出并标明此刻不可用。
 
 #### `app-catalog.jsonl`：内容 app、功能 app 与个人助手 app 分工明确
 
@@ -323,10 +323,10 @@ flowchart LR
 
 写内容前提与系列分集规则时请留意以下要点：
 
-- **`city_ids`、`location_kinds` 与 `opens` 至少写一项**：`city_ids` 写已登记城市的 `city_id` 升序去重数组（写未知城市报 `CONTENT_BINDING_DANGLING`），`location_kinds` 写地点的 `kind`（升序去重），`opens` 与地点行写法一致；这三项皆省略或为空会报 `CONTENT_PREREQUISITE_INVALID`，没有前提请直接省略 `prerequisite`（写成 `null` 报 `ENVIRONMENT_KIND_INVALID`）。地点内容不能写 `prerequisite`。
+- **`city_ids`、`location_kinds` 与 `opens` 至少写一项**：`city_ids` 写已登记城市的 `city_id` 升序去重数组（写未知城市报 `CONTENT_BINDING_DANGLING`），`location_kinds` 仅限 app 内容写地点的 `kind`（升序去重；地点内容不得重复写 `prerequisite.location_kinds` 且强制 `pushable: false`），`opens` 与地点行写法一致；这三项皆省略或为空会报 `CONTENT_PREREQUISITE_INVALID`，没有前提请直接省略 `prerequisite`（写成 `null` 报 `ENVIRONMENT_KIND_INVALID`）。地点内容可借 `prerequisite.opens` 声明晨练、夜跑等独立合法时段（时段外工具层保留动作行并标为不可用、附开放时段说明），也可配 `prerequisite.city_ids` 限定适用城市（异城同类型场馆隐藏该单元）。
 - **只卡开始那一秒，与次序无关**：判定先看 `city_ids`，再看 `location_kinds`（`city_ids` 与 `location_kinds` 任一不满足均记为地点未满足，且拒绝分句筛选同时满足这两项条件的地点，停留城市已知时优先列当前城市匹配地点），最后看 `opens`。一旦成功打开，哪怕随后离开目标城市或跨出时段，正在放的这一条照常做完，暂停后恢复也不复核。
 - **区分上班卡与下班卡**：引擎不解析标题含义；若想在记录里分开上班卡和下班卡，登记两条不同的 `content_id`，各写早间和晚间的 `opens`。
-- **应用系列允许分集独立前提（全集定代表、按代表验前提）**：绑定到 `app_ids` 的同一系列各集可以各自写不同的 `prerequisite`（例如上面微信系列中《行前约定》无前提在出发前读完，《抵达泰安汇合》用 `city_ids: ["taian"]` 和 `opens` 锁到抵达泰安且次日才解锁），但同系列各集的容器、`repeatable` 与 `memory_category` 必须一致。当《行前约定》已读完而待播代表集《抵达泰安汇合》尚未满足前提时，整部系列安全挂起等待解锁，既不会跳过《抵达泰安汇合》，也不会回放已读的《行前约定》；且单集放完按集号接下一集时，同样会校验下一集此刻满足前提与 `repeatable` 约束。
+- **系列允许分集独立前提（全集定代表、按代表验前提）**：绑定到 `app_ids` 或 `location_kinds` 的同一系列各集均可以各自写不同的 `prerequisite`（例如上面微信系列中《行前约定》无前提在出发前读完，《抵达泰安汇合》用 `city_ids: ["taian"]` 和 `opens` 锁到抵达泰安且次日才解锁），但同系列各集的容器、`repeatable`、`consumes_state` 与 `memory_category` 必须一致。当《行前约定》已读完而待播代表集《抵达泰安汇合》尚未满足前提时，整部系列安全挂起等待解锁，既不会跳过《抵达泰安汇合》，也不会回放已读的《行前约定》；且单集放完按集号接下一集时，同样会校验下一集此刻满足前提与 `repeatable` 约束。
 - **一次性消费（`repeatable: false`）与读完状态**：`repeatable: false` 的内容或系列完整读完一轮后即耗尽下线；若一个 app 内的全部单元均已耗尽，工具层该 app 的 `state` 显示「无未读内容」，此时打开会以 `CONTENT_PREREQUISITE_UNMET` 拒绝（`All content in <app 名称> has already been finished.`）。
 - **既卖东西又有内容的 app**：若未配可随时查看的常规内容，全部剩余未耗尽单元的待播代表集此刻都不满足前提时，该 app 无法打开（拒收理由会列明要求去的地点显示名，以及当天可用时段或未来七天里下一次可用的日期时段，如 `next available Mon 10-19 08:00–10:00, 17:00–20:00`）。它卖的商品仍能正常通过 `search_world` 搜索和下单。
 
@@ -474,7 +474,7 @@ flowchart LR
     {"path": "travel-method.jsonl", "sha256": "ef3ed0fd547b63c2a668f04a513dd8c4c734266384aca3063413e05e49ce397c", "size_bytes": 415}
   ],
   "format_version": 9,
-  "rules_version": 10
+  "rules_version": 11
 }
 ```
 
@@ -496,12 +496,12 @@ worldmock validate --environment D:/datasets/my-world
 
 | 报错或警告码 | 说明哪里出了问题 | 怎么改 |
 | --- | --- | --- |
-| `RULES_VERSION_MISMATCH` | 清单的 `rules_version` 不是 `10` | 把 `manifest.json` 的 `rules_version` 改成 `10`（`format_version` 写 `9`），按当前格式修正目录并刷新清单 |
+| `RULES_VERSION_MISMATCH` | 清单的 `rules_version` 不是 `11` | 把 `manifest.json` 的 `rules_version` 改成 `11`（`format_version` 写 `9`），按当前格式修正目录并刷新清单 |
 | `ENVIRONMENT_STALE_FILE` | 环境根目录（如残留旧式 `persona.toml`）、`personas/` 子目录或 `catalog/` 里出现了约定以外的文件、目录或链接 | 删除详情路径里指出的多余文件、`persona.toml` 或非 `.toml` 杂项 |
 | `ENVIRONMENT_FILE_UNLISTED` | `manifest.json` 漏记了必需文件，或目录里多放了可选文件却没进清单 | 运行 `refresh_manifest_identity` 重新写入清单文件表 |
 | `ENVIRONMENT_IDENTITY_MISMATCH` | 实际文件字节大小或 SHA-256 与清单不一致，或存在符号链接 | 确认没有链接后重新运行 `refresh_manifest_identity` |
 | `ENVIRONMENT_LINE_INVALID` | 某个 JSONL 的某行不是恰一个 JSON 对象（如空行、非法 UTF-8、`NaN`） | 按详情给的文件名和行号去掉多余空行并修成合法单行 JSON |
-| `ENVIRONMENT_KIND_INVALID` | 换行带 CR、未知字段（如 `browse_duration_seconds`）、数组或行未排序、可选字段误写 `null`、缺失或空白 `city_id`、`sleep_consumes_state` 用在不可睡或 `is_home: true` 地点、非布尔 `city_wide`/`instant`/`repeatable`、店铺商品写 `instant`、跨城边缺 `travel_method_ids` 或含 `walking`、自由边带 `consumes_state`/`opens`、`gain_on_goods` 与 `reset_on_goods` 重叠、非法的 `opens` 时段或无效枚举值 | 转成 LF 换行，补齐必填 `city_id`、按规则删改不合法字段或数组排序，去掉重叠商品，或直接省略可选字段 |
+| `ENVIRONMENT_KIND_INVALID` | 换行带 CR、未知字段（如 `browse_duration_seconds`）、数组或行未排序、可选字段误写 `null`、缺失或空白 `city_id`、`sleep_consumes_state` 用在不可睡或 `is_home: true` 地点、非布尔 `city_wide`/`instant`/`repeatable`、店铺商品写 `instant`、地点内容写 `pushable: true`、跨城边缺 `travel_method_ids`、自由边带 `consumes_state`/`opens`、`gain_on_goods` 与 `reset_on_goods` 重叠、非法的 `opens` 时段或无效枚举值 | 转成 LF 换行，补齐必填 `city_id`、按规则删改不合法字段或数组排序，把地点内容 `pushable` 设为 `false`，去掉重叠商品，或直接省略可选字段 |
 | `ENVIRONMENT_NUMBER_INVALID` | 数值类型不对或越界（如时长低于 `60` 秒、价格或长度不合法、状态初值大于上限） | 按详情里指出的字段调整为合法整数或正数 |
 | `ENVIRONMENT_ID_DUPLICATE` | 身份、显示名、出行方式名、或同 `location_kind` 下地点内容单元名重复 | 按详情给的两行行号改掉重复的身份或名字（同名店补上不同的 `branch_label`） |
 | `ENVIRONMENT_REF_UNKNOWN` | 引用了未登记的 `app_id`、`location_id`、`goods_id`（含 `gain_on_goods`）、`travel_method_id`（含边 `travel_method_ids`）、`state`（含 `sleep_consumes_state` 与边 `consumes_state`）或人设地点显示名 | 核对目标对象是否在对应文件登记并拼写完全一致 |
@@ -511,7 +511,7 @@ worldmock validate --environment D:/datasets/my-world
 | `APP_NAME_COLLIDES_LOCATION` | 某个 app 的 `name` 与某个地点的显示名重名 | 修改 app 或地点的显示名使其区分开 |
 | `GOODS_BINDING_MISSING` / `GOODS_BINDING_SIDE_EXCLUSIVE` / `GOODS_BINDING_DANGLING` | 商品容器缺失、同时绑定地点与 app，或 `store_kinds` 指向不存在的地点类型 | 只保留 `store_kinds` 或 `app_ids` 其中一侧非空，并确保类型有实际地点 |
 | `CONTENT_CONTAINER_MISSING` / `CONTENT_CONTAINER_SIDE_EXCLUSIVE` / `CONTENT_BINDING_DANGLING` | 内容容器缺失、同时绑定地点与 app，或顶层 `location_kinds`、前提 `location_kinds` / `city_ids` 指向不存在的地点类型或未登记城市 | 只保留 `location_kinds` 或 `app_ids` 其中一侧非空，并核对地点 `kind` 与 `city_id` 拼写 |
-| `CONTENT_PREREQUISITE_INVALID` / `CONTENT_SERIES_INVALID` / `CONTENT_SUMMARY_TOO_LONG` / `CONTENT_SOURCE_URL_MISSING` | 地点内容误写 `prerequisite` 或 `city_ids`/`location_kinds`/`opens` 全空、同系列各集容器/集号/`repeatable`/`consumes_state`/`memory_category` 不符合要求、摘要超 `200` 字或 `real` 来源缺 `url` | 删掉地点内容上的前提，对齐同系列容器/`repeatable`/`consumes_state`/`memory_category`（app 系列允许每集独立 `prerequisite`），缩短摘要或补齐 `url` |
+| `CONTENT_PREREQUISITE_INVALID` / `CONTENT_SERIES_INVALID` / `CONTENT_SUMMARY_TOO_LONG` / `CONTENT_SOURCE_URL_MISSING` | 地点内容重复写 `prerequisite.location_kinds` 或前提 `city_ids`/`location_kinds`/`opens` 全空、同系列各集容器/集号/`repeatable`/`consumes_state`/`memory_category` 不符合要求、摘要超 `200` 字或 `real` 来源缺 `url` | 去掉地点内容前提里的 `location_kinds`（仅保留 `opens` 或 `city_ids`），对齐同系列容器/`repeatable`/`consumes_state`/`memory_category`（系列允许每集独立 `prerequisite`），缩短摘要或补齐 `url` |
 | `CALLBACK_STATE_UNREGISTERED` / `CALLBACK_FOOTPRINT_EMPTY` / `CALLBACK_NOTIFY_MISMATCH` | 回调引用了未登记状态、足迹链步骤或 app 池为空，或 `notify` 与效果类型不配对 | 状态行放前部先声明，足迹池非空升序，并让 `StateReminder` 配 `state_delta`、`VisibleHint` 配 `footprint_chain` |
 | `MAP_DISTANCE_CONTRADICTED` / `MAP_ROUTE_TOO_LONG` / `MAP_DISCONNECTED` | 某条直达边长于绕行总长、同城自由图或跨城受限边在雪天单程超过一天，或跨城声明边未将全部城市连成连通全图 | 缩短矛盾边长或调整绕行边、缩小同城过长距离、为跨城边配齐高速方式，并在 `map.jsonl` 补齐跨城连通边 |
 | `WEATHER_COVERAGE_INVALID` / `WEATHER_TEMPERATURE_CONFLICT` | 非空 `weather.jsonl` 未覆盖全部城市、存在日期断档、未包含运行活跃日前后各扩一天，或降雪日 `min_temp_c > 2.0 ℃` | 补齐全城同一连续区间且覆盖扩窗日期的气象记录，并修正物理矛盾的雪天低温，或整表删去改走合成模式 |
