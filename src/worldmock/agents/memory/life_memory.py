@@ -16,7 +16,7 @@ from worldmock.state.model.memory import valid_subjective_snapshot
 #: 记忆更新快照的四个基本字段（与 SUBJECTIVE_SNAPSHOT_FIELDS 同一组，按快照的写出次序）。
 _SNAPSHOT_FIELDS = ("id", "type", "text", "epistemic_status")
 #: 整份 MEMORY.md 视图的字数上限（Python len）。
-_VIEW_CHARACTER_BUDGET = 4000
+_VIEW_CHARACTER_BUDGET = 6000
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,7 +57,7 @@ def save_step(store: WorldMockMemoryStore, step: MemoryStep) -> MemoryStepOutcom
 def render_memory_view(identity: str, facts: Sequence[Mapping[str, Any]]) -> str:
     """@brief 用固定三个区段装配工作区视图：身份与人物自述都在引用块里，自述段恒为「暂无人物自述。」；纯函数，不碰文件。
 
-    整份视图超过 4000 字时先写错误日志再拒绝，不截断已核验经历。
+    整份视图超过 6000 字时先写错误日志再拒绝，不截断已核验经历。
     """
     factual = "\n".join(_fact_line(item) for item in facts) or "- 暂无已核验经历。"
     view = ("# Memory\n\n## 身份\n" + _quote(identity) + "\n\n## 已核验经历\n" + factual

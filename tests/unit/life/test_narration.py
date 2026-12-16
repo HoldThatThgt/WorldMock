@@ -149,7 +149,7 @@ class TestRenderLayerJson:
 
 
 class TestHanziCounter:
-    """统一汉字计数口径（统一静态 Role 的 800 汉字上限所用）。"""
+    """统一汉字计数口径（统一静态 Role 的 2000 汉字上限所用）。"""
 
     def test_non_hanzi_counts_zero(self) -> None:
         """标点、数字、拉丁字母不计入汉字。"""
@@ -158,7 +158,7 @@ class TestHanziCounter:
     def test_hanzi_counted(self) -> None:
         """只计 CJK 基本区汉字，并与 role.py 共享同一计数函数与预算异常类。"""
         assert count_hanzi("三个汉字a1，") == 4
-        assert PERSONA_ROLE_HANZI_BUDGET == 800
+        assert PERSONA_ROLE_HANZI_BUDGET == 2000
         assert not hasattr(narration, "PERSONA_CARD_HANZI_BUDGET")
         assert count_hanzi is persona_role.count_hanzi
         assert RenderBudgetExceededError is persona_role.RenderBudgetExceededError

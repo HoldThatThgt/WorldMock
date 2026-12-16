@@ -38,7 +38,7 @@ flowchart LR
 | JSONL 结构 | 每行恰是一个完整 JSON 对象；禁止空行、纯空白行、跨行 JSON 或 `NaN`、`Infinity` |
 | 主键与引用数组 | 行与行按主键升序无重复；`app_ids`、`city_ids`、`location_kinds`、`store_kinds`、`travel_method_ids`、`reset_on_goods`、`gain_on_goods` 等数组按 ASCII 字符串升序无重复 |
 | 省略优于 `null` | 除了 `Location.branch_label`、`Content.series`、`SummarySource.url`、`SummarySource.notice` 四个明确允许 `null` 的字段外，不声明某项可选功能就直接省略该键（或按字段要求填布尔值或空数组）；写 `null` 会触发 `ENVIRONMENT_KIND_INVALID` |
-| 规则与格式版本 | `manifest.json` 的 `format_version` 写 `9`，`rules_version` 写 `12` |
+| 规则与格式版本 | `manifest.json` 的 `format_version` 写 `9`，`rules_version` 写 `13` |
 
 字段完整定义与加载校验顺序见[资源引擎](../design/03-resource-engine.md)。
 
@@ -476,7 +476,7 @@ flowchart LR
     {"path": "travel-method.jsonl", "sha256": "ef3ed0fd547b63c2a668f04a513dd8c4c734266384aca3063413e05e49ce397c", "size_bytes": 415}
   ],
   "format_version": 9,
-  "rules_version": 12
+  "rules_version": 13
 }
 ```
 
@@ -498,7 +498,7 @@ worldmock validate --environment D:/datasets/my-world
 
 | 报错或警告码 | 说明哪里出了问题 | 怎么改 |
 | --- | --- | --- |
-| `RULES_VERSION_MISMATCH` | 清单的 `rules_version` 不是 `12` | 把 `manifest.json` 的 `rules_version` 改成 `12`（`format_version` 写 `9`），按当前格式修正目录并刷新清单 |
+| `RULES_VERSION_MISMATCH` | 清单的 `rules_version` 不是 `13` | 把 `manifest.json` 的 `rules_version` 改成 `13`（`format_version` 写 `9`），按当前格式修正目录并刷新清单 |
 | `ENVIRONMENT_STALE_FILE` | 环境根目录（如残留旧式 `persona.toml`）、`personas/` 子目录或 `catalog/` 里出现了约定以外的文件、目录或链接 | 删除详情路径里指出的多余文件、`persona.toml` 或非 `.toml` 杂项 |
 | `ENVIRONMENT_FILE_UNLISTED` | `manifest.json` 漏记了必需文件，或目录里多放了可选文件却没进清单 | 运行 `refresh_manifest_identity` 重新写入清单文件表 |
 | `ENVIRONMENT_IDENTITY_MISMATCH` | 实际文件字节大小或 SHA-256 与清单不一致，或存在符号链接 | 确认没有链接后重新运行 `refresh_manifest_identity` |
@@ -529,10 +529,10 @@ worldmock validate --environment D:/datasets/my-world
 | --- | --- | --- |
 | 外卖报价计入天气总延长的一半，实际送达计入全部延长，最早在付款时送达 | 商铺到公司的路程为 4.2 公里时，晴天中午 12:00 下单预计 12:24 到。大雨时下单预计 12:27 到，按时付款则在 12:30 送达。可在 `map.jsonl` 中声明实际距离 | [交换引擎](../design/02-exchange-engine.md)「收货与费用」、[模拟引擎](../design/04-simulation-engine.md)「购买、付款与收货」 |
 | 「订单已发货」通知在付款之后、送达之前发出，时刻取付款到送达这段时间的十分之一处 | 只针对外卖与快递；到店与即时电子商品（`instant: true`）没有发货与送达通知。付款后 `22` 分钟送达的一单，付款后 `2` 分 `12` 秒就显示已发货 | [模拟引擎](../design/04-simulation-engine.md)「购买、付款与收货」的通知表 |
-| 人物购买时可以在 `prefer` 里写想用的 app。当前所在城市营业、卖这件商品的店里有登记了这个 app 的，就在这些店里选一家、经它下单，可以因此换到更远的同城店；没有时照原规则在当前城市选店，下单 app 按店铺和当地日期抽取。只在 app 里卖的线上商品（快递与即时电子商品），`prefer` 在商品登记的 app 之内就用它，否则按商品和当地日期抽取 | 人设里写「用美团外卖点午餐」时，要让本城卖午餐的店在 `app_ids` 里登记美团外卖，否则订单会落到这家店登记的别的 app 上；票务与酒店房晚标 `instant: true` 后在任意城市下单均可付款即收货。人设里 app 名的写法见[编写 personas/*.toml](personas.md)「偏好、关系与口味」 | [模拟引擎](../design/04-simulation-engine.md)「购买、付款与收货」；[配置](../design/08-configuration.md)「唯一种子与随机键」 |
+| 人物购买时可以在 `prefer` 里写想用的 app。当前所在城市营业、卖这件商品的店里有登记了这个 app 的，就在这些店里选一家、经它下单，可以因此换到更远的同城店；没有时照原规则在当前城市选店，下单 app 按店铺和当地日期抽取。只在 app 里卖的线上商品（快递与即时电子商品），`prefer` 在商品登记的 app 之内就用它，否则按商品和当地日期抽取 | 人设里写「用美团外卖点午餐」时，要让本城卖午餐的店在 `app_ids` 里登记美团外卖，否则订单会落到这家店登记的别的 app 上；票务与酒店房晚标 `instant: true` 后在任意城市下单均可付款即收货。人设里 app 名的写法见[编写 personas/*.toml](personas.md)「人设与世界目录对齐」 | [模拟引擎](../design/04-simulation-engine.md)「购买、付款与收货」；[配置](../design/08-configuration.md)「唯一种子与随机键」 |
 | 人停在卖这件商品的地点时一律到店购买，不看 `prefer`；这个地点已打烊时这次购买被拒，不会改成外卖 | 这时手机上没有下单 app，至多最后 `10` 到 `20` 秒是支付 app；抽到直付时一个 app 都没有 | [模拟引擎](../design/04-simulation-engine.md)「购买、付款与收货」 |
 | 出发时没有别的 app 在用、也没有正在下的单或咨询中的个人助手，导航就从出发那一秒起在前台，不会晚于出发才打开；路上用别的 app、线上购买或调用 `ask_assistant` 咨询个人助手时让出，那项活动停下后有一半机会回到前台。带着正在用的 app、正在下的单或正在咨询的个人助手出发时（与出发同一次回复里开始的也算），导航要等它停下才可能出现。到达那一秒导航关闭 | 「出门五分钟后才打开导航」这类行为数据集安排不出来。出行方式没有绑定任何导航 app 时，这一趟没有导航记录 | [模拟引擎](../design/04-simulation-engine.md)「出行、内容与搜索」 |
-| 没有登记任何内容的内容 app 不能单独打开，只在下单和通过 `search_world` 搜索时出现；`role: "assistant"` 的个人助手 app 没有预置内容，只在人物调用 `ask_assistant` 咨询时打开 | 纯下单 app 在手机上只有下单的那几分钟和搜索的 `3` 到 `7` 分钟（`180` 至 `420` 秒）；个人助手 app 每次咨询按真实执行区间产生 `1` 到 `4` 分钟（`60` 至 `240` 秒）的 `app_use` 前台记录，并按应用跨唤醒与跨零点保留最近 `12` 轮对话历史。人设里的写法见[编写 personas/*.toml](personas.md)「偏好、关系与口味」 | [资源引擎](../design/03-resource-engine.md)「app、内容与候选呈现」；[模拟引擎](../design/04-simulation-engine.md#simulation-engine-个人助手) |
+| 没有登记任何内容的内容 app 不能单独打开，只在下单和通过 `search_world` 搜索时出现；`role: "assistant"` 的个人助手 app 没有预置内容，只在人物调用 `ask_assistant` 咨询时打开 | 纯下单 app 在手机上只有下单的那几分钟和搜索的 `3` 到 `7` 分钟（`180` 至 `420` 秒）；个人助手 app 每次咨询按真实执行区间产生 `1` 到 `4` 分钟（`60` 至 `240` 秒）的 `app_use` 前台记录，并按应用跨唤醒与跨零点保留最近 `12` 轮对话历史。人设里的写法见[编写 personas/*.toml](personas.md)「人设与世界目录对齐」 | [资源引擎](../design/03-resource-engine.md)「app、内容与候选呈现」；[模拟引擎](../design/04-simulation-engine.md#simulation-engine-个人助手) |
 | 用内容 app 时由按需内容过滤决定首条与顺播队列：命中未结推送且 `detail` 为 `null` 时零调用直通播放单条；带 `detail` 意图打开时返回匹配单条（`mode = "single"`，`autoplay_enabled = false`，`approved_queue = ()`），播完即停；随便浏览（`detail` 为 `null`）时可返回单条 `single`（不顺播）或 `browse`（`selected_ids` 含 `1` 至 `5` 条，首条即刻播放、其余 `0` 至 `4` 条写入 `approved_queue` 且 `autoplay_enabled = true`），播完队列或被人物结束即停，播放中途零额外模型调用 | 时间线上目的性打开是一条即停的短操作，休闲浏览按单条或已审短队列顺播（每条照自己时长，不再无限连播未到期内容）；打卡、删动态、查日历等功能性交互标为 `pushable: false` 即可避免占用到期推送名额 | [模拟引擎](../design/04-simulation-engine.md)「出行、内容与搜索」 |
 | 用 `app_ids` 绑定的内容，`title` 要写成这个 app 里会出现的一条内容的标题。引擎不检查标题 | 时间线上这一行写成 app 名加书名号里的标题，例如「使用哔哩哔哩《散步装备准备》」。标题写成一个动作，读的人会以为人物在做这件事；推送的标题和简介同理 | [记录引擎](../design/05-recording-engine.md)「显示写法与检查工具」 |
 | 食品和零食在收到的那一刻吃掉，饮料和商品在收到的那一刻用掉，没有库存 | 「买明天的食材」不能靠库存表达：食材写成食品或零食，一送到就被当成一顿吃掉。想让人物在家吃一顿不花钱的饭，用上文写了 `completion_effects.food` 的地点内容；想让做饭要先买食材，用上文的 `consumes_state`，食材的类别写 `goods` | [交换引擎](../design/02-exchange-engine.md)「收货与费用」 |

@@ -25,7 +25,7 @@ flowchart LR
 | [资源引擎](design/03-resource-engine.md) | 环境目录、对象绑定、登记错误、地图与发布身份 |
 | [模拟引擎](design/04-simulation-engine.md) | 工具接口、沙盒与屏障提交、共享时钟、活动、按需内容过滤（`Recall-K` / `ContentFilterRunner` / `approved_queue`）、搜索、个人助手、交易、计划与事务 |
 | [记录引擎](design/05-recording-engine.md) | 事件、素材、事务、检查点、认证导出与运行查看器 |
-| [人物](design/06-agent.md) | 统一静态 `Role`（`800` 汉字预算）、记忆（含「既往事实」）、七层提示、日会话连续上下文、原生工具动态显隐（11/12 个）、个人助手子会话、按需内容过滤运行器、核心常驻工具层、日内 Compaction 与 Fact Guard |
+| [人物](design/06-agent.md) | 统一静态 `Role`（`2000` 汉字预算）、记忆（含「既往事实」）、七层提示、日会话连续上下文、原生工具动态显隐（11/12 个）、个人助手子会话、按需内容过滤运行器、核心常驻工具层、日内 Compaction 与 Fact Guard |
 | [行为评估](design/07-evaluation.md) | 保留行为与工作统计、工具归属和缺失说明 |
 | [配置](design/08-configuration.md) | 多人物三维声明与起点快照、工作安排、运行配置、多维模型路由（含 `content_filter` 与可选 `world_context`）、模型身份与加载检查 |
 | [状态与序列化](design/09-io-formats.md) | 世界与人物状态、日会话状态、个人助手会话历史、无栈挂起载荷、严格字段和编码规则 |

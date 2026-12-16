@@ -494,8 +494,8 @@ def test_relationship_and_prior_facts_counts_are_capped(environment):
         "initial_state.prior_facts: Tuple should have at most 12 items after validation, not 13")
 
 
-def test_role_over_800_hanzi_is_rejected_at_load(environment):
-    """统一静态 Role 的总预算为 800 汉字：正好 800 汉字可以加载，801 汉字在加载和纯校验时以 PERSONA_INVALID 拒绝。"""
+def test_role_over_2000_hanzi_is_rejected_at_load(environment):
+    """统一静态 Role 的总预算为 2000 汉字：正好 2000 汉字可以加载，2001 汉字在加载和纯校验时以 PERSONA_INVALID 拒绝。"""
     base = parse_persona_file(environment / "personas" / "persona_1.toml")[0]
     spare = PERSONA_ROLE_HANZI_BUDGET - role_hanzi_count(compile_persona_role(base))
     assert spare > 0

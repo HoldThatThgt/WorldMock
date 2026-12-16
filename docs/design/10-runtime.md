@@ -194,7 +194,7 @@ runner 在运行的事件循环里、驱动心跳之内，从运行清单冻结�
 环境验证、导出和状态查询使用原有公开入口；独立行为分析由仓库工具读取事实。
 命令是 `validate`、`run`、`resume`、`replay`、`status`、`export`，没有 `profile` 子命令：
 统一静态 `Role` 编译是纯确定性计算，`worldmock validate` 按 `agent_id` 升序检查 `personas/*.toml` 中每份人物表的全部字段，
-也检查各自编译出的 `Role` 不超过 `800` 汉字（以及 `[physiology].constitution` 钟点禁令），见[人物](06-agent.md)；通过 `validate` 的人设表不会在 `run` 编译 `Role` 时被拒绝。
+也检查各自编译出的 `Role` 不超过 `2000` 汉字（以及 `[physiology].constitution` 钟点禁令），见[人物](06-agent.md)；通过 `validate` 的人设表不会在 `run` 编译 `Role` 时被拒绝。
 失败记录英文诊断，实际存在的输出目录才写失败状态；输入拒绝不能留下假的运行资产或成功回执。
 
 ## 原生模型与工具

@@ -28,7 +28,7 @@ flowchart LR
 
 | 文件 | 是否必需 | 登记内容 | 不存在时 |
 | --- | --- | --- | --- |
-| `manifest.json` | 必需 | `format_version: 9`、环境身份和版本、`rules_version: 12`、每个存在的目录 JSONL 的路径、摘要和字节数，以及 `catalog_content_sha256` | 加载失败 |
+| `manifest.json` | 必需 | `format_version: 9`、环境身份和版本、`rules_version: 13`、每个存在的目录 JSONL 的路径、摘要和字节数，以及 `catalog_content_sha256` | 加载失败 |
 | `app-catalog.jsonl` | 必需 | app 身份、名称、角色（`content`、`function`、`assistant`），以及功能 app 的购买绑定与出行方式绑定，可选的记忆类别覆盖 `memory_category` | 加载失败 |
 | `location.jsonl` | 必需 | 全部实际地点、所属城市 `city_id`、显示名、自由类型、内容 app、住宿（含可选 `sleep_consumes_state`）和驿站资格、营业安排、实际售卖商品的商铺评分 | 加载失败 |
 | `merchant-catalog.jsonl` | 必需 | 商品身份、名称、四类商品、固定价格、地点类型或内容 app 绑定，线上商品可选的即时电子履约标记 `instant`，以及可选商品说明 `summary` | 加载失败 |
@@ -38,7 +38,7 @@ flowchart LR
 | `travel-method.jsonl` | 可选 | 数据集定义的出行方式与可选的同城通用标记 `city_wide` | 只有引擎自带的步行 |
 | `weather.jsonl` | 可选 | 分城逐日天气条件与摄氏日极值（`city_id`、`local_date`、`condition`、`min_temp_c`、`max_temp_c`）；整表全有或全无 | 由 `Catalog` 按季节曲线、分城常驻温差与温度门控确定性合成 |
 
-规则版本 `RULES_VERSION` 是 `12`（定义于 `exchange_engine/definitions/constants.py`），目录格式 `format_version` 是 `9`；这两个号只在本节维护，直接拒绝规则版本 `11` 及更早的环境包。
+规则版本 `RULES_VERSION` 是 `13`（定义于 `exchange_engine/definitions/constants.py`），目录格式 `format_version` 是 `9`；这两个号只在本节维护，直接拒绝规则版本 `12` 及更早的环境包。
 
 内容行与 app 行的 `memory_category` 取「饮食」「工作」「生活」之一，省略表示按推导规则；它只用于记忆的类别（[人物](06-agent.md#agent-记忆的类别)「记忆的类别」中的目录覆盖规则），不参与索引、准入、结算、名称解析和任何提示层。
 写成 `null` 由行模型拒绝；同一系列各集必须写同一个值或都不写，系列检查在比较 `consumes_state` 之后比较它，接着再比较 `repeatable`。

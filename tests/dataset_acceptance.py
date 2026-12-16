@@ -67,7 +67,7 @@ MUTATIONS = (
     SourceMutation("card_text_budget_unchecked_at_load", 'worldmock.configuration.inputs.environment::_load_persona_file',
         "require_persona_role_within_budget(persona)", "pass",
         ("tests/unit/test_environment_inputs.py"
-         "::test_role_over_800_hanzi_is_rejected_at_load",)),
+         "::test_role_over_2000_hanzi_is_rejected_at_load",)),
     SourceMutation("meal_window_read_off_the_clock", 'worldmock.simulation_engine.body.felt::in_clock_window',
         "start, end = start % 24, end % 24", "start, end = start, end",
         ("tests/unit/life/test_body_felt_sleep_boundaries.py"
@@ -244,7 +244,7 @@ MUTATIONS = (
         ("tests/integration/footprints/test_acs_export.py"
          "::test_location_stays_artifact_is_compared_with_the_projection_of_the_events",)),
     SourceMutation("rules_version_still_five", 'worldmock.exchange_engine.definitions.constants::RULES_VERSION',
-        "RULES_VERSION = 12", "RULES_VERSION = 11",
+        "RULES_VERSION = 13", "RULES_VERSION = 12",
         ("tests/unit/exchange/test_constants.py::test_fixed_travel_delivery_map_and_push_constants",)),
     SourceMutation("catalog_format_version_still_five", 'worldmock.resource_engine.catalog.models::CatalogManifest',
         "format_version: Literal[9]", "format_version: Literal[8]",

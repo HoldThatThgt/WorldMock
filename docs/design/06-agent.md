@@ -15,7 +15,7 @@ flowchart LR
         INIT["起点快照 initial_state"]
     end
 
-    Role["统一静态 Role（role.py 编译，<= 800 汉字）"]
+    Role["统一静态 Role（role.py 编译，<= 2000 汉字）"]
     Hyper["宿主超参：Body / Sleep / Palate / Ledger（绝不裸写进提示）"]
     Ctx["演进上下文：记忆层.既往事实 与 零点计划目标"]
     Env["动态环境：排班 duty/tomorrow、person 白名单与班次分析"]
@@ -46,13 +46,13 @@ flowchart LR
 | 环境排班与班次分析 | `[sociology.work_schedule]` 与 `[sociology].home_location`；不再维护已退役的静态下班或到家偏离窗口 |
 
 每位人物在每次运行开始时（新建、普通恢复、反事实）由冻结的 `personas/*.toml` 经 `compile_persona_role(persona)` 与 `format_role_markdown(role)` 确定性构造 `persona_role` 与 `role_markdown`，连同姓名与 `ModelRegistry` 解析的模型绑定组成冻结 `PersonInputs`，不写进人物工作区。
-静态 `Role` 的 CJK 基本区汉字（`\u4e00` 至 `\u9fff`，由 `role.py::count_hanzi` 统计）总预算上限为 `PERSONA_ROLE_HANZI_BUDGET = 800` 汉字（统计去除 `"layer"` 键后紧凑 JSON 的汉字数 `role_hanzi_count(role)`），绝不静默截断：
+静态 `Role` 的 CJK 基本区汉字（`\u4e00` 至 `\u9fff`，由 `role.py::count_hanzi` 统计）总预算上限为 `PERSONA_ROLE_HANZI_BUDGET = 2000` 汉字（统计去除 `"layer"` 键后紧凑 JSON 的汉字数 `role_hanzi_count(role)`），绝不静默截断：
 加载 `personas/*.toml` 时经 `require_persona_role_within_budget(persona)` 校验，超限记英文错误日志并抛 `RenderBudgetExceededError`（转为 `PERSONA_INVALID` 拒绝），确保 `worldmock validate` 通过的人设在运行开始时必然满足预算；`[physiology].constitution` 在加载期还受三条钟点禁令正则守卫，严禁把睡眠或作息钟点写进静态文本。
 恢复和重放不比对工作区里的身份段：`personas/*.toml` 与父运行的一致由运行清单的 `persona_sha256s` 核对，不一致时以 `IntegrityError("Runtime environment identity mismatch")` 停止。
 
 人际关系的亲密度采用 Granovetter 三档语义枚举，经 `role.py::CLOSENESS_TEXTS` 确定性映射为中文短语：`strong` 写「很亲近」、`moderate` 写「一般」、`weak` 写「疏远」，取代旧 `0..30` 整数换算。
 
-两个口味档位（来自 `[psychology.drives]` 的 `repeat_fatigue` 与 `familiar_attachment`）经 `role.py::REPEAT_FATIGUE_TEXTS` 与 `FAMILIAR_ATTACHMENT_TEXTS` 各写成一句固定的中文定性话，写入统一 `Role` 的 `psychology.palate_style`，并经 `format_role_markdown` 写入 `MEMORY.md` 身份段；档位名与任何数值都不进提示，汉字计入 `800` 汉字预算。格子对应的数值见[交换引擎](02-exchange-engine.md)「吃腻与吃顺口」。
+两个口味档位（来自 `[psychology.drives]` 的 `repeat_fatigue` 与 `familiar_attachment`）经 `role.py::REPEAT_FATIGUE_TEXTS` 与 `FAMILIAR_ATTACHMENT_TEXTS` 各写成一句固定的中文定性话，写入统一 `Role` 的 `psychology.palate_style`，并经 `format_role_markdown` 写入 `MEMORY.md` 身份段；档位名与任何数值都不进提示，汉字计入 `2000` 汉字预算。格子对应的数值见[交换引擎](02-exchange-engine.md)「吃腻与吃顺口」。
 
 | 档位 | 重样厌倦度 `repeat_fatigue` | 熟店依恋度 `familiar_attachment` |
 | :---: | --- | --- |

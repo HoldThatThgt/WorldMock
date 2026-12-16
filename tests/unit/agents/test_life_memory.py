@@ -1,4 +1,4 @@
-"""@brief 步尾记忆保存与 MEMORY.md 视图：固定模板与常量自述、4000 字预算、只在内容变化时写出、按步前身份区分新建与
+"""@brief 步尾记忆保存与 MEMORY.md 视图：固定模板与常量自述、6000 字预算、只在内容变化时写出、按步前身份区分新建与
 合并，以及「记忆已更新」证据的登记条件；收货经历只呈现真实商品、份数与来源。"""
 
 from datetime import datetime, timedelta, timezone
@@ -69,16 +69,16 @@ def test_memory_view_matches_the_exact_template_with_the_constant_self_descripti
         "- 100：收到 rice-ball 1 份。来源事件 b。" + _SELF)
 
 
-def test_a_view_over_4000_characters_is_refused_and_nothing_is_written(tmp_path, caplog):
-    """@brief 整份视图 4001 字时步尾保存拒绝，工作区里既没有 MEMORY.md 也没有条目文件；恰为 4000 字时照常写出。"""
+def test_a_view_over_6000_characters_is_refused_and_nothing_is_written(tmp_path, caplog):
+    """@brief 整份视图 6001 字时步尾保存拒绝，工作区里既没有 MEMORY.md 也没有条目文件；恰为 6000 字时照常写出。"""
     base = len(render_memory_view("", []))
     store = _store(tmp_path)
     with pytest.raises(ValueError, match="^Verified memory view exceeds its character budget$"):
-        save_step(store, _step("人" * (4001 - base - 2), memories=[_memory("想早点睡")]))
+        save_step(store, _step("人" * (6001 - base - 2), memories=[_memory("想早点睡")]))
     assert "Verified memory view exceeds its character budget" in caplog.text
     assert not store.memory_md_path.exists() and not store.episodes_path.exists()
-    save_step(store, _step("人" * (4000 - base - 2), memories=[_memory("想早点睡")]))
-    assert len(store.memory_md_path.read_text(encoding="utf-8")) == 4000
+    save_step(store, _step("人" * (6000 - base - 2), memories=[_memory("想早点睡")]))
+    assert len(store.memory_md_path.read_text(encoding="utf-8")) == 6000
     assert store.episode_ids() == {"m_000001"}
 
 

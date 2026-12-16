@@ -316,7 +316,7 @@ def test_evaluation_reads_work_schedule_from_sociology(tmp_path):
 
 @pytest.mark.asyncio
 async def test_a_table_whose_role_exceeds_the_budget_is_refused_before_a_run_is_created(tmp_path):
-    """@brief 800 汉字预算在加载人设表时检查，不截断：完整环境加载、纯校验和新建运行均以 PERSONA_INVALID 拒绝。"""
+    """@brief 2000 汉字预算在加载人设表时检查，不截断：完整环境加载、纯校验和新建运行均以 PERSONA_INVALID 拒绝。"""
     from tests.frozen_inputs import fixture_metadata
     from worldmock.configuration.inputs.validation import validate_environment
     from worldmock.foundation.errors import EnvironmentInputError

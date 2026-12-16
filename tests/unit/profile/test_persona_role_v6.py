@@ -252,8 +252,10 @@ def test_compile_persona_role_structure_and_zero_numeric_leakage() -> None:
 
 
 def test_hanzi_count_budget_enforcement_and_error_logging(caplog: pytest.LogCaptureFixture) -> None:
-    """@brief 验证 count_hanzi 仅计 CJK 基本区、role_hanzi_count 不计 layer，超 800 汉字抛错并记英文日志。"""
-    assert PERSONA_ROLE_HANZI_BUDGET == 800
+    """@brief 验证 count_hanzi 仅计 CJK 基本区、role_hanzi_count 不计 layer，超 2000 汉字抛错并记英文日志，且 2000 汉字顶格角色可装入 MEMORY.md。"""
+    from worldmock.agents.memory.life_memory import render_memory_view
+
+    assert PERSONA_ROLE_HANZI_BUDGET == 2000
     assert count_hanzi("林奕聪21岁，NLP科研！123 abc。") == 6
 
     persona = PersonaConfig.model_validate(_base_persona_data())
@@ -265,13 +267,21 @@ def test_hanzi_count_budget_enforcement_and_error_logging(caplog: pytest.LogCapt
     role_with_long_layer = dict(role, layer="人设层附加说明汉字")
     assert role_hanzi_count(role_with_long_layer) == role_hanzi_count(role)
 
-    # 精确凑到 800 汉字通过，凑到 801 汉字立即拒绝。
+    # 精确凑到 2000 汉字通过（且与五条已核验经历一起能顺利渲染 MEMORY.md），凑到 2001 汉字立即拒绝。
     base_count = role_hanzi_count(role)
     room = PERSONA_ROLE_HANZI_BUDGET - base_count
     exact_data = _base_persona_data()
     exact_data["psychology"]["adaptations"]["values"] += "字" * room
     exact_persona = PersonaConfig.model_validate(exact_data)
-    assert role_hanzi_count(require_persona_role_within_budget(exact_persona)) == PERSONA_ROLE_HANZI_BUDGET
+    exact_role = require_persona_role_within_budget(exact_persona)
+    assert role_hanzi_count(exact_role) == PERSONA_ROLE_HANZI_BUDGET
+    sample_facts = [
+        {"kind": "received", "occurred_at": 100 + i, "goods_id": "beef-noodles", "quantity": 1,
+         "store_id": "noodle-shop", "quality": "很好", "source_event_id": f"evt-{i:032d}"}
+        for i in range(5)
+    ]
+    memory_md = render_memory_view("\n".join(format_role_markdown(exact_role)), sample_facts)
+    assert "## 身份" in memory_md
 
     over_data = _base_persona_data()
     over_data["psychology"]["adaptations"]["values"] += "字" * (room + 1)
@@ -279,10 +289,10 @@ def test_hanzi_count_budget_enforcement_and_error_logging(caplog: pytest.LogCapt
     with caplog.at_level(logging.ERROR, logger="worldmock.configuration.persona.role"):
         with pytest.raises(
             RenderBudgetExceededError,
-            match="persona role render exceeds budget: 801 hanzi > 800 \\(input-side problem, not truncated\\)",
+            match="persona role render exceeds budget: 2001 hanzi > 2000 \\(input-side problem, not truncated\\)",
         ):
             require_persona_role_within_budget(over_persona)
-    assert any("Persona role exceeds hanzi budget: 801 > 800" in rec.getMessage() for rec in caplog.records)
+    assert any("Persona role exceeds hanzi budget: 2001 > 2000" in rec.getMessage() for rec in caplog.records)
 
 
 def test_format_role_markdown_and_known_persons_handle_optional_sections() -> None:

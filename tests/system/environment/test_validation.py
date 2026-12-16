@@ -275,6 +275,7 @@ def test_package_with_or_without_optional_catalog_files_is_valid(published_envir
     ({"rules_version": 9}, "RULES_VERSION_MISMATCH", "The environment was published for a different rules version."),
     ({"rules_version": 10}, "RULES_VERSION_MISMATCH", "The environment was published for a different rules version."),
     ({"rules_version": 11}, "RULES_VERSION_MISMATCH", "The environment was published for a different rules version."),
+    ({"rules_version": 12}, "RULES_VERSION_MISMATCH", "The environment was published for a different rules version."),
     ({"rules_version": 6, "format_version": 5}, "RULES_VERSION_MISMATCH",
      "The environment was published for a different rules version."),
     ({"rules_version": 7, "format_version": 7}, "RULES_VERSION_MISMATCH",

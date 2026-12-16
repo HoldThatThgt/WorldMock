@@ -1,4 +1,4 @@
-"""@brief 统一静态 Role 渲染与格式：确定性、<= 800 汉字、十六种口味档位组合定性句与 MEMORY.md 身份行。"""
+"""@brief 统一静态 Role 渲染与格式：确定性、<= 2000 汉字、十六种口味档位组合定性句与 MEMORY.md 身份行。"""
 
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ def test_role_and_markdown_render_are_deterministic():
 
 
 def test_role_within_hanzi_budget():
-    """夹具人物的统一 Role 汉字数严格在 800 汉字上限内。"""
+    """夹具人物的统一 Role 汉字数严格在 2000 汉字上限内。"""
     role = make_role()
     assert 0 < role_hanzi_count(role) <= PERSONA_ROLE_HANZI_BUDGET
 
@@ -84,7 +84,7 @@ def test_every_tier_pair_renders_its_two_sentences():
 
 
 def test_over_budget_role_raises_honestly(monkeypatch):
-    """超 800 汉字预算是输入侧问题：如实抛 RenderBudgetExceededError，绝不静默截断。"""
+    """超 2000 汉字预算是输入侧问题：如实抛 RenderBudgetExceededError，绝不静默截断。"""
     monkeypatch.setattr(role_module, "PERSONA_ROLE_HANZI_BUDGET", 10)
     with pytest.raises(RenderBudgetExceededError, match="exceeds budget"):
         require_persona_role_within_budget(make_persona())

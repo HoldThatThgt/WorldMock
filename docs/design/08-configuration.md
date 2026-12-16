@@ -47,7 +47,7 @@ flowchart LR
 | `[psychology.traits]` 五因子 | 必填 | 大五 OCEAN：`openness`、`conscientiousness`、`extraversion`、`agreeableness`、`neuroticism`，均为非空白文字，整体进统一静态 `Role` |
 | `[psychology.adaptations].values`、`coping` | 必填 | 消费与生活价值观、压力应对方式，均为非空白文字，进统一静态 `Role` |
 | `[psychology.preferences].food`、`content`、`apps` | 必填 | 非空白文字数组，各自至多 `8` 项（允许显式空数组 `[]`），进统一静态 `Role` |
-| `[sociology].occupation`、`living_arrangement`、`social_style` | 必填 | 职业学业身份、居住形态与地域背景、人际与社区互动规范，均为非空白文字（不再设单字段 `20`/`30` 字硬截断，由统一 `Role` `800` 汉字预算总体兜底） |
+| `[sociology].occupation`、`living_arrangement`、`social_style` | 必填 | 职业学业身份、居住形态与地域背景、人际与社区互动规范，均为非空白文字（不再设单字段 `20`/`30` 字硬截断，由统一 `Role` `2000` 汉字预算总体兜底） |
 | `[sociology].home_location` | 必填 | 目录中实际地点的完整显示名；须标为 `is_home: true` 且 `sleepable: true` |
 | `[sociology].mobility` | 可省略 | 非空白文字（默认 `None`）；市内与城际出行方式习惯，进统一静态 `Role` |
 | `[sociology.work_schedule]` | 可省略 | `workplace` 为完整地点显示名，`weekly` 为班次映射（星期键为 `mon` 至 `sun` 子集），`exceptions` 为 ISO 日期覆盖 |
@@ -63,7 +63,7 @@ flowchart LR
 钟点与星期单源归属 `src/worldmock/foundation/time/calendar.py`：`ISO_WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")`、`clock_minutes(value, *, allow_day_end=False)` 严格匹配 ASCII `HH:MM`（仅 `allow_day_end=True` 允许 `"24:00"` 返回 `1440`），`ClockWindow` 校验恰好两项字符串且 `start < end`。`[physiology].constitution` 经三条钟点禁令正则守卫：`\b(?:[01]?\d|2[0-3]):[0-5]\d\b`、`(?<!\d)(?:[01]?\d|2[0-4])\s*点(?:半|[0-5]?\d分?)?` 与 `(?:起床|入睡|就寝|睡觉|熬夜)[^\n，。；]{0,10}\d`，精准拦截作息钟点锚句而不误伤日常散文（如「平时」「点外卖」「以观赛为主」）。
 
 `channels` 写平时怎样联系这个人（如「微信」「飞书」「电话」），引擎不设闭集，每项须为非空白文字，至少一项、至多三项。
-加载时由 [role.py](../../src/worldmock/configuration/persona/role.py) 的 `require_persona_role_within_budget(persona)` 编译统一静态 `Role` 并统计去除 `"layer"` 键后紧凑 JSON 的 CJK 基本区汉字总数（`PERSONA_ROLE_HANZI_BUDGET = 800`），超过 `800` 汉字即以 `PERSONA_INVALID` 拒绝，绝不静默截断；这一步是纯计算，不调用模型，结构见[人物](06-agent.md)「人物身份与画像」。
+加载时由 [role.py](../../src/worldmock/configuration/persona/role.py) 的 `require_persona_role_within_budget(persona)` 编译统一静态 `Role` 并统计去除 `"layer"` 键后紧凑 JSON 的 CJK 基本区汉字总数（`PERSONA_ROLE_HANZI_BUDGET = 2000`），超过 `2000` 汉字即以 `PERSONA_INVALID` 拒绝，绝不静默截断；这一步是纯计算，不调用模型，结构见[人物](06-agent.md)「人物身份与画像」。
 
 未知字段、类型不符、缺少必填字段、取值越界与静态 `Role` 超限在加载时以 `PERSONA_INVALID` 拒绝，`path` 指向对应文件 `personas/<filename>.toml`，
 `reason` 先写出错字段的点分路径，没有改法字段。路径只由字段名、表的键和数组下标组成，例如 `sociology.work_schedule.exceptions.2026-01-05`：
@@ -78,7 +78,7 @@ flowchart LR
 | 关系人名重复 | `sociology: sociology.relationships contains duplicate person names` |
 | 其余类型或取值错误 | `<字段>: <英文说明>`；写非 `6` 的版本号得到 `schema_version: Input should be 6`，`psychology.drives.repeat_fatigue = "mid"` 得到 `psychology.drives.repeat_fatigue: Input should be 'none', 'low', 'medium' or 'high'` |
 | 初始能量超过系统上限 | `initial energy exceeds maximum energy` |
-| 统一静态 `Role` 超过 `800` 汉字 | `persona role render exceeds budget: <汉字数> hanzi > 800 (input-side problem, not truncated)`，不带字段路径 |
+| 统一静态 `Role` 超过 `2000` 汉字 | `persona role render exceeds budget: <汉字数> hanzi > 2000 (input-side problem, not truncated)`，不带字段路径 |
 
 一次只报告第一处，静态 `Role` 汉字数在各字段均合格后校验。文件本身读不出来（缺失、不是 UTF-8 无 BOM 与 LF、不是合法 TOML）时用文件级原因，不带字段路径。
 人物不声明联系人账单、工资、工作内容指派、车辆归属、专用燃油初值或种子，也彻底退役所有旧平铺字段与五个静态钟点锚点，不接受纯文本或任意映射画像输入。
