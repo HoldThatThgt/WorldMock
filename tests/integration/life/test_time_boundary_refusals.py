@@ -42,7 +42,7 @@ def test_advance_rejects_an_inexact_boundary_without_touching_sleep(
     engine_factory, caplog, error
 ):
     engine = engine_factory()
-    _, started = act(engine, "sleep-before-invalid-advance", sleep())
+    _, started = act(engine, "sleep-before-invalid-advance", sleep(120))
     assert started.status == "in_progress"
     scheduling = engine.scheduling_state()
     assert scheduling.ready_agent_ids == ()

@@ -15,6 +15,7 @@ from worldmock.configuration.persona.role import (
     CLOSENESS_TEXTS,
     FAMILIAR_ATTACHMENT_TEXTS,
     REPEAT_FATIGUE_TEXTS,
+    SLEEP_STYLE_TEXTS,
 )
 from worldmock.simulation_engine.observation.memory.layout import assemble_layer
 
@@ -32,7 +33,10 @@ def test_card_persona_layer_passes_and_carries_no_views():
     人设层通过 Schema 校验。"""
     persona = _role_persona()
     assert list(persona) == ["layer", "name", "physiology", "psychology", "sociology"]
-    assert list(persona["physiology"]) == ["age", "constitution"]
+    assert list(persona["physiology"]) == ["age", "constitution", "sleep_style"]
+    assert PERSONA_LAYER_SCHEMA["properties"]["physiology"]["properties"]["sleep_style"] == {
+        "enum": list(SLEEP_STYLE_TEXTS),
+    }
     assert list(persona["psychology"]) == ["traits", "adaptations", "preferences", "palate_style"]
     assert list(persona["sociology"]) == ["occupation", "living_arrangement", "mobility", "social_style", "relationships"]
     assert [list(row) for row in persona["sociology"]["relationships"]] == [_RELATIONSHIP_KEYS] * 2

@@ -23,7 +23,9 @@ from worldmock.configuration.persona.role import (
     PERSONA_ROLE_HANZI_BUDGET,
     REPEAT_FATIGUE_TEXTS,
     RenderBudgetExceededError,
+    SLEEP_STYLE_TEXTS,
     compile_persona_role,
+    compile_sleep_style,
     count_hanzi,
     format_role_markdown,
     known_persons_from_role,
@@ -223,7 +225,12 @@ def test_compile_persona_role_structure_and_zero_numeric_leakage() -> None:
     assert list(role) == ["layer", "name", "physiology", "psychology", "sociology"]
     assert role["layer"] == "人设层"
     assert role["name"] == persona.name
-    assert list(role["physiology"]) == ["age", "constitution"]
+    assert list(role["physiology"]) == ["age", "constitution", "sleep_style"]
+    assert role["physiology"]["sleep_style"] == compile_sleep_style(
+        persona.physiology.chronotype_midsleep,
+        persona.physiology.sleep_need_hours,
+    )
+    assert role["physiology"]["sleep_style"] in SLEEP_STYLE_TEXTS
     assert list(role["psychology"]) == ["traits", "adaptations", "preferences", "palate_style"]
     assert list(role["psychology"]["traits"]) == [
         "openness", "conscientiousness", "extraversion", "agreeableness", "neuroticism",
@@ -303,6 +310,7 @@ def test_format_role_markdown_and_known_persons_handle_optional_sections() -> No
     full_role = compile_persona_role(PersonaConfig.model_validate(full_data))
     full_lines = format_role_markdown(full_role)
     assert any(line.startswith("体质与运动：春季易过敏，偏爱观赛。") for line in full_lines)
+    assert any(line == f"作息习惯：{full_role['physiology']['sleep_style']}。" for line in full_lines)
     assert any(line.startswith("出行习惯：日常地铁通勤。") for line in full_lines)
     assert any(line.startswith("人际关系：母亲（家人，很亲近，") for line in full_lines)
     assert known_persons_from_role(full_role) == ("母亲", "老周")
@@ -318,7 +326,27 @@ def test_format_role_markdown_and_known_persons_handle_optional_sections() -> No
     assert not any(line.startswith("出行习惯：") for line in sparse_lines)
     assert not any(line.startswith("人际关系：") for line in sparse_lines)
     assert any(line.startswith("偏好与口味：口味习惯：") for line in sparse_lines)
+    assert any(line == f"作息习惯：{sparse_role['physiology']['sleep_style']}。" for line in sparse_lines)
     assert known_persons_from_role(sparse_role) == ()
+
+
+def test_compile_sleep_style_covers_chronotype_and_need_bands_without_digits() -> None:
+    """@brief 验证 compile_sleep_style 对早睡、居中、夜猫子（含 uid_25）与极晚档均输出零数字定性中文句。"""
+    assert len(SLEEP_STYLE_TEXTS) == 12
+    assert all(not any(ch.isdigit() for ch in text) for text in SLEEP_STYLE_TEXTS)
+    assert compile_sleep_style(5.2, 7.0) == (
+        "作息偏晚睡晚起，傍晚到前半夜精神清醒，常在凌晨入睡、上午晚些起床；日常睡眠时长偏短，睡够即可恢复精力"
+    )
+    assert compile_sleep_style(23.5, 7.5) == "作息偏早睡早起，入夜较早犯困，清晨醒得早；日常睡眠时长适中"
+    assert compile_sleep_style(4.0, 7.5) == "作息居中规律，常在午夜前后入睡、早晨起床；日常睡眠时长适中"
+    assert compile_sleep_style(6.5, 8.5) == (
+        "作息明显偏晚，前半夜到凌晨仍清醒，常在深更入睡、临近中午起床；日常需要较充足的睡眠时长才能睡饱"
+    )
+    assert all(
+        compile_sleep_style(mid, need) in SLEEP_STYLE_TEXTS
+        for mid in (0.5, 3.24, 3.25, 4.49, 4.5, 6.24, 6.25, 16.0, 23.0)
+        for need in (7.0, 7.25, 7.5, 8.24, 8.25, 9.0)
+    )
 
 
 def test_activity_state_validates_approved_queue_and_autoplay_enabled() -> None:

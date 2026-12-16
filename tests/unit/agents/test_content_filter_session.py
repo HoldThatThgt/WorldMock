@@ -184,6 +184,9 @@ def test_submit_content_filter_schema_and_validation_branches() -> None:
     assert "description" not in params
     assert params["additionalProperties"] is False
     assert set(params["required"]) == {"selected_ids", "mode", "reason"}
+    assert "pattern" not in json.dumps(params)
+    assert params["properties"]["selected_ids"]["items"] == {"type": "string"}
+    assert params["properties"]["reason"]["type"] == "string"
     for field_name in ("selected_ids", "mode", "reason"):
         assert params["properties"][field_name]["description"]
 
@@ -198,8 +201,8 @@ def test_submit_content_filter_schema_and_validation_branches() -> None:
         {"selected_ids": [], "mode": "empty", "reason": "本批均不契合。"}
     ).mode == "empty"
     assert SubmitContentFilterRequest.model_validate(
-        {"selected_ids": ["c-1"], "mode": "push", "reason": "常青推荐。"}
-    ).selected_ids == ["c-1"]
+        {"selected_ids": ["maoyan-feed-push-1"], "mode": "push", "reason": "第一行依据\n第二行补充。"}
+    ).selected_ids == ["maoyan-feed-push-1"]
     assert SubmitContentFilterRequest.model_validate(
         {"selected_ids": ["c-1"], "mode": "single", "reason": "命中明确意图。"}
     ).mode == "single"
@@ -229,10 +232,14 @@ def test_submit_content_filter_schema_and_validation_branches() -> None:
             {"selected_ids": [f"c-{i}" for i in range(CONTENT_FILTER_QUEUE_MAX_ITEMS + 1)],
              "mode": "browse", "reason": "超长"}
         )
-    with pytest.raises(ValidationError):
-        SubmitContentFilterRequest.model_validate(
-            {"selected_ids": ["c-1"], "mode": "single", "reason": "   "}
-        )
+    for bad_payload in (
+        {"selected_ids": ["c-1"], "mode": "single", "reason": ""},
+        {"selected_ids": ["c-1"], "mode": "single", "reason": "   "},
+        {"selected_ids": [""], "mode": "single", "reason": "空标识"},
+        {"selected_ids": ["   "], "mode": "single", "reason": "空白标识"},
+    ):
+        with pytest.raises(ValidationError):
+            SubmitContentFilterRequest.model_validate(bad_payload)
     with pytest.raises(ValidationError):
         SubmitContentFilterRequest.model_validate(
             {"selected_ids": ["c-1"], "mode": "single", "reason": "ok", "extra": 1}

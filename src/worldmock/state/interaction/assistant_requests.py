@@ -12,7 +12,7 @@ from worldmock.state.interaction.requests import (
     contains_hex_identity,
     validate_memory_keyword,
 )
-from worldmock.state.interaction.schema import ToolRequestModel
+from worldmock.state.interaction.schema import NonBlankWireStr, ToolRequestModel
 from worldmock.state.interaction.search_requests import (
     InspectGoodsOffersRequest,
     SearchGoodsRequest,
@@ -120,7 +120,7 @@ class QueryFootprintsRequest(ToolRequestModel):
         description="截止本地日期（YYYY-MM-DD），不设上界写 null。"
     )
     #: 可选名称筛选关键词，不设关键词写 null。
-    keyword: Annotated[str, Field(pattern=r"\S")] | None = Field(
+    keyword: NonBlankWireStr | None = Field(
         description="按商品、店铺、地点、应用或活动名称筛选的关键词，不限写 null。"
     )
     #: 本页返回明细条数。
@@ -175,13 +175,13 @@ class SubmitAssistantReplyRequest(ToolRequestModel):
     """@brief 提交个人助手自然语言参谋解答与经白名单核验的推荐商品及地点编号。"""
 
     #: 面向数字人的自然语言解答正文。
-    reply: str = Field(pattern=r"\S", description="面向数字人的完整自然语言参谋解答正文。")
+    reply: NonBlankWireStr = Field(description="面向数字人的完整自然语言参谋解答正文。")
     #: 解答中推荐并附带实时报价卡片的商品编号列表。
-    referenced_goods_ids: list[Annotated[str, Field(pattern=r"\S")]] = Field(
+    referenced_goods_ids: list[NonBlankWireStr] = Field(
         description="解答中推荐并需附带实时报价卡片的商品编号列表，无推荐写空列表。"
     )
     #: 解答中推荐并附带实时出行卡片的地点编号列表。
-    referenced_place_ids: list[Annotated[str, Field(pattern=r"\S")]] = Field(
+    referenced_place_ids: list[NonBlankWireStr] = Field(
         description="解答中推荐并需附带实时出行卡片的地点编号列表，无推荐写空列表。"
     )
 

@@ -61,6 +61,12 @@ DEFICIT_RECOVERY_PER_SLEEP_H = 1.0
 #: 睡眠不足账上下限（experiment_assumption：规格冻结钳制区间 [0, 24]）。
 SLEEP_DEFICIT_MAX_H = 24.0
 
+#: 清醒且无跨日净欠觉时单次小憩上限（分钟）。
+AWAKE_NAP_MAX_MINUTES = 120
+
+#: 跨日净欠觉提示与放开清醒期长睡的门槛（小时，一刻钟）。
+NET_SLEEP_DEBT_NOTICE_MIN_H = 0.25
+
 
 class SleepinessGrade(StrEnum):
     """@brief 困意五档分级（英文代码，语义对应规格中文分级注释）。"""
@@ -176,6 +182,24 @@ def deficit_after_sleep(deficit_hours: float, hours: float) -> float:
         raise ValueError("sleep duration cannot be negative")
     recovered = deficit_hours - DEFICIT_RECOVERY_PER_SLEEP_H * hours
     return min(max(recovered, 0.0), SLEEP_DEFICIT_MAX_H)
+
+
+def net_sleep_debt_hours(deficit_hours: float, sleep_need_hours: float = DEFAULT_SLEEP_NEED_H) -> float:
+    """@brief 计算跨日净欠觉 max(0, sleep_deficit_hours - sleep_need_hours)，剥离正常单日清醒期的基础周转额度。"""
+    validate_sleep_need_hours(sleep_need_hours)
+    return max(0.0, deficit_hours - sleep_need_hours)
+
+
+def long_sleep_allowed(
+    sleepiness_value: float,
+    deficit_hours: float,
+    sleep_need_hours: float = DEFAULT_SLEEP_NEED_H,
+) -> bool:
+    """@brief 判定此刻生理上是否放开超过小憩上限的长睡：进入「有点乏」及以上（>=0.80），或跨日净欠觉至少一刻钟。"""
+    return (
+        sleepiness_value >= GRADE_TIRED_MIN
+        or net_sleep_debt_hours(deficit_hours, sleep_need_hours) >= NET_SLEEP_DEBT_NOTICE_MIN_H
+    )
 
 
 class EfficiencyCurvePoint(FrozenModel):

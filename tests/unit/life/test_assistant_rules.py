@@ -100,7 +100,7 @@ def _settle_other_wakeup(engine, wakeup):
     if has_active:
         sb.dispatch_world_tool("continue_activity", {"reason": None}, f"{wakeup.wakeup_id}:auto-cont")
     else:
-        sb.dispatch_world_tool(MAIN_TOOL, sleep(480), f"{wakeup.wakeup_id}:auto-slp")
+        sb.dispatch_world_tool(MAIN_TOOL, sleep(120), f"{wakeup.wakeup_id}:auto-slp")
     return sb.finish_wakeup(None, stub_day_session(wakeup))
 
 
@@ -790,7 +790,7 @@ def test_assistant_context_view_queries_transit_anchoring_and_secondary_fact_gua
     stage_day_plan(transit_eng, agent_id=2)
     _, [trip_aid, _] = submit_barrier(transit_eng, {
         1: (MAIN_TOOL, travel("乙城枢纽", "驾车")),
-        2: (MAIN_TOOL, sleep(480)),
+        2: (MAIN_TOOL, sleep(120)),
     })
     trip = action_result(transit_eng, trip_aid)
     assert trip.status == "in_progress"

@@ -287,8 +287,8 @@ MUTATIONS = (
         ("tests/unit/catalog/test_location_content_declarations.py"
          "::test_series_episodes_must_share_the_consumed_state",)),
     SourceMutation("prefer_gets_a_default", 'worldmock.state.interaction.requests::StartSideActivityRequest',
-        'prefer: Annotated[str, Field(pattern=r"\\S")] | None = Field(',
-        'prefer: Annotated[str, Field(pattern=r"\\S")] | None = Field(default=None,',
+        'prefer: NonBlankWireStr | None = Field(',
+        'prefer: NonBlankWireStr | None = Field(default=None,',
         ("tests/unit/agent_protocol/test_start_request_models.py"
          "::test_every_parameter_is_required_and_extra_keys_are_refused",)),
     SourceMutation("opening_an_app_accepts_a_prefer",

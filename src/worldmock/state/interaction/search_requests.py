@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import math
-from typing import Annotated, Any
 
 from pydantic import Field, field_validator, model_validator
 
-from worldmock.state.interaction.schema import ToolRequestModel
+from worldmock.state.interaction.schema import NonBlankWireStr, ToolRequestModel
 from worldmock.state.logging import _LOGGER
 
 SEARCH_PAGE_LIMIT_MAX = 50
@@ -48,13 +47,13 @@ class SearchGoodsRequest(ToolRequestModel):
     """@brief 按多近义关键词与可选条件分页检索当前视野内的可售商品。"""
 
     #: 搜索商品名称或品类的关键词列表。
-    keywords: list[Annotated[str, Field(pattern=r"\S")]] = Field(description="搜索商品名称或品类的关键词列表。")
+    keywords: list[NonBlankWireStr] = Field(description="搜索商品名称或品类的关键词列表。")
     #: 限定商品品类，不限写 null。
-    category: Annotated[str, Field(pattern=r"\S")] | None = Field(description="限定商品品类，不限写 null。")
+    category: NonBlankWireStr | None = Field(description="限定商品品类，不限写 null。")
     #: 限定售卖应用名称或标识，不限写 null。
-    app: Annotated[str, Field(pattern=r"\S")] | None = Field(description="限定售卖应用名称或标识，不限写 null。")
+    app: NonBlankWireStr | None = Field(description="限定售卖应用名称或标识，不限写 null。")
     #: 限定店铺名称或标识，不限写 null。
-    store: Annotated[str, Field(pattern=r"\S")] | None = Field(description="限定店铺名称或标识，不限写 null。")
+    store: NonBlankWireStr | None = Field(description="限定店铺名称或标识，不限写 null。")
     #: 单价上限（元），不限写 null。
     max_price_yuan: float | None = Field(description="单价上限（元），不限写 null。")
     #: 是否只看此刻营业或可下单的商品。
@@ -99,7 +98,7 @@ class InspectGoodsOffersRequest(ToolRequestModel):
     """@brief 批量试算候选商品的实时价格、运费、营业与送达报价。"""
 
     #: 要试算实时报价的商品编号列表。
-    goods_ids: list[Annotated[str, Field(pattern=r"\S")]] = Field(description="要试算实时报价的商品编号列表。")
+    goods_ids: list[NonBlankWireStr] = Field(description="要试算实时报价的商品编号列表。")
 
     @field_validator("goods_ids")
     @classmethod
@@ -112,9 +111,9 @@ class SearchPlacesRequest(ToolRequestModel):
     """@brief 按关键词或地点类别检索同城地点与营业、出行摘要。"""
 
     #: 搜索地点名称或内容的关键词列表。
-    keywords: list[Annotated[str, Field(pattern=r"\S")]] = Field(description="搜索地点名称或内容的关键词列表。")
+    keywords: list[NonBlankWireStr] = Field(description="搜索地点名称或内容的关键词列表。")
     #: 限定地点类别，不限写 null。
-    kind: Annotated[str, Field(pattern=r"\S")] | None = Field(description="限定地点类别，不限写 null。")
+    kind: NonBlankWireStr | None = Field(description="限定地点类别，不限写 null。")
     #: 是否只看此刻营业中的地点。
     open_only: bool = Field(description="是否只看此刻营业中的地点。")
     #: 本页返回条数。
@@ -147,11 +146,11 @@ class SubmitSearchResultsRequest(ToolRequestModel):
     """@brief 提交经过白名单验证的最终候选商品与地点标识并结束搜索子会话。"""
 
     #: 最终入选的商品编号列表。
-    goods_ids: list[Annotated[str, Field(pattern=r"\S")]] = Field(description="最终入选的商品编号列表。")
+    goods_ids: list[NonBlankWireStr] = Field(description="最终入选的商品编号列表。")
     #: 最终入选的地点编号列表。
-    place_ids: list[Annotated[str, Field(pattern=r"\S")]] = Field(description="最终入选的地点编号列表。")
+    place_ids: list[NonBlankWireStr] = Field(description="最终入选的地点编号列表。")
     #: 简短说明检索结果或未找到原因。
-    summary: str = Field(pattern=r"\S", description="简短说明检索结果或未找到原因。")
+    summary: NonBlankWireStr = Field(description="简短说明检索结果或未找到原因。")
 
     @field_validator("goods_ids")
     @classmethod

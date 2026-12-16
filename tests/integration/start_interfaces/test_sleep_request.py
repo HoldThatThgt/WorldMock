@@ -29,6 +29,8 @@ from worldmock.resource_engine.registration.errors import RegistrationError
 from worldmock.resource_engine.catalog.loader import validate_catalog_files
 from worldmock.configuration.inputs.environment import load_environment
 from worldmock.simulation_engine.body.felt import sleep_debt_phrase
+from worldmock.simulation_engine.body.sleep import sleepiness
+from worldmock.simulation_engine.observation.layers.projection import hour_of_day
 from worldmock.state.interaction.requests import StartMainActivityRequest
 from worldmock.agents.prompt.narration import render_layer_json
 from worldmock.state.interaction.sleep import (
@@ -115,10 +117,16 @@ def test_sleeping_sixty_minutes_at_the_sleepable_office(engine_factory):
     assert "planned_end" in engine.context.state.agents[1].pending_wake_reasons
 
 
-@pytest.mark.parametrize("minutes,seconds", [("10", 600), ("720", 43200), ("０６０", 3600)])
-def test_minutes_from_ten_to_seven_hundred_twenty_are_accepted_as_written(engine_factory, minutes, seconds):
-    """时长范围的两端都能取到；全角与前导零归一后受理，并在受理结果里记下所写与解析出的数。"""
-    engine = engine_factory()
+@pytest.mark.parametrize("minutes,seconds,with_debt", [
+    ("10", 600, False),
+    ("120", 7200, False),
+    ("０６０", 3600, False),
+    ("720", 43200, True),
+])
+def test_minutes_from_ten_to_seven_hundred_twenty_are_accepted_as_written(engine_factory, minutes, seconds, with_debt):
+    """时长范围的两端都能取到（清醒且无跨日欠觉时 10..120，有跨日欠觉或犯困时开放至 720）；全角与前导零归一后受理。"""
+    mutate = (lambda persona, _cfg: persona["initial_state"].__setitem__("sleep_debt_hours", 8.0)) if with_debt else None
+    engine = engine_factory(mutate=mutate)
     _, result = act(engine, "sleep", sleep(minutes))
     assert result.status == "in_progress", result.error_code
     activity = engine.context.state.activities[result.activity_id]
@@ -203,7 +211,10 @@ def test_closed_location_cannot_start_sleep_but_does_not_wake_a_sleeper(engine_f
     assert closed.data["fix"] is None and closed.data["next_step"] is None and closed.data["unmet"] == []
     row = _sleep_row(observed, "公司")
     assert (row["available"], row["reason"]) == (False, "The location is closed at the current time.")
-    assert row["note"] == sleep_debt_phrase(engine.context.state.agents[1].body.sleep_deficit_hours)
+    body = engine.context.state.agents[1].body
+    hour = hour_of_day(engine.context.state.current_time, engine.context.config.timezone)
+    current = sleepiness(body.sleep_pressure, hour, body.chronotype_midsleep)
+    assert row["note"] == sleep_debt_phrase(body.sleep_deficit_hours, body.sleep_need_hours, current)
     counter = 0
     while _local(engine).strftime("%H:%M") < "08:20":
         counter += 1
@@ -225,12 +236,12 @@ def test_closed_location_cannot_start_sleep_but_does_not_wake_a_sleeper(engine_f
 
 
 def test_pre_sleep_hint_follows_the_body_and_never_shows_raw_numbers(engine_factory):
-    """sleep 行的 duration 为空，note 是按半小时取整的睡前提示；醒着越久提示越长；提示里没有被禁止的身体键。"""
+    """sleep 行的 duration 为空，note 按跨日净欠觉提示：常规日内清醒期保持不欠觉与小憩上限，跨日欠觉按半小时取整且不泄原值。"""
     engine = engine_factory()
     first = observe_only(engine, "morning")
     row = _sleep_row(first, "家")
     assert row == {"action": "sleep", "detail": None, "available": True, "reason": None, "price": None,
-                   "duration": None, "quantity": None, "note": "现在不欠觉"}
+                   "duration": None, "quantity": None, "note": "现在不欠觉；此刻清醒，至多小憩 120 分钟"}
     _, work = act(engine, "chat", do_at("家", "测试闲聊"))
     finish_activity(engine, work, "chat")
     for index in range(6):
@@ -238,11 +249,67 @@ def test_pre_sleep_hint_follows_the_body_and_never_shows_raw_numbers(engine_fact
         assert rest.status == "in_progress", rest.error_code
         finish_activity(engine, rest, f"rest-{index}")
     later = engine.observations.build_wakeup_observation(engine.context.state.agents[1])[0]
-    deficit = engine.context.state.agents[1].body.sleep_deficit_hours
-    note = _sleep_row(later, "家")["note"]
-    assert deficit > 0.25 and note == sleep_debt_phrase(deficit) and note != "现在不欠觉"
-    rendered = render_layer_json(later["tool_layer"])
-    assert "sleep_deficit" not in rendered and str(deficit) not in rendered and "sleep_pressure" not in rendered
+    body = engine.context.state.agents[1].body
+    assert 0.25 < body.sleep_deficit_hours < body.sleep_need_hours
+    assert _sleep_row(later, "家")["note"] == "现在不欠觉；此刻清醒，至多小憩 120 分钟"
+
+    debt_engine = engine_factory(mutate=lambda persona, _cfg: persona["initial_state"].__setitem__("sleep_debt_hours", 7.5))
+    for index in range(6):
+        _, rest = act(debt_engine, f"debt-rest-{index}", do_at("家", "测试休息"))
+        finish_activity(debt_engine, rest, f"debt-rest-{index}")
+    debt_obs = debt_engine.observations.build_wakeup_observation(debt_engine.context.state.agents[1])[0]
+    debt_body = debt_engine.context.state.agents[1].body
+    hour = hour_of_day(debt_engine.context.state.current_time, debt_engine.context.config.timezone)
+    current = sleepiness(debt_body.sleep_pressure, hour, debt_body.chronotype_midsleep)
+    note = _sleep_row(debt_obs, "家")["note"]
+    assert debt_body.sleep_deficit_hours - debt_body.sleep_need_hours >= 0.25
+    assert note == sleep_debt_phrase(debt_body.sleep_deficit_hours, debt_body.sleep_need_hours, current)
+    assert "除日常睡眠外" in note
+    rendered = render_layer_json(debt_obs["tool_layer"])
+    assert "sleep_deficit" not in rendered and str(debt_body.sleep_deficit_hours) not in rendered
+    assert "sleep_pressure" not in rendered
+
+
+def test_uid25_early_evening_awake_blocks_long_sleep_allows_nap_and_unlocks_at_tired_or_debt(engine_factory):
+    """Issue #25：晚睡型 uid_25（midsleep=5.2, need=7.0）傍晚清醒且无跨日欠觉时拒绝超 120 分钟长睡、放行 120 分钟小憩；进入「有点乏」或有跨日净欠觉后放开长睡。"""
+    def uid25_at(start_iso: str, debt_hours: float = 0.0):
+        def mutate(persona, config):
+            persona["physiology"]["chronotype_midsleep"] = 5.2
+            persona["physiology"]["sleep_need_hours"] = 7.0
+            persona["initial_state"]["sleep_debt_hours"] = debt_hours
+            config["start_time"] = datetime.fromisoformat(start_iso)
+            config["stop_time"] = datetime.fromisoformat("2025-04-09T12:00:00+08:00")
+        return mutate
+
+    # 1. 20:00 清醒且无跨日欠觉：sleep 行仍可用并提示 120 分钟上限；540/121 分钟被拒，120 分钟受理。
+    early = engine_factory(mutate=uid25_at("2025-04-08T20:00:00+08:00", 0.0))
+    early_obs = observe_only(early, "early-check")
+    assert early_obs["environment_layer"]["body"]["sleepiness"] == "清醒"
+    row = _sleep_row(early_obs, "家")
+    assert row["available"] is True and row["note"] == "现在不欠觉；此刻清醒，至多小憩 120 分钟"
+    for too_long in (540, 121):
+        _, refused = act(early, f"refuse-{too_long}", sleep(too_long))
+        assert refused.status == "rejected" and refused.error_code == "ACTIVITY_PRECONDITION_UNMET"
+        assert refused.data["unmet"] == ["sleepiness"]
+        assert "120" in refused.message and "120" in (refused.data["next_step"] or "")
+    _, nap = act(early, "short-nap", sleep(120))
+    assert nap.status == "in_progress", nap.error_code
+
+    # 2. 23:00 进入「有点乏」：note 为「现在不欠觉」，放开 420 分钟夜间长睡。
+    tired = engine_factory(mutate=uid25_at("2025-04-08T23:00:00+08:00", 0.0))
+    tired_obs = observe_only(tired, "tired-check")
+    assert tired_obs["environment_layer"]["body"]["sleepiness"] == "有点乏"
+    assert _sleep_row(tired_obs, "家")["note"] == "现在不欠觉"
+    _, night = act(tired, "night-sleep", sleep(420))
+    assert night.status == "in_progress", night.error_code
+
+    # 3. 20:00 清醒但存在 0.5h 跨日净欠觉（sleep_debt_hours=7.5）：提示补觉并放开 420 分钟长睡。
+    indebted = engine_factory(mutate=uid25_at("2025-04-08T20:00:00+08:00", 7.5))
+    indebted_obs = observe_only(indebted, "debt-check")
+    assert indebted_obs["environment_layer"]["body"]["sleepiness"] == "清醒"
+    assert _sleep_row(indebted_obs, "家")["note"] == "除日常睡眠外，多睡约半小时可补齐往日欠的觉"
+    _, catchup = act(indebted, "catchup-sleep", sleep(420))
+    assert catchup.status == "in_progress", catchup.error_code
 
 
 def test_sleep_requires_slot_two_and_leaves_the_world_unchanged_when_refused(engine_factory):

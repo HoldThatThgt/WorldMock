@@ -207,3 +207,26 @@ def test_errand_only_accepts_receipts_after_its_registration_in_the_same_commit(
     changed, accepted = errands.settle(state, [registration_event, receipt])
     assert changed.agents[1].errands[remembered.errand_id].progress == 1
     assert len(accepted) == 1 and accepted[0].caused_by == [receipt.event_id]
+
+
+def test_plan_day_wire_schema_has_no_unanchored_goal_pattern_and_validates_locally(engine_factory):
+    """@brief submit_day_plan 线上 goal 字段不输出裸正则 pattern，保留钟点全串锚定且本地拦截空白目标、放行多行目标。"""
+    engine = engine_factory()
+    request = prepare_plan_day({"人设层": {}}, "test-model")
+    fields = request["tools"][0]["function"]["parameters"]["properties"]["goals"]["items"]["properties"]
+    assert fields["goal"]["type"] == "string" and "pattern" not in fields["goal"]
+    for clock in ("remind_time", "around_time"):
+        assert fields[clock]["anyOf"] == [
+            {"pattern": r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$", "type": "string"},
+            {"type": "null"},
+        ]
+    multiline_goal = {"intent_kind": "休息", "goal": "下午去公园散步\n顺便买杯热饮",
+                      "remind_time": None, "around_time": "14:00"}
+    parsed = parse_plan_day(plan_day_response(goals=[multiline_goal]),
+                            engine.context.state.current_time, engine.context.state.timezone)
+    assert parsed.goals[0].goal == "下午去公园散步\n顺便买杯热饮"
+    for blank in ("", "   "):
+        bad_goal = {**multiline_goal, "goal": blank}
+        with pytest.raises(PlanDayOutputError, match="goal"):
+            parse_plan_day(plan_day_response(goals=[bad_goal]),
+                           engine.context.state.current_time, engine.context.state.timezone)

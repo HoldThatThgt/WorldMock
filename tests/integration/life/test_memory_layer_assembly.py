@@ -33,7 +33,8 @@ def test_the_first_observation_names_the_run_start_date_and_has_no_entries_today
 
 
 def _evening(persona, config):
-    """运行配置：2026-01-05 20:00 开始，跨过零点。"""
+    """运行配置：2026-01-05 20:00 开始，跨过零点，带跨日欠觉以便当晚 20:00 开始长睡。"""
+    persona["initial_state"]["sleep_debt_hours"] = 8.0
     config["start_time"] = datetime.fromisoformat("2026-01-05T20:00:00+08:00")
     config["stop_time"] = datetime.fromisoformat("2026-01-06T20:00:00+08:00")
 

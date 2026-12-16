@@ -276,7 +276,7 @@ def test_a_short_night_wakes_on_time_and_the_full_night_after_it_oversleeps(engi
 def test_nothing_but_its_own_planned_end_wakes_a_sleeper_and_reminders_are_delivered_after_waking(engine_factory):
     """睡着时到点的日计划提醒与个人事务提醒、整点推送、外卖送达、班次起止和进度播报都不给决策机会，也开不出决策轮；
     提醒不在睡着时交付，醒来的那个边界当天补交付；睡醒那一刻的原因里有 planned_end 和 session_open。"""
-    engine = engine_factory()
+    engine = engine_factory(mutate=lambda persona, _cfg: persona["initial_state"].__setitem__("sleep_debt_hours", 8.0))
     start = engine.context.state.current_time
     zone = ZoneInfo(engine.context.config.timezone)
     ten = int(datetime.fromtimestamp(start, zone).replace(hour=10, minute=0).timestamp())
@@ -385,6 +385,7 @@ def test_sleep_ending_exactly_at_local_midnight_wakes_with_session_open_after_th
     """恰在本地零点结束的睡眠：零点边界先生成当日计划、再判定唤醒，睡醒的原因里照样有 planned_end 与 session_open；
     这一刻属于新的一天。"""
     def evening(persona, config):
+        persona["initial_state"]["sleep_debt_hours"] = 8.0
         config["start_time"] = datetime.fromisoformat("2026-01-05T20:00:00+08:00")
         config["stop_time"] = datetime.fromisoformat("2026-01-07T20:00:00+08:00")
 

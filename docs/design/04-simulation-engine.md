@@ -150,7 +150,7 @@ flowchart LR
 
 睡眠由人物写时长：`target` 是 10 到 720 的整数分钟，只写数字，全角数字与空白先归一；
 带单位、小数、正负号或越界的写法都拒绝，引擎不换算、不取整、不截断。
-请求不写地点，睡在人物当前停留的地点；睡眠准入依次核验可睡资格、营业时段与住宿凭状态（`sleep_consumes_state`）：
+请求不写地点，睡在人物当前停留的地点；睡眠准入依次核验可睡资格、营业时段、住宿凭状态（`sleep_consumes_state`）与生理困意/跨日欠觉边界：
 
 - **不可睡地点的同城就近引导**：当前地点 `sleepable` 为假时以 `ACTIVITY_PRECONDITION_UNMET` 拒绝（`unmet` 为 `sleepable_location`），优先在当前停留城市（`location.city_id`）内按下列优先序给出指引，只有当前城市既无自有住处也无任何酒店时再指往最近的可睡城市：
   - 本城已有处于有效期内的酒店（`current_time < agent.lodging_stays.get(location_id, 0)`）→ `next_step` 指引前往该酒店；
@@ -164,6 +164,7 @@ flowchart LR
   - 否则校验 `agent.callback_states[location.sleep_consumes_state] >= 1`：不足时以 `ACTIVITY_PRECONDITION_UNMET` 拒绝，沿用共享 `state_unavailable_reason`（按 `goods_id` 升序汇总该状态 `reset_on_goods` 与 `gain_on_goods` 的并集商品名以 ` or ` 连接）；
   - 扣减成立开始睡眠时，在同一事务内将该状态减 `1`（写出 `ConsumeOnStartResult(content_id=None)`，由 `AgentSandbox` 与 `BarrierMerger` 共用的 `_start_effects` 按实际动作绑定 `CallbackCause("action", "sleep", ...)` 与锚点 `<action_id>:consume`），并按本地钟面 `06:00` 日切规则写入 `lodging_stays[location_id] = checkout_epoch`：入住当地时刻在 `00:00` 至 `05:59` 之间设 `checkout_epoch` 为**当日 `12:00:00`**，在 `06:00` 及以后设为**次日 `12:00:00`**。
   - 入住有效期内即使睡着跨越 `12:00:00` 也照常睡到计划结束、不打断当次睡眠；在 `12:00:00` 及之后再次新开睡眠时有效期已过，须重新核验并扣减 `1` 点状态。
+- **生理困意与跨日欠觉边界（清醒期小憩上限）**：上述地点条件均成立后，若所写时长超过 `120` 分钟，而按观察同源本地时刻算出的困意仍处「清醒」档（`sleepiness < 0.80`）且跨日净欠觉 `max(0, sleep_deficit_hours - sleep_need_hours) < 0.25` 小时，则以 `ACTIVITY_PRECONDITION_UNMET` 拒绝（`unmet` 为 `sleepiness`），引导人物先做其他活动待犯困后再长睡，或至多小憩 `120` 分钟；`10` 至 `120` 分钟的小憩在「清醒」期照常放行（因此可睡且营业中的地点在工具层 `sleep` 行仍保持 `available: true`）。一旦困意进入「有点乏」及以上（`sleepiness >= 0.80`）或存在至少一刻钟跨日净欠觉（`>= 0.25` 小时），完整开放 `10` 至 `720` 分钟。
 
 ```mermaid
 stateDiagram-v2

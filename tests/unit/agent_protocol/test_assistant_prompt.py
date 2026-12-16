@@ -145,11 +145,12 @@ def test_assistant_tools_and_sha256_fingerprints_react_to_changes(monkeypatch) -
         raw = json.dumps(fn["parameters"], ensure_ascii=False)
         for banned in ('"default"', '"minLength"', '"maxLength"', '"minItems"', '"maxItems"', '"oneOf"'):
             assert banned not in raw
+        assert r'"pattern": "\\S"' not in raw
 
     base_prompt_sha = assistant_prompt_sha256()
     base_tools_sha = assistant_tool_schema_sha256()
     assert base_prompt_sha == "a970ad4c7dd4bff24e50477541ffbf54774cf96dbf2d9efca0728103f5989257"
-    assert base_tools_sha == "d5e2bf3978afde39430ef8ab86df54bb4e0d40c5087ab162668f1659112245b1"
+    assert base_tools_sha == "408d16ba800f4cc56f2d3be9ae365d13e6fad5145e02fb25233f8d9b52825e28"
 
     monkeypatch.setattr(assistant_prompt, "ASSISTANT_SYSTEM_PROMPT", ASSISTANT_SYSTEM_PROMPT + "补充。")
     assert assistant_prompt_sha256() != base_prompt_sha

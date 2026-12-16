@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from typing import Any
 
@@ -11,7 +12,7 @@ import pytest
 os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 
 from jsonschema import Draft202012Validator
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from tests.integration.runtime.current_contract_fixtures import inputs
 from tests.life.conftest import (
@@ -29,9 +30,19 @@ from worldmock.agents.life_agent import LifeAgent, person_inputs, validate_life_
 from worldmock.agents.prompt.life_prompt import TOOL_DESCRIPTIONS
 from worldmock.agents.protocol.agent_loop import LoopToolCall, validate_single_tool_call
 from worldmock.agents.protocol.life_feedback import ProtocolFeedback
+from worldmock.simulation_engine.evidence.memory_digest import MemoryDigestRequest
 from worldmock.state.interaction.actions import ASSISTANT_TOOL
-from worldmock.state.interaction.requests import QUERY_MODELS, REQUEST_MODELS
-from worldmock.state.interaction.schema import deepseek_strict_schema
+from worldmock.state.interaction.assistant_requests import ASSISTANT_SESSION_MODELS, SubmitAssistantReplyRequest
+from worldmock.state.interaction.content_filter_requests import CONTENT_FILTER_MODELS
+from worldmock.state.interaction.requests import (
+    QUERY_MODELS,
+    REQUEST_MODELS,
+    AskAssistantRequest,
+    PlanDayRequest,
+    PlanGoalInput,
+)
+from worldmock.state.interaction.schema import NonBlankWireStr, ToolRequestModel, deepseek_strict_schema
+from worldmock.state.interaction.search_requests import SEARCH_SESSION_MODELS, SubmitSearchResultsRequest
 
 
 _UNSUPPORTED_KEYS = {"oneOf", "minLength", "maxLength", "minItems", "maxItems", "default"}
@@ -70,20 +81,25 @@ def _function(name: str, *, has_assistant: bool = False) -> dict[str, Any]:
                 if item["function"]["name"] == name)
 
 
-def _assert_closed(node: Any) -> None:
-    """递归确认 strict 对象字段全必填且没有未知字段。"""
+def _assert_closed(node: Any, path: str = "$") -> None:
+    """递归确认 strict 对象字段全必填、无未知字段且不存在未全串锚定的 pattern。"""
     if isinstance(node, list):
-        for item in node:
-            _assert_closed(item)
+        for index, item in enumerate(node):
+            _assert_closed(item, f"{path}[{index}]")
         return
     if not isinstance(node, dict):
         return
     assert _UNSUPPORTED_KEYS.isdisjoint(node)
+    if not path.endswith(".properties") and isinstance(node.get("pattern"), str):
+        pattern = node["pattern"]
+        assert pattern != r"\S" and pattern.startswith("^") and pattern.endswith("$")
+        body = pattern[:-1]
+        assert (len(body) - len(body.rstrip("\\"))) % 2 == 0
     if node.get("type") == "object":
         assert set(node["required"]) == set(node["properties"])
         assert node["additionalProperties"] is False
-    for item in node.values():
-        _assert_closed(item)
+    for key, item in node.items():
+        _assert_closed(item, f"{path}.{key}")
 
 
 def _control_payload(name: str, pairs: list[tuple[str, str]]) -> dict[str, Any]:
@@ -239,9 +255,9 @@ def test_control_tool_schemas_inline_the_errand_change_object(name: str) -> None
     assert list(change["properties"]) == change["required"] == _ERRAND_KEYS
     fields = change["properties"]
     assert fields["change"]["enum"] == ["新增", "更新", "取消"] and fields["change"]["type"] == "string"
-    assert fields["name"]["pattern"] == r"\S"
+    assert fields["name"]["type"] == "string" and "pattern" not in fields["name"]
     for key in ("item", "memo", "reason"):
-        assert fields[key]["anyOf"] == [{"pattern": r"\S", "type": "string"}, {"type": "null"}]
+        assert fields[key]["anyOf"] == [{"type": "string"}, {"type": "null"}]
     goal = _function("revise_day_plan")["parameters"]["properties"]["goals"]["items"]["properties"]
     assert fields["remind_time"]["anyOf"] == goal["remind_time"]["anyOf"]
     assert fields["quantity"]["anyOf"] == [{"type": "integer"}, {"type": "null"}]
@@ -310,7 +326,7 @@ def test_revise_day_plan_schema_inlines_goal_with_required_nullable_remind_time(
     assert set(schema["properties"]) == {"goals"}
     item = schema["properties"]["goals"]["items"]
     assert set(item["properties"]) == set(item["required"]) == {"intent_kind", "goal", "remind_time", "around_time"}
-    assert item["properties"]["goal"]["pattern"] == r"\S"
+    assert item["properties"]["goal"]["type"] == "string" and "pattern" not in item["properties"]["goal"]
     assert item["properties"]["around_time"]["anyOf"] == item["properties"]["remind_time"]["anyOf"]
     assert {"remind_at", "reminded_at", "around_at", "registered_at",
             "planned_duration_seconds"}.isdisjoint(item["properties"])
@@ -361,7 +377,7 @@ def test_conclusion_memory_and_view_nested_schemas_remain_strict() -> None:
         "commitment", "goal", "conflict", "resolution", "identity", "routine", "reflection"]
     assert set(view_item["properties"]) == {"type", "about", "text", "importance", "keywords"}
     assert view_item["properties"]["type"]["enum"] == ["relationship", "preference"]
-    assert view_item["properties"]["about"]["pattern"] == r"\S"
+    assert view_item["properties"]["about"]["type"] == "string" and "pattern" not in view_item["properties"]["about"]
     _assert_closed(memory_item)
     _assert_closed(view_item)
     assert "$ref" not in json.dumps(conclude) and "$defs" not in json.dumps(conclude)
@@ -428,3 +444,86 @@ def test_side_interact_detail_limits_and_purchase_null() -> None:
     purchase_err = _host_error(SIDE_TOOL, bad_purchase)
     assert purchase_err is not None and purchase_err.report.error_code == "ARGUMENTS_INVALID"
     assert purchase_err.report.items[0].path[-1] == "detail"
+
+
+def test_all_strict_tool_schemas_forbid_unanchored_patterns_and_support_multiline_text(caplog) -> None:
+    """@brief 全仓所有严格工具 Schema 均禁止裸 pattern=\\S，仅放行 ^...$ 全串锚定正则，并支持多行正文。"""
+    all_models = {
+        **REQUEST_MODELS,
+        **QUERY_MODELS,
+        **SEARCH_SESSION_MODELS,
+        **ASSISTANT_SESSION_MODELS,
+        **CONTENT_FILTER_MODELS,
+        "submit_day_plan": PlanDayRequest,
+        "submit_memory_digest": MemoryDigestRequest,
+    }
+    for tool_name, model in all_models.items():
+        schema = deepseek_strict_schema(model)
+        Draft202012Validator.check_schema(schema)
+        _assert_closed(schema)
+        assert r'"pattern": "\\S"' not in json.dumps(schema), f"{tool_name} leaked bare \\S pattern"
+
+    for bad_pattern in (r"\S", r"^\S", r"\S$", r"^\S\$", r"[a-z]+"):
+        class _BadPatternRequest(ToolRequestModel):
+            value: str = Field(pattern=bad_pattern)
+
+        caplog.clear()
+        with caplog.at_level(logging.ERROR), pytest.raises(ValueError, match="must be full-string anchored"):
+            deepseek_strict_schema(_BadPatternRequest)
+        assert any("unanchored pattern" in record.getMessage() for record in caplog.records)
+
+    class _EscapedBackslashAnchoredRequest(ToolRequestModel):
+        value: str = Field(pattern=r"^\\$")
+
+    assert deepseek_strict_schema(_EscapedBackslashAnchoredRequest)["properties"]["value"]["pattern"] == r"^\\$"
+
+    class _PatternNamedFieldRequest(ToolRequestModel):
+        pattern: NonBlankWireStr
+
+    pattern_named_schema = deepseek_strict_schema(_PatternNamedFieldRequest)
+    assert pattern_named_schema["properties"]["pattern"]["type"] == "string"
+    assert "pattern" not in pattern_named_schema["properties"]["pattern"]
+
+    class _UnsupportedKeyRequest(ToolRequestModel):
+        value: str = Field(min_length=1)
+
+    with pytest.raises(ValueError, match="unsupported keys"):
+        deepseek_strict_schema(_UnsupportedKeyRequest)
+
+    class _OptionalFieldRequest(BaseModel):
+        model_config = ConfigDict(
+            extra="forbid",
+            json_schema_extra=lambda s: s["properties"]["value"].pop("default", None),
+        )
+        value: str = Field(default="x")
+
+    with pytest.raises(ValueError, match="not all required"):
+        deepseek_strict_schema(_OptionalFieldRequest)
+
+    class _OpenObjectRequest(BaseModel):
+        value: str
+
+    with pytest.raises(ValueError, match="not closed"):
+        deepseek_strict_schema(_OpenObjectRequest)
+
+    multiline = "第一行说明\n第二行补充"
+    assert PlanGoalInput.model_validate(
+        {"intent_kind": "休息", "goal": multiline, "remind_time": None, "around_time": None}
+    ).goal == multiline
+    assert SubmitSearchResultsRequest.model_validate(
+        {"goods_ids": [], "place_ids": [], "summary": multiline}
+    ).summary == multiline
+    assert SubmitAssistantReplyRequest.model_validate(
+        {"reply": multiline, "referenced_goods_ids": [], "referenced_place_ids": []}
+    ).reply == multiline
+    assert AskAssistantRequest.model_validate(
+        {"app": "ChatGPT", "prompt": multiline, "new_chat": False}
+    ).prompt == multiline
+
+    for blank in ("", " \t\n "):
+        with pytest.raises(ValidationError):
+            PlanGoalInput.model_validate(
+                {"intent_kind": "休息", "goal": blank, "remind_time": None, "around_time": None}
+            )
+        with pytest.raises(ValidationError):
+            AskAssistantRequest.model_validate({"app": "ChatGPT", "prompt": blank, "new_chat": False})

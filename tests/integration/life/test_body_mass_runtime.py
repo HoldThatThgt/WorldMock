@@ -13,9 +13,10 @@ IDLE_CONTENT = app_content("dingtalk-idle", "静坐阅读", duration_seconds=600
 
 
 def _body(mass_kg: float, energy_kcal: float | None = None):
-    """夹具人设只换体重（必要时换初始能量），其余输入不变。"""
+    """夹具人设换体重（必要时换初始能量）并置跨日欠觉以便上午直接测长睡基础代谢。"""
     def mutate(persona, config):
         persona["physiology"]["mass_kg"] = mass_kg
+        persona["initial_state"]["sleep_debt_hours"] = 8.0
         if energy_kcal is not None:
             persona["initial_state"]["energy_kcal"] = energy_kcal
     return mutate

@@ -82,11 +82,12 @@ def test_declared_temperature_updates_environment_layer_delta_without_altering_b
         hot.context.catalog, hot.context.state, "test-city")
     assert obs_cold_08["environment_layer"]["temperature_c"] < 0 < obs_hot_08["environment_layer"]["temperature_c"]
 
-    # 两边执行完全一致的睡眠活动推进至 12:00，天气字符串同为“晴”，仅气温上升产生 environment_layer 差量。
-    _, res_cold = act(cold, "cold-nap", sleep(240))
-    _, res_hot = act(hot, "hot-nap", sleep(240))
-    finish_activity(cold, res_cold, "cold-wake")
-    finish_activity(hot, res_hot, "hot-wake")
+    # 两边执行完全一致的两段 120 分钟小憩推进至 12:00，天气字符串同为“晴”，仅气温上升产生 environment_layer 差量。
+    for idx in range(2):
+        _, res_cold = act(cold, f"cold-nap-{idx}", sleep(120))
+        _, res_hot = act(hot, f"hot-nap-{idx}", sleep(120))
+        finish_activity(cold, res_cold, f"cold-wake-{idx}")
+        finish_activity(hot, res_hot, f"hot-wake-{idx}")
 
     obs_cold_12 = observe_only(cold, "cold-12")
     obs_hot_12 = observe_only(hot, "hot-12")

@@ -38,8 +38,8 @@ flowchart LR
 | `agent_id`、`name` | 必填 | 全局唯一正严格整数身份与去除首尾空白后全局唯一的非空白姓名 |
 | `[physiology].age` | 必填 | 严格整数，不设范围，仅进统一静态 `Role`，不参与数值计算 |
 | `[physiology].mass_kg` | 必填 | 有限数，`0 < 值 ≤ 300`，驱动基础代谢与活动消耗 |
-| `[physiology].chronotype_midsleep` | 必填 | 有限数，`0 ≤ 值 < 24`，自由日睡眠中点（小时），驱动昼夜困意相位 |
-| `[physiology].sleep_need_hours` | 必填 | 有限数，`7 ≤ 值 ≤ 9`，每日基础睡眠需要（小时），驱动欠觉公式 |
+| `[physiology].chronotype_midsleep` | 必填 | 有限数，`0 ≤ 值 < 24`，自由日睡眠中点（小时），驱动昼夜困意相位与统一 `Role` 的 `physiology.sleep_style` 定性句（文字归[人物](06-agent.md)「人物身份与画像」） |
+| `[physiology].sleep_need_hours` | 必填 | 有限数，`7 ≤ 值 ≤ 9`，每日基础睡眠需要（小时），驱动欠觉公式与统一 `Role` 的 `physiology.sleep_style` 定性句（文字归[人物](06-agent.md)「人物身份与画像」） |
 | `[physiology].lunch_window`、`dinner_window` | 必填 | `ClockWindow`：恰好两项规范 ASCII `"HH:MM"` 时刻且 `00:00 ≤ start < end ≤ 24:00`（经 `foundation/time/calendar.py` 的 `clock_minutes` / `clock_window_hours` 校验与换算）；不要求两窗互不重叠 |
 | `[physiology].constitution` | 可省略 | 非空白文字（默认 `None`）；仅写躯体过敏/慢性特征与日常体力活动倾向；经三条钟点禁令正则守卫，禁止声明显式钟点或睡眠钟点锚句 |
 | `[psychology.drives].social_need_growth_per_hour` | 必填 | 有限数，`[0.02, 0.10]`；清醒时社交需要每小时的自然增长 |

@@ -106,12 +106,12 @@ def test_each_travel_method_uses_complete_path_actual_departure_fare_and_arrival
 
 def test_sleep_ignores_every_intermediate_external_boundary_and_freezes_needs(engine_factory):
     engine = engine_factory()
-    _, result = act(engine, "sleep", sleep())
+    _, result = act(engine, "sleep", sleep(120))
     assert result.status == "in_progress", result.error_code
     before = engine.context.state.agents[1].body.model_copy(deep=True)
     activity = engine.context.state.activities[result.activity_id]
     assert activity.resource_claims == {"first"}
-    assert activity.planned_duration_seconds == activity.data["declared_duration_seconds"] == 450 * 60
+    assert activity.planned_duration_seconds == activity.data["declared_duration_seconds"] == 120 * 60
     boundaries = 0
     while engine.context.state.current_time < activity.planned_end_at:
         advance_next(engine)
@@ -276,7 +276,7 @@ def test_uncommitted_sandbox_and_stale_wakeup_time_leave_world_unchanged(engine_
     engine = engine_factory()
     [wakeup] = engine.prepare_barrier((1,))
     sandbox = engine.open_sandbox(wakeup)
-    sandbox.dispatch_world_tool(MAIN_TOOL, sleep(), action_identity("uncommitted"))
+    sandbox.dispatch_world_tool(MAIN_TOOL, sleep(120), action_identity("uncommitted"))
     assert not engine.context.state.activities
     assert not engine.context.state.processed_actions
     with pytest.raises(ProtocolError, match="Wakeup time mismatch"):

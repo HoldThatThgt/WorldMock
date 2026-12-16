@@ -41,13 +41,35 @@ CLOSENESS_TEXTS: Mapping[str, str] = MappingProxyType({
     "weak": "疏远",
 })
 
+#: 自由日睡眠中点折算后（>=16 减 24）的四档定性昼夜节律子句，不含任何数字。
+_CHRONOTYPE_CLAUSES: tuple[tuple[float, str], ...] = (
+    (3.25, "作息偏早睡早起，入夜较早犯困，清晨醒得早"),
+    (4.5, "作息居中规律，常在午夜前后入睡、早晨起床"),
+    (6.25, "作息偏晚睡晚起，傍晚到前半夜精神清醒，常在凌晨入睡、上午晚些起床"),
+)
+_LATE_CHRONOTYPE_CLAUSE: str = "作息明显偏晚，前半夜到凌晨仍清醒，常在深更入睡、临近中午起床"
+
+#: 每日睡眠需要量的三档定性时长子句，不含任何数字。
+_SHORT_NEED_CLAUSE: str = "日常睡眠时长偏短，睡够即可恢复精力"
+_MODERATE_NEED_CLAUSE: str = "日常睡眠时长适中"
+_LONG_NEED_CLAUSE: str = "日常需要较充足的睡眠时长才能睡饱"
+
+#: 统一静态 Role 生理层作息习惯的十二项封闭定性中文句元组。
+SLEEP_STYLE_TEXTS: tuple[str, ...] = tuple(
+    f"{chronotype}；{need}"
+    for chronotype in (*(text for _, text in _CHRONOTYPE_CLAUSES), _LATE_CHRONOTYPE_CLAUSE)
+    for need in (_SHORT_NEED_CLAUSE, _MODERATE_NEED_CLAUSE, _LONG_NEED_CLAUSE)
+)
+
 __all__ = [
     "CLOSENESS_TEXTS",
     "FAMILIAR_ATTACHMENT_TEXTS",
     "PERSONA_ROLE_HANZI_BUDGET",
     "REPEAT_FATIGUE_TEXTS",
     "RenderBudgetExceededError",
+    "SLEEP_STYLE_TEXTS",
     "compile_persona_role",
+    "compile_sleep_style",
     "count_hanzi",
     "format_role_markdown",
     "known_persons_from_role",
@@ -117,11 +139,29 @@ def _compile_sociology(persona: PersonaConfig) -> dict[str, Any]:
     }
 
 
+def compile_sleep_style(chronotype_midsleep: float, sleep_need_hours: float) -> str:
+    """@brief 按自由日睡眠中点与每日睡眠需要量确定性编译定性作息习惯句（不含原值与数字）。
+
+    @param chronotype_midsleep 自由日睡眠中点（自午夜起的小时数 [0, 24)）
+    @param sleep_need_hours 每日基础睡眠需要量（小时 [7, 9]）
+    @return SLEEP_STYLE_TEXTS 闭集内的定性中文作息习惯句
+    """
+    shifted = chronotype_midsleep - 24.0 if chronotype_midsleep >= 16.0 else chronotype_midsleep
+    chronotype = next((text for bound, text in _CHRONOTYPE_CLAUSES if shifted < bound), _LATE_CHRONOTYPE_CLAUSE)
+    if sleep_need_hours <= 7.25:
+        need = _SHORT_NEED_CLAUSE
+    elif sleep_need_hours < 8.25:
+        need = _MODERATE_NEED_CLAUSE
+    else:
+        need = _LONG_NEED_CLAUSE
+    return f"{chronotype}；{need}"
+
+
 def compile_persona_role(persona: PersonaConfig) -> dict[str, Any]:
     """@brief 从三维静态本体确定性编译四阶段逐字节共享的统一静态 Role 字典。
 
     @param persona 已通过加载校验的人物配置模型
-    @return 固定键序封闭结构的统一静态 Role 字典（不含物理超参、钟点锚点或内部身份）
+    @return 固定键序封闭结构的统一静态 Role 字典（不含物理超参原值、钟点锚点或内部身份）
     """
     phy = persona.physiology
     return {
@@ -130,6 +170,7 @@ def compile_persona_role(persona: PersonaConfig) -> dict[str, Any]:
         "physiology": {
             "age": phy.age,
             "constitution": phy.constitution,
+            "sleep_style": compile_sleep_style(phy.chronotype_midsleep, phy.sleep_need_hours),
         },
         "psychology": _compile_psychology(persona),
         "sociology": _compile_sociology(persona),
@@ -229,6 +270,7 @@ def format_role_markdown(role: Mapping[str, Any]) -> tuple[str, ...]:
     return (
         f"{role['name']}，{phy['age']}岁，{soc['occupation']}，{soc['living_arrangement']}。",
         *_optional_line("体质与运动", phy["constitution"]),
+        f"作息习惯：{phy['sleep_style']}。",
         _traits_line(psy["traits"]),
         f"价值观与应对：{adapt['values'].rstrip('。')}；压力时{adapt['coping'].rstrip('。')}。",
         _preferences_line(psy),

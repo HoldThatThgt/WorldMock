@@ -724,7 +724,13 @@ def layer_start(observed: dict, name: str, action: str, detail: str | None = Non
     row = next(item for item in rows if detail is None or item["detail"] == detail)
     kind = tool_targets(observed)[name]["kind"]
     if kind == "location":
-        return sleep() if action == "sleep" else (travel if action == "travel" else do_at)(name, row["detail"])
+        if action == "sleep":
+            awake_capped = (
+                observed["environment_layer"]["body"]["sleepiness"] == "清醒"
+                and "至多小憩" in (row.get("note") or "")
+            )
+            return sleep(120) if awake_capped else sleep()
+        return (travel if action == "travel" else do_at)(name, row["detail"])
     return purchase(name) if action == "purchase" else use_app(name)
 
 

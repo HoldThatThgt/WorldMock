@@ -64,24 +64,36 @@ def test_units_signs_decimals_and_out_of_range_numbers_are_rejected_with_one_rea
                                     "digits, for example 470.")
 
 
-@pytest.mark.parametrize("hours,phrase", [
-    (0.0, "现在不欠觉"), (0.24, "现在不欠觉"),
-    (0.25, "现在睡，约半小时能补满"), (0.74, "现在睡，约半小时能补满"),
-    (0.75, "现在睡，约 1 小时能补满"), (1.24, "现在睡，约 1 小时能补满"),
-    (1.25, "现在睡，约 1.5 小时能补满"), (2.5, "现在睡，约 2.5 小时能补满"), (5.45, "现在睡，约 5.5 小时能补满"),
-    (8.08, "现在睡，约 8 小时能补满"), (12.0, "现在睡，约 12 小时能补满"),
-    (12.01, "现在睡，12 小时以上才能补满"), (24.0, "现在睡，12 小时以上才能补满"),
+@pytest.mark.parametrize("deficit,need,sleepiness_value,phrase", [
+    (0.0, 7.5, 0.40, "现在不欠觉；此刻清醒，至多小憩 120 分钟"),
+    (5.45, 7.0, 0.50, "现在不欠觉；此刻清醒，至多小憩 120 分钟"),
+    (7.74, 7.5, 0.79, "现在不欠觉；此刻清醒，至多小憩 120 分钟"),
+    (0.0, 7.5, 0.80, "现在不欠觉"),
+    (5.45, 7.0, 0.85, "现在不欠觉"),
+    (7.74, 7.5, 0.95, "现在不欠觉"),
+    (7.75, 7.5, 0.40, "除日常睡眠外，多睡约半小时可补齐往日欠的觉"),
+    (8.24, 7.5, 0.85, "除日常睡眠外，多睡约半小时可补齐往日欠的觉"),
+    (8.25, 7.5, 0.40, "除日常睡眠外，多睡约 1 小时可补齐往日欠的觉"),
+    (8.74, 7.5, 0.85, "除日常睡眠外，多睡约 1 小时可补齐往日欠的觉"),
+    (8.75, 7.5, 0.40, "除日常睡眠外，多睡约 1.5 小时可补齐往日欠的觉"),
+    (10.0, 7.5, 0.85, "除日常睡眠外，多睡约 2.5 小时可补齐往日欠的觉"),
+    (12.45, 7.0, 0.85, "除日常睡眠外，多睡约 5.5 小时可补齐往日欠的觉"),
+    (15.58, 7.5, 0.85, "除日常睡眠外，多睡约 8 小时可补齐往日欠的觉"),
+    (19.5, 7.5, 0.85, "除日常睡眠外，多睡约 12 小时可补齐往日欠的觉"),
+    (19.51, 7.5, 0.85, "除日常睡眠外，往日欠的觉超过 12 小时"),
+    (24.0, 7.5, 0.85, "除日常睡眠外，往日欠的觉超过 12 小时"),
 ])
-def test_pre_sleep_hint_rounds_the_debt_to_half_hours_at_every_boundary(hours, phrase):
-    """睡前提示只给半小时一档的时长：0.25、0.75、1.25 与 12 小时各边界两侧的文字。"""
-    assert sleep_debt_phrase(hours) == phrase
+def test_pre_sleep_hint_rounds_the_debt_to_half_hours_at_every_boundary(deficit, need, sleepiness_value, phrase):
+    """睡前提示按跨日净欠觉 max(0, deficit - need) 给半小时一档的时长，并在清醒且无跨日欠觉时提示小憩上限。"""
+    assert sleep_debt_phrase(deficit, need, sleepiness_value) == phrase
 
 
-@pytest.mark.parametrize("hours", [0.1, 0.6, 3.3333, 7.83, 11.9, 13.7])
+@pytest.mark.parametrize("hours", [0.1, 0.6, 3.3333, 7.83, 11.9, 13.7, 20.3])
 def test_pre_sleep_hint_never_shows_the_raw_body_value(hours):
     """文字里没有欠觉的原值，也不出现「欠觉 N 小时」的说法。"""
-    phrase = sleep_debt_phrase(hours)
-    assert str(hours) not in phrase and "欠觉 " not in phrase and "sleep_deficit" not in phrase
+    for level in (0.4, 0.9):
+        phrase = sleep_debt_phrase(hours, 7.5, level)
+        assert str(hours) not in phrase and "欠觉 " not in phrase and "sleep_deficit" not in phrase
 
 
 def test_sleeps_wholly_inside_the_window_count_in_full_and_the_sleep_being_started_does_not_count():

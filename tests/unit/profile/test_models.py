@@ -14,7 +14,9 @@ from worldmock.configuration.persona.role import (
     CLOSENESS_TEXTS,
     FAMILIAR_ATTACHMENT_TEXTS,
     REPEAT_FATIGUE_TEXTS,
+    SLEEP_STYLE_TEXTS,
     compile_persona_role,
+    compile_sleep_style,
     known_persons_from_role,
 )
 
@@ -25,11 +27,16 @@ def test_role_is_compiled_from_three_dimensions_with_fixed_key_order():
     role = compile_persona_role(persona_with())
     assert list(role) == ["layer", "name", "physiology", "psychology", "sociology"]
     assert role["layer"] == "人设层" and role["name"] == document["name"]
-    assert list(role["physiology"]) == ["age", "constitution"]
+    assert list(role["physiology"]) == ["age", "constitution", "sleep_style"]
     assert role["physiology"] == {
         "age": document["physiology"]["age"],
         "constitution": document["physiology"]["constitution"],
+        "sleep_style": compile_sleep_style(
+            document["physiology"]["chronotype_midsleep"],
+            document["physiology"]["sleep_need_hours"],
+        ),
     }
+    assert role["physiology"]["sleep_style"] in SLEEP_STYLE_TEXTS
     assert list(role["psychology"]) == ["traits", "adaptations", "preferences", "palate_style"]
     assert role["psychology"]["traits"] == document["psychology"]["traits"]
     assert role["psychology"]["adaptations"] == document["psychology"]["adaptations"]
@@ -60,22 +67,26 @@ def test_role_is_compiled_from_three_dimensions_with_fixed_key_order():
 
 
 def test_role_compilation_is_deterministic_and_independent_of_initial_state_and_hyperparams():
-    """同一人物本体换起点快照或宿主超参后，编译得到的静态 Role 逐字节相等。"""
+    """同一人物本体换起点快照或纯数值超参后，编译得到的静态 Role 逐字节相等；跨档调整睡眠节律会更新定性作息句。"""
     base = compile_persona_role(persona_with())
     mutated = compile_persona_role(persona_with(
-        physiology={"mass_kg": 80.0, "chronotype_midsleep": 5.0, "sleep_need_hours": 8.5,
-                    "lunch_window": ["11:30", "12:30"], "dinner_window": ["19:00", "20:00"]},
+        physiology={"mass_kg": 80.0, "lunch_window": ["11:30", "12:30"], "dinner_window": ["19:00", "20:00"]},
         psychology={"drives": {"social_need_growth_per_hour": 0.09}},
         initial_state={"location": "公司", "balance_fen": 999999, "energy_kcal": 1200.0,
                        "prior_facts": ["开跑前去过图书馆。"], "current_goals": "准备汇报。"},
     ))
     assert base == mutated
+    night_owl = compile_persona_role(persona_with(
+        physiology={"chronotype_midsleep": 5.2, "sleep_need_hours": 7.0},
+    ))
+    assert night_owl["physiology"]["sleep_style"] != base["physiology"]["sleep_style"]
+    assert night_owl["physiology"]["sleep_style"] == compile_sleep_style(5.2, 7.0)
 
 
 def test_optional_constitution_and_mobility_stay_explicit_null_keys():
     """未配置 constitution 与 mobility 时仍输出显式 null 键，不省略键名，保持固定 Schema 键序。"""
     role = make_role(physiology={"constitution": None}, sociology={"mobility": None, "relationships": []})
-    assert list(role["physiology"]) == ["age", "constitution"] and role["physiology"]["constitution"] is None
+    assert list(role["physiology"]) == ["age", "constitution", "sleep_style"] and role["physiology"]["constitution"] is None
     assert list(role["sociology"]) == ["occupation", "living_arrangement", "mobility", "social_style", "relationships"]
     assert role["sociology"]["mobility"] is None and role["sociology"]["relationships"] == []
     assert known_persons_from_role(role) == ()

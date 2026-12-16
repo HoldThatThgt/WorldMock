@@ -256,7 +256,8 @@ async def host_run(engine, workspace: Path, label: str = "host", create: bool = 
 
 
 def _evening(persona, config) -> None:
-    """@brief 运行从周一 20:00 开始：写下一条记忆后睡一夜，在周二凌晨醒来。"""
+    """@brief 运行从周一 20:00 开始：带跨日欠觉，写下一条记忆后睡一夜，在周二凌晨醒来。"""
+    persona["initial_state"]["sleep_debt_hours"] = 8.0
     config["start_time"] = datetime.fromisoformat("2026-01-05T20:00:00+08:00")
     config["stop_time"] = datetime.fromisoformat("2026-01-08T20:00:00+08:00")
 

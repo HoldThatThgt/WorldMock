@@ -20,7 +20,7 @@ flowchart LR
     Ctx["演进上下文：记忆层.既往事实 与 零点计划目标"]
     Env["动态环境：排班 duty/tomorrow、person 白名单与班次分析"]
 
-    PHY -->|"age · constitution"| Role
+    PHY -->|"age · constitution · sleep_style"| Role
     PHY -->|"质量/睡眠/餐窗超参"| Hyper
     PSY -->|"traits · adaptations · preferences · palate_style"| Role
     PSY -->|"drives 动力学与口味档位"| Hyper
@@ -42,7 +42,7 @@ flowchart LR
 | `个人助手子会话`（`assistant`）的 `persona` | `AssistantTaskSpec.persona_role`，与 `生活决策` **逐字节相同**的统一静态 `Role` 字典 |
 | `月回顾` / `年回顾` 与 `搜索子会话` | 维持零人设注入，严格隔离静态人设 |
 | 工作区 `MEMORY.md` 身份段 | `"\n".join(format_role_markdown(role))`（经 `PersonInputs.role_markdown` 传入，由同一 `Role` 确定性派生） |
-| 身体与口味表引擎 | `[physiology]` 质量、睡眠与 `"HH:MM"` 餐窗超参、`[psychology.drives]` 社交增长与口味档位、`[initial_state]` 起点物理与资金水位；仅驱动底层结算，绝不裸写进静态 `Role` |
+| 身体与口味表引擎 | `[physiology]` 质量、睡眠与 `"HH:MM"` 餐窗超参、`[psychology.drives]` 社交增长与口味档位、`[initial_state]` 起点物理与资金水位；仅驱动底层结算，绝不裸写进静态 `Role`（其中 `chronotype_midsleep` 与 `sleep_need_hours` 同时确定性编译为 `physiology.sleep_style` 定性作息句，不暴露原数值与字段名） |
 | 环境排班与班次分析 | `[sociology.work_schedule]` 与 `[sociology].home_location`；不再维护已退役的静态下班或到家偏离窗口 |
 
 每位人物在每次运行开始时（新建、普通恢复、反事实）由冻结的 `personas/*.toml` 经 `compile_persona_role(persona)` 与 `format_role_markdown(role)` 确定性构造 `persona_role` 与 `role_markdown`，连同姓名与 `ModelRegistry` 解析的模型绑定组成冻结 `PersonInputs`，不写进人物工作区。
@@ -60,6 +60,18 @@ flowchart LR
 | `low` | 连吃两天，只在吃完当晚不想再吃同款；连吃四天，第五天中午还腻，歇一天就好 | 一两天吃一回、每回品质都好，吃上八九回才算常吃；一周只吃一回养不成 |
 | `medium` | 吃完当天晚上不想再吃同款；连吃两天，第三天还腻，歇一天就好 | 每回品质都好，吃上四回算常吃；连吃十天后停下，大约还记一个月 |
 | `high` | 吃一顿，第二天还腻；连吃两天，后面两天都腻 | 品质好的吃上两回就认准；连吃十天后停下，大约还记五十天 |
+
+两个生理睡眠参数（来自 `[physiology]` 的 `chronotype_midsleep` 与 `sleep_need_hours`）经 `role.py::compile_sleep_style` 确定性编译为一句定性中文作息习惯，写入统一 `Role` 的 `physiology.sleep_style`（闭集 `SLEEP_STYLE_TEXTS` 共 `12` 项），并经 `format_role_markdown` 以 `作息习惯：<sleep_style>。` 写入 `MEMORY.md` 身份段；原始浮点、字段名与任何数字均不进提示，汉字计入 `2000` 汉字预算。自由日睡眠中点先按环面折算 `shifted = midsleep - 24 if midsleep >= 16 else midsleep`，再按两张分档表拼接（以「；」相连）：
+
+| 维度 | 区间 | 定性中文子句 |
+| --- | --- | --- |
+| 昼夜节律 `shifted` | `< 3.25` | 作息偏早睡早起，入夜较早犯困，清晨醒得早 |
+| 昼夜节律 `shifted` | `[3.25, 4.5)` | 作息居中规律，常在午夜前后入睡、早晨起床 |
+| 昼夜节律 `shifted` | `[4.5, 6.25)` | 作息偏晚睡晚起，傍晚到前半夜精神清醒，常在凌晨入睡、上午晚些起床 |
+| 昼夜节律 `shifted` | `>= 6.25` | 作息明显偏晚，前半夜到凌晨仍清醒，常在深更入睡、临近中午起床 |
+| 睡眠需要 `sleep_need_hours` | `<= 7.25` | 日常睡眠时长偏短，睡够即可恢复精力 |
+| 睡眠需要 `sleep_need_hours` | `(7.25, 8.25)` | 日常睡眠时长适中 |
+| 睡眠需要 `sleep_need_hours` | `>= 8.25` | 日常需要较充足的睡眠时长才能睡饱 |
 
 ## 提示与工具
 
@@ -116,8 +128,8 @@ flowchart LR
 原生 `tool_calls` 是唯一可执行模型输出（已彻底废除 `can_finish_idle` 纯文本空闲退出）。人物请求不提供运行种子、截止时间、凭据、付款 app 或系统参数。
 
 系统层用规则条目写明：各层写什么（人设层写你的生理、心理特质、偏好与社会关系；记忆层写已经过去的事；待办层写暂停活动、个人事务、在途订单和今日计划；工具层顶层 `gate` 宣告当前主副槽位占用、是否睡眠、是否在途及待收尾活动清单，目标行仅反映自身固有条件，未直接列出的同城地点、内容 app 或门店商品可通过 `lookup_targets` 按需检索后按全名调用；环境层写身体感觉、位置、天气、气温和工作安排；进度层只写此刻还没了结的事）；记忆层按饮食、工作、生活三类记已经过去的事，「既往事实」列开跑前已经发生的客观事实，后续实际行动会自然记入「今天」与「近三天」，「今天」按单次唤醒会话（`wakeup_id`）归并，提交后经工具消息差量增量交付或从下一次唤醒起可见，「核验」是环境确认的经过，「自述」是人物当时写下的话，五种前缀分别是收尾或暂停的总结、report_status 的进展、看法、想记住的事和回复正文，每条至多 120 字、写不下的地方以「…」结尾；过了零点每类当天的条目整理成一段回顾，「近三天」的饮食和生活取最近三天、工作取最近三个有工作的日子，回顾像日记，只记要紧的事和当时的感受，可能记错或漏记，是回忆而不是核验事实，「未整理」只说明那天这一类没整理出回顾；日子以零点为界，一件事在哪天结束就记在哪天；更早的事和今天条目的全文经 `search_memory` 按类别、时间和可选关键词去查，按名称回看任务或活动的进展用 `recall_task_summary`，每次唤醒至多查三次记忆；拿不准时可以先看记忆再定，记忆只说明过去发生了什么、人物当时怎么想，不替人物决定，照人设层的特质、偏好和现在的想法选；每次唤醒内控制动作和查询结果直接回传当前对话继续思考，不再需要其他操作且已有进行中活动时调用 `continue_activity` 显式续行退出（或调用开始、`search_world`、`ask_assistant` 边界工具结束唤醒），什么时候时钟停着、醒着时什么事会再唤醒人物；`start_main_activity`、`start_side_activity`（填 `action`、`target`、`detail`、`prefer` 四项：`purchase` 的 `detail` 写 `null`、`prefer` 写意向 app；`interact` 数组里只写一个内容 app 名称，有明确目的时在 `detail` 写简短意图、随便浏览写 `null`，`prefer` 写 `null`）、`search_world`、`continue_activity` 与 `lookup_targets` 各自填什么（其中工具层 `callable_index.goods` 汇总当前城市线下门店在售品类、`online_goods` 按下单 app 汇总线上在售品类与例名），`prefer` 照工具层 `prefer_apps` 列出的名称写；启用个人助手时末尾追加 `ASSISTANT_SYSTEM_RULE`，说明想结合个人情况商量安排、复盘开销作息或请参谋挑商品和去处时单独调用 `ask_assistant(app, prompt, new_chat)`（`app` 照 `callable_index.assistant_apps` 写完整名称，追问写 `new_chat = false`、换新话题写 `true`；占副槽位 `1` 到 `4` 分钟，停留与在途都可调用且不阻断出发，答完自动收尾并带回解答与核验过的 `goods_rows`、`place_rows` 恢复同一对话，各应用对话历史跨唤醒与跨零点保留，不会代为下单、出行或改计划）；名称要写完整，`prefer` 只是意向、写得不准不返回候选；在地点做哪件事由人物点名；用内容 app 时看到什么由环境按你的意图与当前处境筛选：写明 `detail` 意图时只做匹配的一条后自动停下，随便浏览时按筛选出的短队列顺播直到你结束或队列播完，等你收尾；用内容 app 只是看，买东西只有购买，想按口味、预算或位置找商品与同城地点用 `search_world`（占副槽位几分钟后以真实报价和同城信息恢复当前对话继续下单或出发）；主槽位与副槽位各自放什么；睡眠怎样写；出发前要先结束什么；活动怎样收尾，搜索与个人助手到期自动结算并腾出副槽位；在地点做的事结束就算做完，只有暂停保留进度；暂停的活动怎样恢复；进度层的结果和「今天」里的核验是核验事实，自己写的总结、正文，记忆层的自述和回顾都只是想法和回忆，不改变世界事实，也不缩小人物此刻能做的事，想法变了就照现在的想法选；解饿只有两种办法，系列哪一集供一餐写在单元行的 `note` 或进行中活动的 `state` 里；日常决定照人设层的特质、偏好与身体感觉，当天特别安排照今日计划，大致钟点只是大概不会自动提醒，工作安排由环境给出且今日计划不能改变班次，今日计划只是自己的打算，环境不判定做没做完，发现计划里的事在工具层和拒绝原因里都找不到做法时用 `revise_day_plan` 删掉或换成能做的事；`available` 为 `true` 的动作在 `gate` 放行时单独提交一定受理，重复与先后环境不另加限制；个人事务只用于要买到或领取的商品，通话、家务之类没有商品的打算不记；正文写了就作为这次唤醒的自述，从下一次唤醒起记在记忆层「今天」里；日会话在同一本地日内跨唤醒保留连续消息前缀并以配对工具消息增量推进，达到触发阈值时执行日内 Compaction、跨越零点时重置为新日会话；原有规则之后、个人助手规则之前新加的一条讲胃口：环境层的 `palate` 列最近吃腻的和常吃顺口的，可以是商品、店或在地点做完能解饿的那件事，喝的也算，两张都可以为空；搜索结果行与个人助手的商品卡片上可能带一个胃口短语，收货那一条和做完一顿饭那一行末尾可能接半句；这些和饿、困一样是身体感觉，按人设层 `psychology.palate_style` 里 `repeat_fatigue` 与 `familiar_attachment` 写的两句和最近吃过的东西给出，吃不吃、换不换、怎么评价这家店仍由人物自己定。规则文字只在系统层写一次，逐字原文只在代码里；工具说明只写用途与参数格式。
-讲睡眠的条目写明分钟数的范围、就在当前地点睡且地点须能睡、睡着后到写的时长才再唤醒人物、
-提醒推送和送达都不叫醒、过去一天睡得太少时可能再多睡二十分钟到一小时，以及 sleep 行的 `note` 只供参考。
+讲睡眠的条目写明分钟数的范围（`10` 到 `720`，环境层困意为「清醒」且无往日欠觉时至多小憩 `120` 分钟）、就在当前地点睡且地点须能睡、睡着后到写的时长才再唤醒人物、
+提醒推送和送达都不叫醒、过去一天睡得太少时可能再多睡二十分钟到一小时，以及 sleep 行的 `note` 写往日欠觉与当前可睡提示、只供参考，睡多久结合 `physiology.sleep_style`、身体困意与当下安排由人物自己写。
 人物看不到睡过头的门槛、概率和抽取结果。
 讲唤醒怎样结束的条目接着写明时间与再次唤醒：同一次唤醒内的控制动作与查记忆直接回到当前对话继续思考；没有进行中的活动而同刻唤醒时世界时钟停着，
 等待外卖或某个钟点的空当里，人物照常选此刻可做的事，例如工具层里能用的内容 app，没有「等待」这种活动。
@@ -128,7 +140,7 @@ flowchart LR
 `no_active_activity` 与 `rejection_feedback` 由同刻再唤醒那一句表达，`session_open` 由讲睡眠的条目表达；这些唤醒不打断正在进行的活动。
 唤醒表增删行或改了某行能否叫醒睡着的人时，这段措辞照《模拟引擎》「唤醒、日计划与个人事务」跟着改：测试把唤醒表的每个名称对到系统层里说它的那一句，名称集合与唤醒表不一致就失败。
 
-人设层由 [role.py](../../src/worldmock/configuration/persona/role.py) 的 `compile_persona_role(persona)` 确定性编译，与 `PERSONA_LAYER_SCHEMA` 一一对应（所有嵌套对象 `additionalProperties: False`），键序固定为：`layer`（`"人设层"`）、`name`、`physiology`（`age` 与必填可空 `constitution`）、`psychology`（`traits` 含大五 OCEAN `openness`/`conscientiousness`/`extraversion`/`agreeableness`/`neuroticism`，`adaptations` 含 `values`/`coping`，`preferences` 含 `food`/`content`/`apps`，`palate_style` 含 `repeat_fatigue`/`familiar_attachment` 两句定性中文话）、`sociology`（`occupation`、`living_arrangement`、必填可空 `mobility`、`social_style`、`relationships`）。`[physiology].constitution` 与 `[sociology].mobility` 未配置时输出 `null`、绝不省略键名。`relationships` 按宣言顺序每人一行，键依次是 `person`、`role`、`closeness`（`"很亲近"`、`"一般"`、`"疏远"` 之一，取自 `CLOSENESS_TEXTS`）、`channels`，声明以外的人不进人设层。人设层不含任何物理/睡眠/餐窗超参、钟点锚点或运行中写下的内容，同一次运行里该人物在 `生活决策`、`零点计划`、`日回顾` 与 `个人助手子会话` 四处所见人设层逐字节相同。收尾写下的关系看法与偏好（`conclude_activity` 逐项的 `views`）不进人设层：当天以「看法·对象：」写在那次唤醒的记忆层「今天」条目里，过了零点只出现在回顾里；经 `search_memory` 查到的往日是回顾，只有按日期查到某一类「未整理」的那一天时，退回的原始条目里还有当时的「看法·对象：」；不另存带日期的看法列表。环境照旧从成功的收尾算出观察私有证据 `persona_views`，形状 `{relationships: [{person, view}], preferences: [{subject, preference, noted_on}]}`，同一对象取最后一条；它作为观察分件存储并随导出保留，不进任何提示层。宿主通过 `life_persona.known_persons(role, relationship_names)`（复用 `known_persons_from_role(role)`）把 `[[sociology.relationships]]` 的 `person` 列表与 `persona_views.relationships` 合并为已知人物白名单，收尾的 `relationship` 看法只能写已知人物，写别的名字按 `SUBJECT_NOT_KNOWN` 纠错。
+人设层由 [role.py](../../src/worldmock/configuration/persona/role.py) 的 `compile_persona_role(persona)` 确定性编译，与 `PERSONA_LAYER_SCHEMA` 一一对应（所有嵌套对象 `additionalProperties: False`），键序固定为：`layer`（`"人设层"`）、`name`、`physiology`（`age`、必填可空 `constitution` 与 `sleep_style`）、`psychology`（`traits` 含大五 OCEAN `openness`/`conscientiousness`/`extraversion`/`agreeableness`/`neuroticism`，`adaptations` 含 `values`/`coping`，`preferences` 含 `food`/`content`/`apps`，`palate_style` 含 `repeat_fatigue`/`familiar_attachment` 两句定性中文话）、`sociology`（`occupation`、`living_arrangement`、必填可空 `mobility`、`social_style`、`relationships`）。`[physiology].constitution` 与 `[sociology].mobility` 未配置时输出 `null`、绝不省略键名。`relationships` 按宣言顺序每人一行，键依次是 `person`、`role`、`closeness`（`"很亲近"`、`"一般"`、`"疏远"` 之一，取自 `CLOSENESS_TEXTS`）、`channels`，声明以外的人不进人设层。人设层不含任何物理/睡眠/餐窗超参原值、钟点锚点或运行中写下的内容，同一次运行里该人物在 `生活决策`、`零点计划`、`日回顾` 与 `个人助手子会话` 四处所见人设层逐字节相同。收尾写下的关系看法与偏好（`conclude_activity` 逐项的 `views`）不进人设层：当天以「看法·对象：」写在那次唤醒的记忆层「今天」条目里，过了零点只出现在回顾里；经 `search_memory` 查到的往日是回顾，只有按日期查到某一类「未整理」的那一天时，退回的原始条目里还有当时的「看法·对象：」；不另存带日期的看法列表。环境照旧从成功的收尾算出观察私有证据 `persona_views`，形状 `{relationships: [{person, view}], preferences: [{subject, preference, noted_on}]}`，同一对象取最后一条；它作为观察分件存储并随导出保留，不进任何提示层。宿主通过 `life_persona.known_persons(role, relationship_names)`（复用 `known_persons_from_role(role)`）把 `[[sociology.relationships]]` 的 `person` 列表与 `persona_views.relationships` 合并为已知人物白名单，收尾的 `relationship` 看法只能写已知人物，写别的名字按 `SUBJECT_NOT_KNOWN` 纠错。
 
 提示指纹 `prompt_sha256s`（运行清单 `model_identity` 的一项，隐藏模式含 `"action"`、`"search"`、`"content_filter"`，启用个人助手时另含 `"assistant"`）分别摘要主唤醒系统层加七层 Schema（`life_prompt_sha256(has_assistant)`）、搜索子会话提示词、按需内容过滤提示词（`content_filter_prompt_sha256()`）与个人助手子会话提示词。
 
@@ -166,9 +178,9 @@ flowchart LR
 | sleep | `null` | `null` | 睡前提示 |
 | 内容 app 的 interact | `null` | 见下表 | 见下表 |
 
-睡前提示按观察时刻欠的觉 h 小时生成，只给半小时一档的时长，不给原值，睡多久由人物自己写。
-h 小于 0.25 写「现在不欠觉」，大于 12 写「现在睡，12 小时以上才能补满」；其余取 `floor(h × 2 + 0.5)` 个半小时，
-一个写「现在睡，约半小时能补满」，多个写「现在睡，约 X 小时能补满」。提示只取决于身体，这一行此刻不可用时照样显示。
+睡前提示按观察时刻跨日净欠觉 `h = max(0, sleep_deficit_hours - sleep_need_hours)`（小时）与同源困意生成，剥离常规单日清醒期的基础周转额度，只给半小时一档的时长，不给原值：
+`h < 0.25` 且困意 `< 0.80`（「清醒」）写「现在不欠觉；此刻清醒，至多小憩 120 分钟」，`h < 0.25` 且困意 `>= 0.80` 写「现在不欠觉」；
+`h > 12` 写「除日常睡眠外，往日欠的觉超过 12 小时」；其余取 `floor(h × 2 + 0.5)` 个半小时，一个写「除日常睡眠外，多睡约半小时可补齐往日欠的觉」，多个写「除日常睡眠外，多睡约 X 小时可补齐往日欠的觉」。提示只取决于身体与本地时刻，这一行此刻不可用时照样显示。
 
 | 在地点做的一件事 | 工具层该单元的行 | 另外出现在 |
 | --- | --- | --- |
@@ -1026,7 +1038,7 @@ sequenceDiagram
 | 契约维度 | 精确约束 |
 | --- | --- |
 | 最小隔离上下文 | 仅注入 `SearchTaskSpec` 携带的 `query`、`prefer`、`scoped_app_id`、当前停留地点与所属城市 `city_id`、当地时刻、当前城市天气标签、当前整数摄氏气温 `temperature_c`、可用应用与目录品类计数；数字人 `personas/*.toml` 人设、个人记忆、`MEMORY.md` 与资金余额绝不进入搜索子会话；口味表与胃口短语同样不进入：`search_goods`、`inspect_goods_offers` 回执里的行不带 `palate`，胃口结论只在 `complete_searches` 交还人物时附加 |
-| 严格工具集 | 全部定义于 [search_requests.py](../../src/worldmock/state/interaction/search_requests.py) 并遵循 `deepseek_strict_schema`（无默认值、无 JSON Schema 关键字 `minLength`/`maxLength`/`minItems`/`maxItems`/`oneOf`）：`search_goods`（限定当前城市门店及全图线上商品，含 `instant: true` 即时到账商品，`category` 同时接受内部品类键与中文品类展示名）、`inspect_goods_offers`、`search_places`（限定当前城市地点、从当前地点直达的异地枢纽及经连续路网多跳可达的异地地点，附带受 `city_wide`/`MapEdge` 约束的出行选项）与 `submit_search_results` |
+| 严格工具集 | 全部定义于 [search_requests.py](../../src/worldmock/state/interaction/search_requests.py) 并遵循 `deepseek_strict_schema`（无默认值、无 JSON Schema 关键字 `minLength`/`maxLength`/`minItems`/`maxItems`/`oneOf`，且禁止未写 `^...$` 全串锚定的 `pattern`；非空白文本与标识参数统一使用 `NonBlankWireStr`，线上仅输出纯 `string` 并在本地执行严格非空白校验）：`search_goods`（限定当前城市门店及全图线上商品，含 `instant: true` 即时到账商品，`category` 同时接受内部品类键与中文品类展示名）、`inspect_goods_offers`、`search_places`（限定当前城市地点、从当前地点直达的异地枢纽及经连续路网多跳可达的异地地点，附带受 `city_wide`/`MapEdge` 约束的出行选项）与 `submit_search_results` |
 | 交卷与 `Fact Guard` | 子会话严禁输出商品价格、运费、商铺评分、配送时长或可下单状态；仅通过 `submit_search_results` 提交至多 20 个合法 `goods_id` 与 10 个地点 `location_id`（`place_ids` 元素）及自然语言 `summary`；允许双列表均为空的零命中提交，此时 `summary` 必须明确说明未找到原因；提交时由 `SearchCatalogView.validate_submission` 校验（门店商品限当前城市、地点限当前城市及直达异地枢纽、且受 `scoped_app_id` 约束），交回后由 `LifeEngine.complete_searches` 执行二次 `Fact Guard` 白名单核对与实时报价/营业投影（线上 `instant: true` 商品按 `prompt_schemas.py` `_SEARCH_ROW` 输出 `"即时到账"` 途径、`store=null` 与 `delivery_fee="0 元"`） |
 | 回合预算与证据归属 | `SearchTaskSpec.turn_budget` 由 `search_turn_budget(G_scope, L_scope)` 在 `[6, 32]` 确定性派生（不再读取搜索模型档 `max_react_turns`）；`_search_turn_tools` 全回合恒定下发 4 个工具定义，`_execute_search_calls` 在每轮只读查询回执末尾附带 `remaining_turns`（剩 `1` 轮时标 `wrap_up_required: true`）；耗尽仍未交卷则抛出 `ProtocolError("Search session turn budget exhausted")` 并由 `record_failed_evidence` 将 `occurred_at == 0` 的草稿对齐当前 `state.current_time` 落盘；每次模型请求与响应草稿均在信封标明 `EventDraft.activity_id = search_activity_id` 且 `data.purpose = "search_session"` |
 
@@ -1065,7 +1077,7 @@ flowchart LR
 | `category_overview` | `dict[str, int]` | 各商品品类中文名到商品总数的映射 |
 | `prompt` | `str` | 数字人本次发来的提问或追问原文 |
 
-子会话全回合恒定挂载 `ASSISTANT_SESSION_MODELS` 六个严格工具（定义于 `src/worldmock/state/interaction/assistant_requests.py`，全部必填无默认值，符合 `deepseek_strict_schema`，并计算 `assistant_prompt_sha256()` 与 `assistant_tool_schema_sha256()`）：
+子会话全回合恒定挂载 `ASSISTANT_SESSION_MODELS` 六个严格工具（定义于 `src/worldmock/state/interaction/assistant_requests.py`，全部必填无默认值，符合 `deepseek_strict_schema`，非空白文本与标识字段使用 `NonBlankWireStr` 不下发裸正则，仅固定格式字段保留 `^...$` 全串锚定 `pattern`，并计算 `assistant_prompt_sha256()` 与 `assistant_tool_schema_sha256()`）：
 
 | 工具名 | 请求模型 | 参数与职责边界 |
 | --- | --- | --- |
@@ -1102,7 +1114,7 @@ flowchart TD
 | 契约维度 | 精确约束 |
 | --- | --- |
 | 模型路由与六键请求 | 通过 `ModelRegistry.resolve("content_filter", task.agent_id)` 解析绑定档案；请求恰为 `model`、`messages`、`tools`、`tool_choice`、`max_tokens`、`extra_body` 六键（`tool_choice = "auto" if binding.profile.thinking else "required"`，`extra_body = {"thinking": {"type": "enabled" \| "disabled"}}`，绝不写 `prompt_cache_key`） |
-| 唯一严格工具与双指纹 | 仅挂载 `submit_content_filter`（模型 `SubmitContentFilterRequest(ToolRequestModel)`，字段 `selected_ids`、`mode`、`reason` 全部必填无默认值，中文用途描述）；`content_filter_prompt_sha256()` 与 `content_filter_tool_schema_sha256()` 恒定纳入运行清单 `ModelIdentity` |
+| 唯一严格工具与双指纹 | 仅挂载 `submit_content_filter`（模型 `SubmitContentFilterRequest(ToolRequestModel)`，字段 `selected_ids`、`mode`、`reason` 全部必填无默认值，非空白字符串与标识列表使用 `NonBlankWireStr` 线上仅输出纯 `string`、零裸 `pattern`，中文用途描述）；`content_filter_prompt_sha256()` 与 `content_filter_tool_schema_sha256()` 恒定纳入运行清单 `ModelIdentity` |
 | 单批用户载荷 | `filter_user_payload(task, batch_index)` 固定输出 `channel`、`app_name`、`local_date`、`local_clock`、`location_name`、`in_transit`、`intent`、`self_note`、`persona_brief`、`prior_facts`、`recent_memory`、`world_context`、`batch_index`、`total_batches` 与 `candidates`（单批至多 `CONTENT_FILTER_BATCH_SIZE = 12` 条）；其中 `world_context` 来自 `config.toml` 可选配置，数字人主循环永远不可见 |
 | 四道核验关口与通道约束 | 依次核验工具参数提取 -> `SubmitContentFilterRequest` 严格校验（`selected_ids` 去重、`empty` 必为空、`push`/`single` 恰 `1` 条、`browse` 为 `1..5` 条） -> **`Fact Guard` 闭集核验**（全部 `selected_ids` 必须属于当批 `{c.content_id for c in batch}`） -> **通道模式一致**（`app_push` 只许 `push \| empty`；`interact` 只许 `single \| browse \| empty`，且 `task.intent is not None` 时严禁 `browse`、仅许 `single \| empty`） |
 | 协议重试与批次 Reroll | 内层协议或 Fact Guard 失败时最多重试 `binding.profile.content_filter_validation_max_retries` 次（默认 `3`，范围 `0..5`），耗尽先写英文错误日志并挂已收集 `evidence_drafts` 抛 `ProtocolError("Content filter output validation retries exhausted")`；外层当批次合法返回 `mode == "empty"` 时自动切换下一互不相交批次（至多 `1 + CONTENT_FILTER_MAX_REROLLS = 4` 批），全部耗尽后交回 `mode == "empty"` 由主线程分别执行 `app_push` 静默不推或 `interact` `ContentFilterEmptyError` 业务拒绝 |

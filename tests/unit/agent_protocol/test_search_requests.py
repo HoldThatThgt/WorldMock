@@ -63,6 +63,7 @@ _VALID_PAYLOADS = {
             "place_ids": [f"p-{idx}" for idx in range(SUBMIT_PLACES_MAX)],
             "summary": "合" * SUBMIT_SUMMARY_MAX_CHARS,
         },
+        {"goods_ids": [], "place_ids": [], "summary": "第一行推荐说明\n第二行备选方案。"},
     ),
 }
 
@@ -81,6 +82,7 @@ def test_search_session_models_strict_schema_and_valid_samples() -> None:
         serialized = json.dumps(schema, ensure_ascii=False)
         for forbidden in _FORBIDDEN_SCHEMA_TOKENS:
             assert forbidden not in serialized, f"{tool_name} schema must not contain {forbidden}"
+        assert '"pattern"' not in serialized, f"{tool_name} schema must not contain wire pattern"
         validator = Draft202012Validator(schema)
         for sample in _VALID_PAYLOADS[tool_name]:
             assert list(validator.iter_errors(sample)) == []

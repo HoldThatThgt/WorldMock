@@ -81,6 +81,9 @@ class _ScriptedAgent:
 
 def _settling(state, agent_id: int, context) -> tuple[str, object]:
     """按世界现状选一条最简单合法动作。"""
+    from worldmock.simulation_engine.body.sleep import AWAKE_NAP_MAX_MINUTES, long_sleep_allowed, sleepiness
+    from worldmock.simulation_engine.observation.layers.projection import hour_of_day
+
     pending = [item.name for item in state.activities.values()
                if item.status not in {"active", "paused"} and item.concluded_at is None]
     if pending:
@@ -89,8 +92,14 @@ def _settling(state, agent_id: int, context) -> tuple[str, object]:
     if active:
         return "report_status", report_request(*active)
     home_id = context.inputs.home_location_ids[agent_id]
-    request = sleep() if state.agents[agent_id].location_id == home_id else travel(
-        context.catalog.locations[home_id].display_name)
+    if state.agents[agent_id].location_id == home_id:
+        hour = hour_of_day(state.current_time, context.inputs.config.timezone)
+        body = state.agents[agent_id].body
+        current = sleepiness(body.sleep_pressure, hour, body.chronotype_midsleep)
+        request = sleep() if long_sleep_allowed(current, body.sleep_deficit_hours, body.sleep_need_hours) else sleep(
+            AWAKE_NAP_MAX_MINUTES)
+    else:
+        request = travel(context.catalog.locations[home_id].display_name)
     return tool_of(request), request
 
 

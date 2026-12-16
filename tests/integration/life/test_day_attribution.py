@@ -31,7 +31,8 @@ ZONE = "Asia/Shanghai"
 
 
 def _evening(persona, config):
-    """运行从 2026-01-05（星期一）20:00 开始，两天后截止。"""
+    """运行从 2026-01-05（星期一）20:00 开始，两天后截止，带跨日欠觉以便当晚 20:00 与 23:30 连续入睡测试归日。"""
+    persona["initial_state"]["sleep_debt_hours"] = 12.0
     config["start_time"] = datetime.fromisoformat("2026-01-05T20:00:00+08:00")
     config["stop_time"] = datetime.fromisoformat("2026-01-07T20:00:00+08:00")
 

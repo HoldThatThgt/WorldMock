@@ -150,18 +150,18 @@ def test_both_models_generate_closed_strict_schemas_with_verbatim_descriptions()
         assert "default" not in json.dumps(schema)
     assert list(main["properties"]) == ["action", "target", "detail"]
     assert main["properties"]["action"]["enum"] == ["travel", "interact", "sleep"]
-    assert main["properties"]["target"]["type"] == "string" and main["properties"]["target"]["pattern"] == r"\S"
-    assert main["properties"]["detail"]["anyOf"] == [{"pattern": r"\S", "type": "string"}, {"type": "null"}]
+    assert main["properties"]["target"]["type"] == "string" and "pattern" not in main["properties"]["target"]
+    assert main["properties"]["detail"]["anyOf"] == [{"type": "string"}, {"type": "null"}]
     assert list(side["properties"]) == side["required"] == ["action", "target", "detail", "prefer"]
     assert side["properties"]["action"]["enum"] == ["purchase", "interact"]
     assert side["properties"]["target"]["type"] == "array"
-    assert side["properties"]["target"]["items"] == {"pattern": r"\S", "type": "string"}
-    assert side["properties"]["detail"]["anyOf"] == [{"pattern": r"\S", "type": "string"}, {"type": "null"}]
-    assert side["properties"]["prefer"]["anyOf"] == [{"pattern": r"\S", "type": "string"}, {"type": "null"}]
+    assert side["properties"]["target"]["items"] == {"type": "string"}
+    assert side["properties"]["detail"]["anyOf"] == [{"type": "string"}, {"type": "null"}]
+    assert side["properties"]["prefer"]["anyOf"] == [{"type": "string"}, {"type": "null"}]
     assert side["properties"]["prefer"]["anyOf"] == main["properties"]["detail"]["anyOf"]
     assert list(search["properties"]) == ["query", "prefer"]
-    assert search["properties"]["query"]["type"] == "string" and search["properties"]["query"]["pattern"] == r"\S"
-    assert search["properties"]["prefer"]["anyOf"] == [{"pattern": r"\S", "type": "string"}, {"type": "null"}]
+    assert search["properties"]["query"]["type"] == "string" and "pattern" not in search["properties"]["query"]
+    assert search["properties"]["prefer"]["anyOf"] == [{"type": "string"}, {"type": "null"}]
     assert main["properties"]["action"]["description"] == "做什么：travel 出行，interact 在当前地点做一件事，sleep 睡觉。"
     assert main["properties"]["target"]["description"] == (
         "travel 写目的地地点的完整名称；interact 写当前所在地点的完整名称；sleep 写要睡的分钟数，只写数字，例如 470。")

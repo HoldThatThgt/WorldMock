@@ -18,6 +18,8 @@ from tests.life.conftest import (
     tool_of,
     travel,
 )
+from worldmock.simulation_engine.body.sleep import AWAKE_NAP_MAX_MINUTES, long_sleep_allowed, sleepiness
+from worldmock.simulation_engine.observation.layers.projection import hour_of_day
 from worldmock.state.decisions.barrier import AssistantSessionOutcome, SearchSessionOutcome
 from worldmock.state.decisions.suspended import SuspendedLoopState
 
@@ -104,8 +106,18 @@ def events(engine, kind=None):
     return rows if kind is None else [row for row in rows if row.event_type == kind]
 
 
+def _default_sleep(state, agent_id: int, timezone_name: str):
+    """@brief 按人物当前困意与跨日净欠觉选择整夜睡或清醒期小憩请求。"""
+    hour = hour_of_day(state.current_time, timezone_name)
+    body = state.agents[agent_id].body
+    current = sleepiness(body.sleep_pressure, hour, body.chronotype_midsleep)
+    if long_sleep_allowed(current, body.sleep_deficit_hours, body.sleep_need_hours):
+        return sleep()
+    return sleep(AWAKE_NAP_MAX_MINUTES)
+
+
 def settle_decision(engine, label):
-    """按本轮实际活动完成收尾、播报；没有活动时在本人的家睡一夜，不在家就步行回家。"""
+    """按本轮实际活动完成收尾、播报；没有活动时在本人的家按困意睡一夜或小憩，不在家就步行回家。"""
     state = engine.context.state
     pending = [item.name for item in state.activities.values()
                if item.status not in {"active", "paused"} and item.concluded_at is None]
@@ -117,7 +129,7 @@ def settle_decision(engine, label):
     person = state.agents[1]
     home = engine.context.catalog.locations[engine.context.inputs.home_location_ids[1]].display_name
     at_home = person.location_id == engine.context.inputs.home_location_ids[1]
-    return act(engine, label, sleep() if at_home else travel(home))
+    return act(engine, label, _default_sleep(state, 1, engine.context.config.timezone) if at_home else travel(home))
 
 
 def _settle_due_searches(engine) -> bool:

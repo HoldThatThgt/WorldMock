@@ -59,7 +59,7 @@ def _display(engine):
         f"使用哔哩哔哩《{catalog.contents[data['content']['content_id']].title}》"), id="app-content"),
     pytest.param(lambda: do_at("家", "测试休息"), lambda catalog, data: "在家：测试休息", id="location-unit"),
     pytest.param(lambda: purchase("牛肉面"), lambda catalog, data: "购买牛肉面（经美团下单）", id="purchase"),
-    pytest.param(sleep, lambda catalog, data: data["activity"]["name"], id="sleep"),
+    pytest.param(lambda: sleep(120), lambda catalog, data: data["activity"]["name"], id="sleep"),
     pytest.param(lambda: travel("公司"), lambda catalog, data: data["activity"]["name"], id="travel"),
 ])
 def test_inspector_activity_summary_uses_the_shared_wording(engine_factory, capsys, request_factory, phrase):

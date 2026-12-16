@@ -3,6 +3,12 @@
 from __future__ import annotations
 
 from worldmock.foundation.models import FrozenModel
+from worldmock.simulation_engine.body.sleep import (
+    AWAKE_NAP_MAX_MINUTES,
+    GRADE_TIRED_MIN,
+    NET_SLEEP_DEBT_NOTICE_MIN_H,
+    net_sleep_debt_hours,
+)
 import math
 import logging
 from bisect import bisect_right
@@ -215,17 +221,22 @@ def social_need_level(need: float) -> str:
     return _band_level(need, SOCIAL_BASE_LEVEL, SOCIAL_BANDS)
 
 
-def sleep_debt_phrase(deficit_hours: float) -> str:
-    """@brief 睡前提示：现在睡大约多久能补满欠的觉，只给半小时一档的时长，不给身体原值。
+def sleep_debt_phrase(deficit_hours: float, sleep_need_hours: float, sleepiness_value: float) -> str:
+    """@brief 睡前提示：按跨日净欠觉给半小时一档的补觉时长，并在清醒且无跨日欠觉时提示小憩上限。
 
-    欠的觉超过 12 小时写 12 小时以上，不到一刻钟写不欠觉，其余四舍五入到半小时。
+    跨日净欠觉超过 12 小时写超过 12 小时，不到一刻钟写现在不欠觉（清醒档附小憩上限），其余四舍五入到半小时。
     """
-    if deficit_hours > 12:
-        return "现在睡，12 小时以上才能补满"
-    if deficit_hours < 0.25:
+    net_debt = net_sleep_debt_hours(deficit_hours, sleep_need_hours)
+    if net_debt > 12:
+        return "除日常睡眠外，往日欠的觉超过 12 小时"
+    if net_debt < NET_SLEEP_DEBT_NOTICE_MIN_H:
+        if sleepiness_value < GRADE_TIRED_MIN:
+            return f"现在不欠觉；此刻清醒，至多小憩 {AWAKE_NAP_MAX_MINUTES} 分钟"
         return "现在不欠觉"
-    steps = math.floor(deficit_hours * 2 + 0.5)
-    return "现在睡，约半小时能补满" if steps == 1 else f"现在睡，约 {steps / 2:g} 小时能补满"
+    steps = math.floor(net_debt * 2 + 0.5)
+    if steps == 1:
+        return "除日常睡眠外，多睡约半小时可补齐往日欠的觉"
+    return f"除日常睡眠外，多睡约 {steps / 2:g} 小时可补齐往日欠的觉"
 
 
 def summarize_felt_levels(values: Mapping[str, float], energy: EnergyReading) -> dict[str, str]:

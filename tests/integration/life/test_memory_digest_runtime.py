@@ -201,7 +201,11 @@ def _counted_entries(monkeypatch, empty: bool = False) -> list[str]:
 def test_day_digest_payload_numbers_category_parts_of_full_entries(engine_factory):
     """日回顾的用户消息逐字节等于写死的输入：先饮食、后工作、再生活连续编号；混合条目在两类各出一行，只含各自的行和项；
     做完的查询带「当时查到」；跨过零点的收尾条目「时刻」为 24:00，排在类内最后；空类为 []；人物卡片与工作区的同一文字。"""
-    engine = engine_factory(mutate=_stop("2026-01-07T08:00:00"))
+    def stop_with_debt(persona, config):
+        _stop("2026-01-07T08:00:00")(persona, config)
+        persona["initial_state"]["sleep_debt_hours"] = 24.0
+
+    engine = engine_factory(mutate=stop_with_debt)
     _rich_day(engine)
     client = StubMemoryDigestClient()
     assert _digests(engine, client) == [{"agent_id": 1, "tier": "day", "period": "2026-01-05", "fallback": []}]

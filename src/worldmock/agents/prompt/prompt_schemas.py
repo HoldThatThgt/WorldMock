@@ -31,6 +31,7 @@ from worldmock.configuration.persona.role import (
     CLOSENESS_TEXTS,
     FAMILIAR_ATTACHMENT_TEXTS,
     REPEAT_FATIGUE_TEXTS,
+    SLEEP_STYLE_TEXTS,
 )
 from worldmock.configuration.persona.work_schedule import DUTY_DAYS, DUTY_STATUSES, WEEKDAY_NAMES
 from worldmock.state.model.memory import MEMORY_CATEGORIES, MEMORY_DIGEST_TEXT_LIMITS
@@ -166,10 +167,11 @@ COMPACT_TOOL_LAYER_SCHEMA: dict[str, Any] = {
 
 TOOL_LAYER_SCHEMA["$defs"] = {"compact": COMPACT_TOOL_LAYER_SCHEMA}
 
-#: 统一静态 Role 生理层两键（constitution 未配置时为 null，键名必填不省略）。
+#: 统一静态 Role 生理层三键（constitution 未配置时为 null，键名必填不省略；sleep_style 取自封闭定性作息表）。
 _PHYSIOLOGY = _object({
     "age": {"type": "integer"},
     "constitution": _NULLABLE_TEXT,
+    "sleep_style": {"enum": list(SLEEP_STYLE_TEXTS)},
 })
 #: 统一静态 Role 心理层四子表（大五 OCEAN、价值观与应对、领域偏好与口味两档定性句）。
 _PSYCHOLOGY = _object({

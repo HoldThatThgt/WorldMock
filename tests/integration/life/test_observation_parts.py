@@ -66,6 +66,7 @@ def test_a_past_day_part_follows_the_activity_phase_after_midnight(engine_factor
     recorded = record_observations(monkeypatch)
 
     def evening(persona, config):
+        persona["initial_state"]["sleep_debt_hours"] = 8.0
         config["start_time"] = datetime.fromisoformat("2026-01-05T20:00:00+08:00")
         config["stop_time"] = datetime.fromisoformat("2026-01-07T20:00:00+08:00")
 

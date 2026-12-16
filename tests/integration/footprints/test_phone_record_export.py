@@ -55,9 +55,10 @@ def phone_day(engine):
     _, bought = act(engine, label, purchase("冰美式", "平台笔记本"))
     assert bought.status == "in_progress", bought.error_code
     finish_activity(engine, bought, "desk")
-    _, nap = act(engine, "desk-nap", sleep(480))
-    assert nap.status == "in_progress", nap.error_code
-    finish_activity(engine, nap, "desk-nap")
+    for idx in range(4):
+        _, nap = act(engine, f"desk-nap-{idx}", sleep(120))
+        assert nap.status == "in_progress", nap.error_code
+        finish_activity(engine, nap, f"desk-nap-{idx}")
     _, errand = act(engine, "to-store", travel("四季便利", "驾车"))
     assert errand.status == "in_progress", errand.error_code
     finish_activity(engine, errand, "to-store")

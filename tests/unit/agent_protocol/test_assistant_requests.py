@@ -79,6 +79,8 @@ _VALID_SESSION_PAYLOADS = {
         {"reply": "答" * ASSISTANT_REPLY_MAX_CHARS,
          "referenced_goods_ids": [f"g-{i}" for i in range(ASSISTANT_REFERENCED_IDS_MAX)],
          "referenced_place_ids": [f"p-{i}" for i in range(ASSISTANT_REFERENCED_IDS_MAX)]},
+        {"reply": "第一条建议：清淡饮食。\n第二条建议：早点休息。",
+         "referenced_goods_ids": [], "referenced_place_ids": []},
     ),
 }
 
@@ -114,6 +116,16 @@ def test_assistant_models_registry_and_strict_schema_contracts() -> None:
         serialized = json.dumps(schema, ensure_ascii=False)
         for forbidden in _FORBIDDEN_SCHEMA_TOKENS:
             assert forbidden not in serialized, f"{tool_name} schema leaked {forbidden}"
+        if tool_name in ("query_memories", "query_footprints"):
+            for prop_name, prop_schema in schema["properties"].items():
+                if prop_name in ("time", "start_date", "end_date"):
+                    patterns = ([prop_schema["pattern"]] if "pattern" in prop_schema else
+                                [branch["pattern"] for branch in prop_schema.get("anyOf", []) if "pattern" in branch])
+                    assert patterns and all(p.startswith("^") and p.endswith("$") for p in patterns)
+                else:
+                    assert '"pattern"' not in json.dumps(prop_schema)
+        else:
+            assert '"pattern"' not in serialized, f"{tool_name} schema must not contain wire pattern"
         validator = Draft202012Validator(schema)
         for sample in samples:
             assert list(validator.iter_errors(sample)) == []

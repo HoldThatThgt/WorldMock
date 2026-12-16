@@ -34,14 +34,16 @@ def _fixed_context_window(monkeypatch) -> None:
 
 
 def _after_a_long_day(persona, config):
-    """周一 07:00 开始、持续两天；人物惯常 08:00 起床，开始时已经醒了 23 小时。"""
+    """周一 07:00 开始、持续两天；人物惯常 08:00 起床，开始时已经醒了 23 小时并带有跨日欠觉。"""
     persona["physiology"]["sleep_need_hours"] = 8.0
+    persona["initial_state"]["sleep_debt_hours"] = 14.0
     config["start_time"] = datetime.fromisoformat("2026-01-05T07:00:00+08:00")
     config["stop_time"] = datetime.fromisoformat("2026-01-07T07:00:00+08:00")
 
 
 def _evening(persona, config):
-    """周一 20:00 开始、持续三天。"""
+    """周一 20:00 开始、持续三天，带跨日欠觉以便当晚 20:15 即可开始长睡。"""
+    persona["initial_state"]["sleep_debt_hours"] = 8.0
     config["start_time"] = datetime.fromisoformat("2026-01-05T20:00:00+08:00")
     config["stop_time"] = datetime.fromisoformat("2026-01-08T20:00:00+08:00")
 
@@ -145,8 +147,8 @@ async def test_run_with_naps_exports_clean_memory_sources_and_makes_no_memory_mo
 
     await run.conclude_and_start()
     await run.conclude_and_sleep(60, memory("早上又歇了一会儿。"))
-    await run.conclude_and_sleep(600, memory("午前眯了一会儿，精神好些了。"))
-    await run.conclude_and_sleep(600)
+    await run.conclude_and_sleep(120, memory("午前眯了一会儿，精神好些了。"))
+    await run.conclude_and_sleep(120)
     await run.conclude()
     assert {kind for kind, _ in run.model.requests} == {"action"}
 

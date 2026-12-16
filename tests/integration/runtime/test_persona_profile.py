@@ -19,6 +19,7 @@ from worldmock.configuration.persona.role import (
     PERSONA_ROLE_HANZI_BUDGET,
     REPEAT_FATIGUE_TEXTS,
     compile_persona_role,
+    compile_sleep_style,
     format_role_markdown,
     role_hanzi_count,
 )
@@ -80,7 +81,14 @@ def test_frozen_persona_role_reaches_the_native_agent_prompt_as_the_persona_laye
     system = system_message()["content"]
     assert persona == role
     assert persona["name"] == persona_cfg.name
-    assert persona["physiology"] == {"age": 32, "constitution": persona_cfg.physiology.constitution}
+    assert persona["physiology"] == {
+        "age": 32,
+        "constitution": persona_cfg.physiology.constitution,
+        "sleep_style": compile_sleep_style(
+            persona_cfg.physiology.chronotype_midsleep,
+            persona_cfg.physiology.sleep_need_hours,
+        ),
+    }
     assert persona["sociology"]["occupation"] == "产品经理"
     assert persona["sociology"]["living_arrangement"] == "与伴侣合租两居室"
     assert [(row["person"], row["role"], row["closeness"]) for row in persona["sociology"]["relationships"]] == [

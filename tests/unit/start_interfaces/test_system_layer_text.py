@@ -93,10 +93,10 @@ _RULES = (
     ("同时最多两项活动，槽位 1 和槽位 2 各放一项：出行、睡眠和在地点做事占槽位 1，购买、搜索和用内容 app 占槽位 2。"
      "在地点做事可以同时购买、搜索或用内容 app；睡眠要求槽位 2 空着。"
      "进行中和刚结束待收尾的活动都占槽位，暂停让出槽位。"),
-    ("sleep 写的分钟数在 10 到 720 之间；就在当前地点睡，地点须能睡。"
+    ("sleep 写的分钟数在 10 到 720 之间（环境层困意为「清醒」且无往日欠觉时，至多小憩 120 分钟）；就在当前地点睡，地点须能睡。"
      "睡着后到你写的时长才会再请你决策，提醒、推送和送达都不会叫醒你；"
-     "过去一天睡得太少时，可能再多睡二十分钟到一小时。工具层 sleep 一行的 note 写现在睡大约多久能补满欠的觉，"
-     "只供参考，睡多久由你自己写。"),
+     "过去一天睡得太少时，可能再多睡二十分钟到一小时。工具层 sleep 一行的 note 写往日欠觉与当前可睡提示，"
+     "只供参考，睡多久结合人设层 physiology.sleep_style、身体困意与当下安排由你自己写。"),
     ("出发前先暂停或结束必须在原地的活动，未完成的搜索也要先结束；app 互动和快递购买可以随出行继续。"
      "地点活动到达别处前不能继续。"),
     ("活动自然结束后先用 conclude_activity 收尾，搜索除外；report_status 写进展；"
@@ -205,8 +205,8 @@ def test_new_rules_are_the_proposal_text_byte_for_byte():
 def test_action_rules_and_the_whole_list_match_their_digests():
     """行动规则与整表摘要与现行定稿一致。"""
     rules = LIFE_SYSTEM_LAYER["rules"]
-    assert _digest([*rules[3:15], *rules[16:21]]) == "3db31142edb7762d6281af6e64358e1b7bc6c4525a9214e1f53302cd9f92bbf7"
-    assert _digest(rules) == "b4dcf180e748f0e56ddc72d90cb536223dba1f310b15d757cea3e3728206bfa8"
+    assert _digest([*rules[3:15], *rules[16:21]]) == "df8afe5d876f8afc538e0fe9d06ced4eafa354cc439bc779310fdf9fea4bee55"
+    assert _digest(rules) == "90dd0f69abd80796e559e0a88e68996475caa10a010bcd13c33ee4e508d7a5be"
 
 
 def test_the_palate_rule_is_appended_last_without_numbers_or_retired_words():
@@ -279,11 +279,11 @@ def test_prompt_fingerprint_binds_only_the_life_system_layer_and_the_layer_schem
     template = {"life": LIFE_SYSTEM_LAYER, "layer_schemas": LAYER_SCHEMAS}
     encoded = json.dumps(template, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
     assert life_prompt_sha256() == hashlib.sha256(encoded).hexdigest() == (
-        "d17284d9bc34cc98eb3eff03332bad9e1ca7292513bcdd69d462937c44148233")
+        "71af1a33d2950960c769693fb50c2d6ed5e8ea7af2fd8f4ccc9f6f2b8d63075e")
     template_on = {"life": with_assistant, "layer_schemas": LAYER_SCHEMAS}
     encoded_on = json.dumps(template_on, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
     assert life_prompt_sha256(True) == hashlib.sha256(encoded_on).hexdigest() == (
-        "e39d44ad230cf3304c36ff5ba10406b7d2c90923072ea4b18f25f7e65b9c1b77")
+        "9ede6f4bf8c548dd775cbc339d38ea0373b14042cf079c25c8394a911fe647ed")
     assert life_prompt_sha256() != life_prompt_sha256(True)
 
 
@@ -291,11 +291,11 @@ def test_the_life_system_layer_bytes_and_the_tool_fingerprint_are_unchanged():
     """生活决策无助手默认模式的 system 消息正文摘要与 11 工具指纹稳定，启用助手模式产出独立摘要与 12 工具指纹。"""
     content = system_message()["content"]
     assert hashlib.sha256(content.encode()).hexdigest() == (
-        "8134d675faf5d794d2fe1df6896f413df351eda340bae9a08ba77ef820d6e6b6")
+        "e26d8974e8f438569a34816fbf2760b71fd14d7589b9eda455e95d368ed26066")
     assert hashlib.sha256(system_message(True)["content"].encode()).hexdigest() == (
-        "4b16750c614b2c4c20c08a8ca3eabcfb405b4b708d98732e3c861e0940111c4e")
+        "3a9dc4afa7132afe5358521dbc21cb2c9eb1d646eb2142534e23d22eea0c22b1")
     assert life_tool_schema_sha256() == (
-        "83d544600ccb20b057d7d69d6af26cb685b1ea9181c5de0d25e4990de6706d79")
+        "244f0f976944c0898f55c080595464c937182140898676da5d9a289bbc63679d")
     assert life_tool_schema_sha256(True) == (
-        "dca1e6494fe4fb936ee914cecaf592c7a92de2ff35304801131a17a2dc30ce80")
+        "2b8958c7e955ce9b836d20efd2ece479f07db537b8f294a26e8c78159ed30110")
     assert life_tool_schema_sha256() != life_tool_schema_sha256(True)

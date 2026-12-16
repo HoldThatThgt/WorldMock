@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Annotated, Literal
+from typing import Literal
 
 from pydantic import Field, model_validator
 
 from worldmock.exchange_engine.definitions.constants import CONTENT_FILTER_QUEUE_MAX_ITEMS
-from worldmock.state.interaction.schema import ToolRequestModel
+from worldmock.state.interaction.schema import NonBlankWireStr, ToolRequestModel
 from worldmock.state.logging import _LOGGER
 
 __all__ = [
@@ -52,7 +52,7 @@ class SubmitContentFilterRequest(ToolRequestModel):
     """@brief 提交本批通过筛选的内容标识列表、播放模式结论与简短中文说明。"""
 
     #: 本批通过筛选并按顺序输出的内容标识列表。
-    selected_ids: list[Annotated[str, Field(pattern=r"\S")]] = Field(
+    selected_ids: list[NonBlankWireStr] = Field(
         description="本批通过筛选并按顺序输出的内容标识列表，没有合格条目时写空列表。"
     )
     #: 本次筛选的模式结论（push、single、browse 或 empty）。
@@ -60,7 +60,7 @@ class SubmitContentFilterRequest(ToolRequestModel):
         description="本次筛选的模式结论：推送单条、单次打开、顺播短队列或本批无合格内容。"
     )
     #: 用简短中文说明筛选或淘汰的主要依据。
-    reason: Annotated[str, Field(pattern=r"\S")] = Field(
+    reason: NonBlankWireStr = Field(
         description="用简短中文说明筛选或淘汰的主要依据。"
     )
 

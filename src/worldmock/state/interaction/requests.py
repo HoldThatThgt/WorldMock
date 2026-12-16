@@ -20,7 +20,7 @@ from worldmock.state.planning.errands import (
 from worldmock.state.planning.schedule import MAX_PLAN_GOALS, PLAN_GOAL_MAX_CHARS, IntentKind
 
 from worldmock.state.world.kinds import ActivityChange
-from worldmock.state.interaction.schema import ToolRequestModel, purpose_only_schema
+from worldmock.state.interaction.schema import NonBlankWireStr, ToolRequestModel, purpose_only_schema
 from worldmock.state.logging import _LOGGER
 
 
@@ -40,7 +40,7 @@ class PlanGoalInput(FrozenModel):
     model_config = ConfigDict(json_schema_extra=purpose_only_schema(
         "今日计划的一个目标：意图、目标文字、提醒时刻与大致时刻。"))
     intent_kind: IntentKind
-    goal: str = Field(pattern=r"\S")
+    goal: NonBlankWireStr
     remind_time: Annotated[str, Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")] | None
     around_time: Annotated[str, Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")] | None
 
@@ -133,9 +133,9 @@ class StartMainActivityRequest(ToolRequestModel):
 
     action: Literal[MAIN_ACTIVITY_ACTIONS] = Field(
         description="做什么：travel 出行，interact 在当前地点做一件事，sleep 睡觉。")
-    target: str = Field(pattern=r"\S", description=(
+    target: NonBlankWireStr = Field(description=(
         "travel 写目的地地点的完整名称；interact 写当前所在地点的完整名称；sleep 写要睡的分钟数，只写数字，例如 470。"))
-    detail: Annotated[str, Field(pattern=r"\S")] | None = Field(description=(
+    detail: NonBlankWireStr | None = Field(description=(
         "travel 写出行方式的名称，照工具层该目的地下列出的写；interact 写要做的那件事的名称，"
         "照工具层当前地点下列出的写；sleep 写 null。"))
 
@@ -166,13 +166,13 @@ class StartSideActivityRequest(ToolRequestModel):
     action: Literal[SIDE_ACTIVITY_ACTIONS] = Field(
         description="做什么：purchase 购买商品，interact 使用内容 app。")
     #: 购买的商品名列表或单个内容 app 名称数组。
-    target: list[Annotated[str, Field(pattern=r"\S")]] = Field(description=(
+    target: list[NonBlankWireStr] = Field(description=(
         "名称数组。purchase 逐份写商品的完整名称，同一个名称写两次就是两份；interact 只写一个内容 app 的完整名称。"))
     #: 主动打开内容 app 时的可选简短意图；purchase 与随便浏览写 null。
-    detail: Annotated[str, Field(pattern=r"\S")] | None = Field(
+    detail: NonBlankWireStr | None = Field(
         description="purchase 写 null；interact 打开内容 app 有明确目的时写简短意图，随便浏览写 null。")
     #: 想用来下单的 app 名称原文，必填、没有缺省值；没有想法写 null（模型的工具格式不允许可省略的字段）。
-    prefer: Annotated[str, Field(pattern=r"\S")] | None = Field(
+    prefer: NonBlankWireStr | None = Field(
         description="purchase 写想用来下单的内容 app 的完整名称，没有想法写 null；interact 写 null。")
 
     @model_validator(mode="after")
@@ -202,8 +202,8 @@ SEARCH_QUERY_MAX_CHARS = 200
 class SearchWorldRequest(ToolRequestModel):
     """@brief 在手机应用或同城目录中搜索可买商品、报价或地点。"""
 
-    query: str = Field(pattern=r"\S", description="想找的商品特征、预算或同城地点说明。")
-    prefer: Annotated[str, Field(pattern=r"\S")] | None = Field(
+    query: NonBlankWireStr = Field(description="想找的商品特征、预算或同城地点说明。")
+    prefer: NonBlankWireStr | None = Field(
         description="意向使用的下单应用完整名称，没有意向写 null。")
 
     @field_validator("query")
@@ -225,9 +225,9 @@ class AskAssistantRequest(ToolRequestModel):
     """@brief 打开手机上的个人助手应用提问或继续追问。"""
 
     #: 要打开的个人助手应用完整名称。
-    app: str = Field(pattern=r"\S", description="要打开的个人助手应用完整名称。")
+    app: NonBlankWireStr = Field(description="要打开的个人助手应用完整名称。")
     #: 向个人助手提出的问题或继续追问的正文。
-    prompt: str = Field(pattern=r"\S", description="向个人助手提出的问题或继续追问的正文。")
+    prompt: NonBlankWireStr = Field(description="向个人助手提出的问题或继续追问的正文。")
     #: 是否开启新对话。
     new_chat: bool = Field(description="是否开启新对话，开启新话题写布尔真值，接着当前对话追问写布尔假值。")
 
@@ -246,7 +246,7 @@ class RecallTaskSummaryRequest(ToolRequestModel):
     """@brief 按本轮可见的任务、当日目标或活动名称只读回看进展（会话名不在七层中出现，不可回看）。"""
 
     model_config = ConfigDict(json_schema_extra=purpose_only_schema())
-    task_name: str = Field(pattern=r"\S")
+    task_name: NonBlankWireStr
 
 
 #: 检索记忆的时间范围格式（主循环 search_memory 与个人助手子会话 query_memories 共用）。
@@ -314,7 +314,7 @@ def _validate_control_items(tool: str, items: list[Any]) -> list[Any]:
 
 
 def _validate_summary(summary: str) -> str:
-    """@brief 自述不超过 500 字符（DeepSeek strict 禁 maxLength，由本地校验兜住；非空白由 Schema 的 pattern 约束）。"""
+    """@brief 自述不超过 500 字符（DeepSeek strict 禁 maxLength，由本地校验兜住；非空白由 NonBlankWireStr 本地校验约束）。"""
     if len(summary) > 500:
         _LOGGER.error("Activity control summary exceeds its character limit")
         raise ValueError("must be within 500 characters")
@@ -353,12 +353,12 @@ class ErrandChange(ToolRequestModel):
     model_config = ConfigDict(json_schema_extra=purpose_only_schema(
         "一条个人事务的变更：做什么、名称、要办成的事、备注、提醒钟点与取消原因。"))
     change: Literal["新增", "更新", "取消"] = Field(description="这条变更做什么，从列出的三种里选一种。")
-    name: str = Field(pattern=r"\S", description="事务的名称，新增时自己起，之后照待办层里的写法写。")
-    item: Annotated[str, Field(pattern=r"\S")] | None = Field(description="要取得的商品名称。")
+    name: NonBlankWireStr = Field(description="事务的名称，新增时自己起，之后照待办层里的写法写。")
+    item: NonBlankWireStr | None = Field(description="要取得的商品名称。")
     quantity: int | None = Field(description="要办成的份数。")
-    memo: Annotated[str, Field(pattern=r"\S")] | None = Field(description="用自己的话写打算怎么办、去哪办。")
+    memo: NonBlankWireStr | None = Field(description="用自己的话写打算怎么办、去哪办。")
     remind_time: Annotated[str, Field(pattern=_CLOCK_PATTERN)] | None = Field(description="想被提醒去办这件事的钟点。")
-    reason: Annotated[str, Field(pattern=r"\S")] | None = Field(description="不办了的原因。")
+    reason: NonBlankWireStr | None = Field(description="不办了的原因。")
 
     @field_validator("name")
     @classmethod
@@ -431,8 +431,8 @@ class ActivityProgressItem(ToolRequestModel):
     """@brief 播报或暂停的一项：活动名与人物自述。"""
 
     model_config = ConfigDict(json_schema_extra=purpose_only_schema("一项活动：活动名与进展。"))
-    activity_name: str = Field(pattern=r"\S", description=_ACTIVITY_NAME_FORMAT)
-    summary: str = Field(pattern=r"\S", description="用自己的话写这项活动到此刻的进展。")
+    activity_name: NonBlankWireStr = Field(description=_ACTIVITY_NAME_FORMAT)
+    summary: NonBlankWireStr = Field(description="用自己的话写这项活动到此刻的进展。")
 
     @field_validator("summary")
     @classmethod
@@ -555,9 +555,9 @@ class ConclusionMemory(ToolRequestModel):
     model_config = ConfigDict(json_schema_extra=purpose_only_schema("一条想记住的事：类型、文字、重要程度与关键词。"))
     type: Literal["commitment", "goal", "conflict", "resolution", "identity", "routine", "reflection"] = Field(
         description="这条记忆的类型，从列出的七种里选一种；对人的看法与对事物的偏好另外写。")
-    text: str = Field(pattern=r"\S", description="用自己的话写下想记住的事，不写编号或身份串。")
+    text: NonBlankWireStr = Field(description="用自己的话写下想记住的事，不写编号或身份串。")
     importance: float = Field(ge=0, le=1, description="这件事对自己的重要程度，0 到 1 之间的数。")
-    keywords: list[Annotated[str, Field(pattern=r"\S")]] = Field(description="便于日后回想的几个关键词。")
+    keywords: list[NonBlankWireStr] = Field(description="便于日后回想的几个关键词。")
 
     @field_validator("text")
     @classmethod
@@ -580,11 +580,11 @@ class ConclusionView(ToolRequestModel):
     model_config = ConfigDict(json_schema_extra=purpose_only_schema("一条看法或偏好：类型、对象、文字、重要程度与关键词。"))
     type: Literal["relationship", "preference"] = Field(
         description="看法的类型：对某个人的看法，或对某样东西、地方、事情的偏好。")
-    about: str = Field(pattern=r"\S", description="看法或偏好的对象：人照人设层里的写法写名字或称呼，东西、地方或事情"
-                                                  "写它的名称。")
-    text: str = Field(pattern=r"\S", description="用自己的话写下这条看法或偏好，不写编号或身份串。")
+    about: NonBlankWireStr = Field(description="看法或偏好的对象：人照人设层里的写法写名字或称呼，东西、地方或事情"
+                                               "写它的名称。")
+    text: NonBlankWireStr = Field(description="用自己的话写下这条看法或偏好，不写编号或身份串。")
     importance: float = Field(ge=0, le=1, description="这条看法或偏好对自己的重要程度，0 到 1 之间的数。")
-    keywords: list[Annotated[str, Field(pattern=r"\S")]] = Field(description="便于日后回想的几个关键词。")
+    keywords: list[NonBlankWireStr] = Field(description="便于日后回想的几个关键词。")
 
     @field_validator("text")
     @classmethod
@@ -604,8 +604,8 @@ class ActivityConclusionItem(ToolRequestModel):
     """@brief 结束的一项：活动名、总结、普通记忆与看法（两者都必填，可以为空列表）。"""
 
     model_config = ConfigDict(json_schema_extra=purpose_only_schema("结束的一项活动：活动名、总结、想记住的事与看法。"))
-    activity_name: str = Field(pattern=r"\S", description=_ACTIVITY_NAME_FORMAT)
-    summary: str = Field(pattern=r"\S", description="用自己的话写这项活动的总结。")
+    activity_name: NonBlankWireStr = Field(description=_ACTIVITY_NAME_FORMAT)
+    summary: NonBlankWireStr = Field(description="用自己的话写这项活动的总结。")
     memories: Annotated[
         list[ConclusionMemory],
         WithJsonSchema({"type": "array", "items": ConclusionMemory.model_json_schema(mode="validation")}),

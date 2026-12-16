@@ -672,7 +672,10 @@ def _ending_line(engine, activity_id, label):
 
 
 def _sleep_until(engine, moment: int) -> None:
-    """在家睡到 moment 以后再等人物空下来：其间有决策机会就收尾、播报，空闲时按剩下的分钟数睡（10 到 720 分钟）。"""
+    """在家睡到 moment 以后再等人物空下来：其间有决策机会就收尾、播报，空闲时按当前可睡上限分次推进。"""
+    from worldmock.simulation_engine.body.sleep import AWAKE_NAP_MAX_MINUTES, long_sleep_allowed, sleepiness
+    from worldmock.simulation_engine.observation.layers.projection import hour_of_day
+
     for counter in itertools.count():
         now = engine.context.state.current_time
         if now >= moment:
@@ -685,7 +688,11 @@ def _sleep_until(engine, moment: int) -> None:
         if busy:
             settle_decision(engine, f"night-{counter}")
             continue
-        _, slept = act(engine, f"night-{counter}", sleep(min(720, max(10, (moment - now) // 60))))
+        hour = hour_of_day(now, engine.context.config.timezone)
+        body = engine.context.state.agents[1].body
+        current = sleepiness(body.sleep_pressure, hour, body.chronotype_midsleep)
+        cap = 720 if long_sleep_allowed(current, body.sleep_deficit_hours, body.sleep_need_hours) else AWAKE_NAP_MAX_MINUTES
+        _, slept = act(engine, f"night-{counter}", sleep(min(cap, max(10, (moment - now) // 60))))
         assert slept.status == "in_progress", slept.error_code
     _until_free(engine)
 

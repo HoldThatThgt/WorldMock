@@ -477,7 +477,7 @@ def test_plan_day_is_no_person_tool_and_revision_carries_remind_time() -> None:
     fields = tool["parameters"]["properties"]["goals"]["items"]["properties"]
     assert set(fields) == {"intent_kind", "goal", "remind_time", "around_time"}
     assert tool["parameters"] == deepseek_strict_schema(REQUEST_MODELS["revise_day_plan"])
-    assert fields["goal"]["pattern"] == r"\S"
+    assert fields["goal"]["type"] == "string" and "pattern" not in fields["goal"]
     for clock in ("remind_time", "around_time"):
         assert fields[clock]["anyOf"] == [{"pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$", "type": "string"},
                                           {"type": "null"}]

@@ -32,6 +32,8 @@ from worldmock.state.world.activity import ActivityState
 from worldmock.state.world.world import WorldState
 from worldmock.simulation_engine.activities.lifecycle.sessions import current_session
 from worldmock.simulation_engine.activities.travel.travel import Trip, plan_trip
+from worldmock.simulation_engine.body.sleep import AWAKE_NAP_MAX_MINUTES, long_sleep_allowed, sleepiness
+from worldmock.simulation_engine.observation.layers.projection import hour_of_day
 from worldmock.resource_engine.catalog.travel_methods import travel_method, travel_methods
 from worldmock.simulation_engine.scheduling.clock.weather import trip_weather_factor
 
@@ -215,7 +217,7 @@ def _main_refusal(context: Context, main: Call | None, side: Call | None) -> Blo
     elif main.action == "interact":
         refusal = _location_refusal(context, main.rows[0])
     else:
-        refusal = _sleep_place_refusal(context)
+        refusal = _sleep_call_refusal(context, main.rows[0])
     return None if refusal is None else Blocked(refusal, (main.tool,))
 
 
@@ -353,6 +355,28 @@ def _location_refusal(context: Context, row: Mapping[str, Any]) -> Refusal | Non
     if locked is not None:
         return locked
     return location_prerequisite_refusal(context.inputs.catalog, row["selected_action"], location, moment, agent)
+
+
+def _sleep_call_refusal(context: Context, row: Mapping[str, Any]) -> Refusal | None:
+    """@brief 睡眠准入：先验地点资格、营业与房晚，再在写入超过小憩上限的分钟数时核验困意或跨日净欠觉。"""
+    place_refusal = _sleep_place_refusal(context)
+    if place_refusal is not None:
+        return place_refusal
+    minutes = row.get("minutes")
+    if minutes is None or minutes <= AWAKE_NAP_MAX_MINUTES:
+        return None
+    hour = hour_of_day(context.state.current_time, context.inputs.config.timezone)
+    body = context.state.agents[context.agent_id].body
+    current = sleepiness(body.sleep_pressure, hour, body.chronotype_midsleep)
+    if long_sleep_allowed(current, body.sleep_deficit_hours, body.sleep_need_hours):
+        return None
+    return Refusal(
+        "ACTIVITY_PRECONDITION_UNMET",
+        f"Long sleep over {AWAKE_NAP_MAX_MINUTES} minutes requires feeling tired or having prior-day sleep debt; "
+        "the body is currently wide awake with no sleep debt.",
+        f"Do other activities until tired, or take a short nap of at most {AWAKE_NAP_MAX_MINUTES} minutes.",
+        ("sleepiness",),
+    )
 
 
 def _sleep_place_refusal(context: Context) -> Refusal | None:

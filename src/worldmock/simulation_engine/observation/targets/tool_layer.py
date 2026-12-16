@@ -20,6 +20,8 @@ from worldmock.simulation_engine.activities.content.content_select import (
     pinned_push_content,
 )
 from worldmock.simulation_engine.body.felt import sleep_debt_phrase
+from worldmock.simulation_engine.body.sleep import sleepiness
+from worldmock.simulation_engine.observation.layers.projection import hour_of_day
 from worldmock.simulation_engine.observation.wording.guidance import Refusal
 from worldmock.simulation_engine.activities.content.location_activities import running_series_note, unit_facts
 from worldmock.state.world.activity import ActivityState
@@ -263,13 +265,20 @@ def _action_row(context: LayerContext, row: dict, action: dict) -> dict:
     elif name == "purchase":
         facts.update(_purchase_facts(context, row))
     elif name == "sleep":
-        facts["note"] = sleep_debt_phrase(agent.body.sleep_deficit_hours)
+        facts["note"] = _sleep_note(context, agent)
     elif row["kind"] == "location":
         facts.update(unit_facts([context.catalog.contents[key] for key in action["content_ids"]], agent))
     else:
         facts.update(_app_facts(context, row))
     return {"action": name, "detail": action["detail"], "available": action["note"] is None,
             "reason": action["note"], **facts}
+
+
+def _sleep_note(context: LayerContext, agent) -> str:
+    """@brief 按观察同源本地时刻与困意生成睡眠行的跨日欠觉与清醒期小憩上限提示。"""
+    hour = hour_of_day(context.state.current_time, context.config.timezone)
+    current = sleepiness(agent.body.sleep_pressure, hour, agent.body.chronotype_midsleep)
+    return sleep_debt_phrase(agent.body.sleep_deficit_hours, agent.body.sleep_need_hours, current)
 
 
 def _app_facts(context: LayerContext, row: dict) -> dict:

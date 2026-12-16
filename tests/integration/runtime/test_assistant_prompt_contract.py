@@ -103,9 +103,9 @@ async def test_hidden_mode_preserves_zero_intrusion_across_prompt_tools_identity
     assert ASSISTANT_TOOL not in sys_msg["content"]
     import hashlib
 
-    assert life_prompt_sha256(False) == "d17284d9bc34cc98eb3eff03332bad9e1ca7292513bcdd69d462937c44148233"
+    assert life_prompt_sha256(False) == "71af1a33d2950960c769693fb50c2d6ed5e8ea7af2fd8f4ccc9f6f2b8d63075e"
     assert hashlib.sha256(sys_msg["content"].encode("utf-8")).hexdigest() == (
-        "8134d675faf5d794d2fe1df6896f413df351eda340bae9a08ba77ef820d6e6b6"
+        "e26d8974e8f438569a34816fbf2760b71fd14d7589b9eda455e95d368ed26066"
     )
     assert life_prompt_sha256(False) != life_prompt_sha256(True)
 
@@ -117,9 +117,11 @@ async def test_hidden_mode_preserves_zero_intrusion_across_prompt_tools_identity
     assert mi.tool_schema_sha256s["action"] == life_tool_schema_sha256(False)
 
     # 真实主循环请求下发 11 个工具，callable_index 不含 assistant_apps。
-    engine = engine_factory(mutate=lambda _p, cfg: cfg.__setitem__(
-        "stop_time", datetime.fromisoformat("2026-01-06T08:00:00+08:00"),
-    ))
+    def hidden_window(persona, cfg):
+        persona["initial_state"]["sleep_debt_hours"] = 24.0
+        cfg["stop_time"] = datetime.fromisoformat("2026-01-06T08:00:00+08:00")
+
+    engine = engine_factory(mutate=hidden_window)
     stage_day_plan(engine, submitted=True)
     obs, [request], _, _ = await decide(engine, "hidden-check", [
         ToolResponse(MAIN_TOOL, main_arguments("sleep", "480")),

@@ -62,7 +62,7 @@ def test_unpaid_callback_expense_does_not_block_accepted_activity(engine_factory
     rules = [rule("unaffordable", {"class": "action", "key": "sleep"},
                   {"type": "transfer", "direction": "expense", "amount_fen": 200001})]
     engine = engine_factory(callback_environment(tmp_path, rules))
-    _, result = act(engine, "sleep", sleep())
+    _, result = act(engine, "sleep", sleep(120))
     assert result.status == "in_progress"
     assert engine.context.state.accounts == {"agent:1": 200000, "external:scenario": -200000}
     effect = changes(engine)[0]
@@ -90,7 +90,10 @@ def test_callback_reminder_has_no_content_selection_or_wake(engine_factory, tmp_
         {"type": "state_delta", "state": "driving_stock", "delta": -1},
         notify={"when": {"state": "driving_stock", "below": 3}, "channel": "app_push",
                 "app_id": "bilibili", "text": "Remember your supplies."})]
-    engine = engine_factory(callback_environment(tmp_path, rules))
+    engine = engine_factory(
+        callback_environment(tmp_path, rules),
+        mutate=lambda persona, _cfg: persona["initial_state"].__setitem__("sleep_debt_hours", 8.0),
+    )
     _, result = act(engine, "sleep", sleep())
     end = engine.context.state.activities[result.activity_id].planned_end_at
     while engine.context.state.current_time < end:
