@@ -13,8 +13,8 @@ from zoneinfo import ZoneInfo
 
 #: 工作地点：场景所选地点里的办公室（显示名取地图）。
 OFFICE = "office"
-#: 标准班次：09:00–18:00，午休 12:00–13:30（自当地零点起的分钟）。
-STANDARD_SHIFT = {"starts": 540, "ends": 1080, "breaks": [[720, 810]]}
+#: 标准班次：09:00–18:00，午休 12:00–13:30。
+STANDARD_SHIFT = {"starts": "09:00", "ends": "18:00", "breaks": [["12:00", "13:30"]]}
 #: 必须有班次的日历字段与必须不当班的日历字段（同加载检查）。
 _SHIFT_REQUIRED = ("makeup_work_dates",)
 _OFF_DUTY = ("spring_festival_dates", "sick_leave_date", "personal_leave_date")
@@ -35,7 +35,8 @@ def weekday_schedule(document: dict, shift: dict | None = None, workplace: str =
     """与场景日历一致的工作安排：周一至周五同一班次、周末 null；时间窗内的补班日写班次例外，落在工作日的春节、病假、
     事假日写 null 例外（周末本来不当班，不另写）。"""
     shift = dict(STANDARD_SHIFT if shift is None else shift)
-    weekly = {str(day): (dict(shift) if day < 5 else None) for day in range(7)}
+    weekdays = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+    weekly = {weekdays[day]: (dict(shift) if day < 5 else None) for day in range(7)}
     exceptions: dict[str, dict | None] = {}
     for field in _SHIFT_REQUIRED:
         exceptions.update({day.isoformat(): dict(shift) for day in window_dates(document, field)})

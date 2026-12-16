@@ -31,22 +31,22 @@ def _warned_environment(tmp_path):
 
 
 def test_fixture_environment_has_no_input_warnings():
-    """夹具环境有 app 内容、地点名都是自然名称：新建运行的输入没有警告，工作区输入照样带着由人设表构造的卡片。"""
+    """夹具环境有 app 内容、地点名都是自然名称：新建运行的输入没有警告，工作区输入带着由人设表编译的统一静态角色。"""
     frozen = inputs()
     specs, warnings = creation_inputs(frozen)
     assert warnings == [] and input_warnings(frozen) == []
-    assert specs[0]["profile"]["persona_card_struct"]["tastes"]["media"] == ["长视频", "短视频"]
+    assert specs[0]["profile"]["persona_role"]["psychology"]["preferences"]["apps"] == ["哔哩哔哩", "抖音"]
 
 
 def test_actual_input_warnings_are_frozen_and_exported(engine_factory, tmp_path):
-    """没有 app 内容而人设表写了媒介、地点显示名带坐标：两条警告按真实目录算出，冻结进清单并计入导出的质量报告。"""
+    """没有 app 内容而人设表写了常用应用、地点显示名带坐标：两条警告按真实目录算出，冻结进清单并计入导出的质量报告。"""
     root = _warned_environment(tmp_path)
     loaded = load_environment(root, metadata_loader=fixture_metadata)
     specs, warnings = creation_inputs(loaded)
-    assert specs[0]["profile"]["persona_card_struct"]
+    assert specs[0]["profile"]["persona_role"]
     assert [(row["code"], row["agent_id"]) for row in warnings] == [
         ("CONTENT_EMPTY_WITH_MEDIA_TASTES", 1), ("LOCATION_NAME_SUSPICIOUS", None)]
-    assert warnings[0]["details"] == {"media": ["长视频", "短视频"], "habits": []}
+    assert warnings[0]["details"] == {"apps": ["哔哩哔哩", "抖音"], "coping": []}
     assert warnings[1]["details"] == {"location_id": "park", "name": SUSPICIOUS_NAME, "patterns": ["coordinates"]}
     engine = engine_factory(environment_root=root, create_options={"input_warnings": warnings})
     assert engine.context.store.manifest["input_warnings"] == warnings
@@ -71,10 +71,10 @@ def test_new_run_writes_each_input_warning_to_the_manifest_options_and_the_opera
     metadata_service(monkeypatch, frozen)
     prepared = _prepare_new_run(RunRequest(root, tmp_path / "run", "warned", "warned"))
     options = _creation_options(prepared)
-    assert list(options) == ["input_warnings", "persona_habit_responses"]
+    assert list(options) == ["input_warnings"]
     assert [row["code"] for row in options["input_warnings"]] == [
         "CONTENT_EMPTY_WITH_MEDIA_TASTES", "LOCATION_NAME_SUSPICIOUS"]
-    assert options["persona_habit_responses"] == {1: ["公园慢跑半小时", "读几页小说"]}
+    assert "persona_habit_responses" not in options
     assert "world_dynamics" not in options and "same_second_continuation" not in options
     logged = [json.loads(line) for path in sorted((tmp_path / "run/logs").glob("*"))
               for line in path.read_text(encoding="utf-8").splitlines()]

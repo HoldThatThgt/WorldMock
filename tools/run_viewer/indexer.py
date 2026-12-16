@@ -42,12 +42,20 @@ from tools.run_viewer.wording_adapter import (
 )
 
 #: 工具层名称与阶段标签常量，与 quality.py 保持完全一致。
-_CACHE_SCHEMA_VERSION = 2
+_CACHE_SCHEMA_VERSION = 3
 _SYNC_COMMIT_PAGES = 16
 _PLAN_DAY_PURPOSE = "plan_day"
 _MEMORY_DIGEST_PURPOSE = "memory_digest"
 _SEARCH_SESSION_PURPOSE = "search_session"
 _ASSISTANT_SESSION_PURPOSE = "assistant_session"
+_CONTENT_FILTER_PURPOSE = "content_filter"
+_PURPOSE_CLASS: dict[str, str] = {
+    _PLAN_DAY_PURPOSE: "plan_day",
+    _MEMORY_DIGEST_PURPOSE: "memory_digest",
+    _SEARCH_SESSION_PURPOSE: "search_session",
+    _ASSISTANT_SESSION_PURPOSE: "assistant_session",
+    _CONTENT_FILTER_PURPOSE: "content_filter",
+}
 _START_MAIN_TOOL = "start_main_activity"
 _REFLECTION_TOOL = "submit_reflection"
 _SAFE_RUN_ID_RE = re.compile(r"[^A-Za-z0-9._-]+")
@@ -379,18 +387,12 @@ def open_cache_ro(cache_path: Path) -> sqlite3.Connection:
 
 
 def classify_model_call(req_event: dict, prev_feedback_code: str | None) -> str:
-    """@brief 与 quality.py 同口径判定单次模型请求的九类调用分类。"""
+    """@brief 与 quality.py 同口径判定单次模型请求的十类调用分类。"""
     data = req_event.get("data") if isinstance(req_event.get("data"), Mapping) else req_event
     purpose = data.get("purpose")
     request = data.get("request")
-    purpose_map = {
-        _PLAN_DAY_PURPOSE: "plan_day",
-        _MEMORY_DIGEST_PURPOSE: "memory_digest",
-        _SEARCH_SESSION_PURPOSE: "search_session",
-        _ASSISTANT_SESSION_PURPOSE: "assistant_session",
-    }
-    if purpose in purpose_map:
-        return purpose_map[purpose]
+    if purpose in _PURPOSE_CLASS:
+        return _PURPOSE_CLASS[purpose]
     if purpose is not None or not isinstance(request, Mapping):
         return "unrecognized"
     tools = request.get("tools")

@@ -87,7 +87,7 @@ def without_work_schedule(root):
     """副本的人设去掉整个工作安排。"""
     path = next((root / "personas").glob("*.toml"))
     document = tomlkit.parse(path.read_text(encoding="utf-8"))
-    del document["work_schedule"]
+    del document["sociology"]["work_schedule"]
     path.write_text(tomlkit.dumps(document), encoding="utf-8", newline="\n")
     return root
 
@@ -159,7 +159,7 @@ def main(action, target, detail=None):
 
 def side(action, *targets):
     """start_side_activity 的请求参数。"""
-    return {"action": action, "target": list(targets), "prefer": None}
+    return {"action": action, "target": list(targets), "detail": None, "prefer": None}
 
 
 def test_memory_categories_are_food_work_life_in_this_order():
@@ -365,13 +365,13 @@ def test_errand_lines_take_the_category_of_the_errand_goods(tmp_path):
     ("search_world", {"query": "奶茶", "prefer": None}, "饮食"),
     ("search_world", {"query": "饮料", "prefer": None}, "饮食"),
     ("search_world", {"query": "商品", "prefer": None}, "生活"),
-    ("start_side_activity", {"action": "purchase", "target": ["纸巾"], "prefer": None}, "生活"),
-    ("start_side_activity", {"action": "purchase", "target": ["洗衣液"], "prefer": None}, "生活"),
-    ("start_side_activity", {"action": "purchase", "target": ["纸巾", "冰美式"], "prefer": None}, "生活"),
-    ("start_side_activity", {"action": "purchase", "target": ["纸巾", "柠檬茶"], "prefer": None}, "饮食"),
-    ("start_side_activity", {"action": "purchase", "target": ["茶具set"], "prefer": None}, "生活"),
+    ("start_side_activity", {"action": "purchase", "target": ["纸巾"], "detail": None, "prefer": None}, "生活"),
+    ("start_side_activity", {"action": "purchase", "target": ["洗衣液"], "detail": None, "prefer": None}, "生活"),
+    ("start_side_activity", {"action": "purchase", "target": ["纸巾", "冰美式"], "detail": None, "prefer": None}, "生活"),
+    ("start_side_activity", {"action": "purchase", "target": ["纸巾", "柠檬茶"], "detail": None, "prefer": None}, "饮食"),
+    ("start_side_activity", {"action": "purchase", "target": ["茶具set"], "detail": None, "prefer": None}, "生活"),
     ("search_world", {"query": "饮 料", "prefer": None}, "饮食"),
-    ("start_side_activity", {"action": "purchase", "target": [" 纸 巾 ", "柠 檬茶"], "prefer": None}, "饮食"),
+    ("start_side_activity", {"action": "purchase", "target": [" 纸 巾 ", "柠 檬茶"], "detail": None, "prefer": None}, "饮食"),
 ])
 def test_rejected_purchase_and_search_use_rows_then_the_text_rule(tmp_path, store, tool, payload, category):
     """名称先对商品类别名、再对商品名（去空白、不分大小写），都对不上才看文字；任一个名称为饮食即饮食。"""
@@ -548,7 +548,8 @@ def _case_purchase(log):
     orders = [_order("o-1", "tissue", True), _order("o-2", "lemon-tea", False)]
     buying = _state("buy", "d-buy:a", "home", "10:00", kind="purchase", order_ids=["o-1", "o-2"])
     request = log.add("action_requested", at(MONDAY, "10:00"), {"tool_name": "start_side_activity", "request": {
-        "action": "purchase", "target": ["纸巾", "柠檬茶"], "prefer": None}}, wakeup_id="d-buy", action_id="d-buy:a")
+        "action": "purchase", "target": ["纸巾", "柠檬茶"], "detail": None, "prefer": None}},
+        wakeup_id="d-buy", action_id="d-buy:a")
     log.add("action_result", at(MONDAY, "10:00"), {"status": "in_progress", "activity": buying, "data": {
         "orders": [{**order, "paid_at": None} for order in orders]}}, wakeup_id="d-buy", action_id=request.action_id,
         activity_id="buy")
@@ -607,7 +608,7 @@ def _case_start(log):
     """开始组的开始行：取槽位 1 那一项（公司里的工作），不看同组购买柠檬茶。"""
     work = _state("work", "d-pair:a1", "office", "10:00", app_id=None, content_id="topic-sales", played=[])
     tea = _state("buy", "d-pair:a2", "office", "10:00", kind="purchase", order_ids=["o-1"])
-    for tool, body, activity in (("start_side_activity", {"action": "purchase", "target": ["柠檬茶"], "prefer": None},
+    for tool, body, activity in (("start_side_activity", {"action": "purchase", "target": ["柠檬茶"], "detail": None, "prefer": None},
                                   tea), ("start_main_activity", {"action": "interact", "target": "公司",
                                                                  "detail": "季度销售数据整理"}, work)):
         request = log.add("action_requested", at(MONDAY, "10:00"), {"tool_name": tool, "request": body},
@@ -622,7 +623,7 @@ def _case_start(log):
 def _case_rejection(log):
     """被拒行与它的正文：被拒的购买柠檬茶 → 饮食；被拒的控制请求的被拒行与正文都是生活。"""
     request = log.add("action_requested", at(MONDAY, "10:00"), {"tool_name": "start_side_activity", "request": {
-        "action": "purchase", "target": ["柠檬茶"], "prefer": None}, "self_note": "想喝柠檬茶。"},
+        "action": "purchase", "target": ["柠檬茶"], "detail": None, "prefer": None}, "self_note": "想喝柠檬茶。"},
         wakeup_id="d-buy", action_id="d-buy:a")
     log.add("action_result", at(MONDAY, "10:00"), {"status": "rejected", "data": {}}, wakeup_id="d-buy",
             action_id=request.action_id)

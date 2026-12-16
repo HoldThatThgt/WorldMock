@@ -28,7 +28,7 @@ def inputs(environment_root: Path | None = None):
 
 
 def profile():
-    """@brief 返回默认环境第一个人物的卡片配置资料。"""
+    """@brief 返回默认环境第一个人物的统一静态 Role 配置资料。"""
     frozen = inputs()
     return creation_inputs(frozen)[0][0]["profile"]
 
@@ -155,6 +155,7 @@ async def turns_with_history(
 
 async def decide(engine, label: str, responses, agent_id: int = 1):
     """@brief 准备屏障、开启沙盒、经 LifeAgent 运行并提交屏障；返回观察、模型请求、已登记工具名与动作结果。"""
+    from tests.life.conftest import stage_default_content_filters
     from tests.life.environment_runtime import action_result
     from worldmock.agents.life_agent import LifeAgent, person_inputs
 
@@ -167,6 +168,9 @@ async def decide(engine, label: str, responses, agent_id: int = 1):
     binding = resolved_binding(model, frozen=frozen, stage="action", agent_id=agent_id)
     agent_inputs = person_inputs(frozen.persona_by_id[agent_id], has_assistant=bool(frozen.catalog.assistant_app_ids))
     outcome = await LifeAgent(agent_inputs).decide_wakeup(wakeup, sandbox, binding)
+    filter_tasks = engine.prepare_interact_filters([outcome])
+    if filter_tasks:
+        stage_default_content_filters(engine, filter_tasks)
     engine.commit_barrier([outcome])
     committed = [
         event for event in engine.context.store.iter_events(engine.context.store.last_event_seq)

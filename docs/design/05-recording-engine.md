@@ -26,7 +26,7 @@ flowchart LR
 - **一步世界推进**：版本恰好加一的新世界与至少一条因果事件。调用方同时交上这一步出发时的世界，存储先核对它与已提交
   世界的规范 JSON 逐字节相同，不同即以 `Engine world differs from the committed world` 拒绝；新世界在写入前已按加载口径
   复校。事件的 `state_version_before` 与 `state_version_after` 是推进前后的两个版本。
-- **证据追加**：只写事件，不接收、不改写世界。观察、模型请求与响应（含 `purpose = "search_session"` 或 `purpose = "assistant_session"` 且 `activity_id` 指向所属搜索或个人助手活动的子会话调用证据）、记忆更新、`decision_started` 与
+- **证据追加**：只写事件，不接收、不改写世界。观察、模型请求与响应（含 `purpose = "search_session"`、`purpose = "assistant_session"` 指向所属活动的子会话证据，以及 `purpose = "content_filter"` 的按需内容过滤证据）、记忆更新、`decision_started` 与
   `action_requested`、`run_failed` 和零点计划与回顾失败时的模型证据都是证据追加，事件的前后版本都等于当前已提交版本。
   证据追加不能带资金变化；初始注资只属于创建世界的那一步推进。
 
@@ -40,7 +40,7 @@ SHA-256，存储的正文是它的 zlib 流（见「冻结输入、检查点与�
 
 ## 事件与来源
 
-事件信封携带运行、顺序、时间、人物、唤醒（`wakeup_id`，替换旧 `decision_id`）、动作和活动身份（`activity_id`，搜索与个人助手子会话调用证据填所属搜索或个人助手活动身份），以及 `resource_changes`。
+事件信封携带运行、顺序、时间、人物、唤醒（`wakeup_id`，替换旧 `decision_id`；`app_push` 触发的 `content_filter` 证据允许为 `null`）、动作（`app_push` 触发的 `content_filter` 为 `null`）和活动身份（`activity_id`，搜索与个人助手子会话调用证据填所属搜索或个人助手活动身份，`content_filter` 为 `null`），以及 `resource_changes`。
 资金变化只允许信封字段，删除 data 内的重复账本。付款与收入支出必须引用真实两个账户并守恒。
 当前活动种类只有 `sleep`、`travel`、`interact`、`purchase`、`search`（`ActivityKind.SEARCH`）、`assistant`（`ActivityKind.ASSISTANT`）。拒绝旧等待、工作、社交、消息、旧 `query` 与旧 app 活动快照。
 活动快照只出现在环境写下、人物可见的事件里：受理、拒绝、动作结果、活动进度和环境事件。
@@ -156,8 +156,8 @@ SHA-256，存储的正文是它的 zlib 流（见「冻结输入、检查点与�
 模型请求与观察里的大表各只存一次，读出的证据与写入前相同：
 
 - **模型证据**：模型调用逐次留证。
-  - 请求事件 `model_request` 的 `data.request` 是交给模型客户端的完整请求：人物唤醒回合、搜索子会话、个人助手子会话、零点计划与回顾都恰为 `model`、`messages`、`tools`、`tool_choice`、`max_tokens`、`extra_body` 六个键，消息与工具原样（主唤醒请求发出前已过日内 Compaction 校验与必要重建）；HTTP 正文由 litellm 从这六个键生成，`extra_body` 的键并入正文顶层。当绑定档案的 `prompt_cache_key` 为 `True` 时，仅主循环 `action` 请求在 `extra_body` 内注入 `"prompt_cache_key": f"{run_id}:a{agent_id}:{local_date}"`（与 `"thinking"` 并存）；`plan_day`、`memory_digest`、`search_session` 与 `assistant_session` 不注入 `prompt_cache_key`。两类重试次数不在请求里，记在运行清单的 `model_identity`（按档案表逐档冻结）。存储层的 `last_agent_action_request_seq` 查询不依赖 `thinking` 开关，精确匹配 `data.purpose IS NULL`、`tool_choice = 'auto'` 且 `tools` 含 `start_main_activity` 的主循环请求；`read_wakeup_observations(agent_id, wakeup_id, observed_at)` 替代旧的 `read_decision_observations`。
-  - 搜索子会话 `LLM Search Session` 内部产生的所有 `model_request` 与 `model_response`，在事件信封上填写 `activity_id = search_activity_id`，`data.purpose` 写 `"search_session"`，`call_id` 写 `{action_id}:search:{turn:04d}:attempt:1`；个人助手子会话 `AssistantSessionRunner` 内部产生的所有 `model_request` 与 `model_response`，在事件信封上填写 `activity_id = assistant_activity_id`、`wakeup_id = origin_wakeup_id`、`action_id`，`data.purpose` 写 `"assistant_session"`，`call_id` 写 `{action_id}:assistant:{turn:04d}:attempt:1`；两者均自动纳入 `token_stats` 与 `by_call_class` 计量。
+  - 请求事件 `model_request` 的 `data.request` 是交给模型客户端的完整请求：人物唤醒回合、搜索子会话、个人助手子会话、按需内容过滤重抽（`content_filter`）、零点计划与回顾都恰为 `model`、`messages`、`tools`、`tool_choice`、`max_tokens`、`extra_body` 六个键，消息与工具原样（主唤醒请求发出前已过日内 Compaction 校验与必要重建）；HTTP 正文由 litellm 从这六个键生成，`extra_body` 的键并入正文顶层。当绑定档案的 `prompt_cache_key` 为 `True` 时，仅主循环 `action` 请求在 `extra_body` 内注入 `"prompt_cache_key": f"{run_id}:a{agent_id}:{local_date}"`（与 `"thinking"` 并存）；`plan_day`、`memory_digest`、`search_session`、`assistant_session` 与 `content_filter` 均不注入 `prompt_cache_key`。两类重试次数不在请求里，记在运行清单的 `model_identity`（按档案表逐档冻结）。存储层的 `last_agent_action_request_seq` 查询不依赖 `thinking` 开关，精确匹配 `data.purpose IS NULL`、`tool_choice = 'auto'` 且 `tools` 含 `start_main_activity` 的主循环请求；`read_wakeup_observations(agent_id, wakeup_id, observed_at)` 替代旧的 `read_decision_observations`。
+  - 搜索子会话 `LLM Search Session` 内部产生的所有 `model_request` 与 `model_response`，在事件信封上填写 `activity_id = search_activity_id`，`data.purpose` 写 `"search_session"`，`call_id` 写 `{action_id}:search:{turn:04d}:attempt:1`；个人助手子会话 `AssistantSessionRunner` 内部产生的所有 `model_request` 与 `model_response`，在事件信封上填写 `activity_id = assistant_activity_id`、`wakeup_id = origin_wakeup_id`、`action_id`，`data.purpose` 写 `"assistant_session"`，`call_id` 写 `{action_id}:assistant:{turn:04d}:attempt:1`；按需内容过滤运行器 `ContentFilterRunner` 产生的所有 `model_request` 与 `model_response`，在事件信封上填写 `activity_id = None`、`data.purpose = "content_filter"`，其中 `interact` 通道填所属 `wakeup_id`、`action_id` 与 `call_id = "{action_id}:content-filter:b{batch_index}:attempt:{attempt}"`，`app_push` 通道填 `wakeup_id = None`、`action_id = None` 与 `call_id = "{scheduled_id}:content-filter:b{batch_index}:attempt:{attempt}"`（草稿阶段 `occurred_at` 强制占位 `0`，正常提交由主线程覆写为当刻 `current_time`，异常中止由 `record_failed_evidence` 对齐至已提交 `state.current_time` 后无损补写落盘）。三者均自动纳入 `token_stats` 与 `by_call_class` 计量。
   - 同一调用的响应或失败事件 `model_response` 的 `data.request` 恒为 null（键照常出现），`caused_by` 恰一项，指向它的请求事件。请求只存一次；零点计划与回顾的证据本就如此。其余键照旧：`phase`、`call_id`、`attempt`、`response`、`error`，响应带 `protocol_feedback` 时也照旧。
   - 环境登记请求时记下请求规范 JSON 的 sha256；登记响应或失败时，核对它带来的请求与之相同。比较按规范内容，内容相同、只是重新构造（例如键的插入次序不同）的请求照常接受。
   - 不同说明请求在调用途中被改动：先写英文错误日志 `Model <phase> for call <call_id> carries a request that differs from its recorded request`，再抛 `ProtocolError("Model exchange request differs from its recorded request")`。这条响应不写入，运行按故障停下。
@@ -226,7 +226,7 @@ flowchart LR
 app_touch、payment_notification 和 order_notification 是系统点事实，不拥有播放、停留或复看时长。
 「支付成功」由抽到的支付 app 发；抽到直付时由下单的内容 app 发，到店且直付不发。三种订单通知都由下单的内容 app 发。
 内容消费使用实际内容结算区间和当前内容身份，不能使用活动起止墙钟差计算，暂停时间不计入。
-人物点名使用的内容 app 一条放完自动接下一条（见[模拟引擎](04-simulation-engine.md)「出行、内容与搜索」），条与条之间是结算边界，前后两段首尾相接，
+人物点名使用的内容 app 休闲浏览沿已审短队列 `approved_queue` 顺播下一条（见[模拟引擎](04-simulation-engine.md)「出行、内容与搜索」），条与条之间是结算边界，前后两段首尾相接，
 所以一次使用不论放了几条都只有一行 `app_use`，`segments` 只被暂停分开；每一条各有自己的进度事件、`content_consumed` 行和 `played` 经历，
 一条被别的结算边界切成几段时照旧是几行。人物收尾结束的一次使用 `status` 是 `cancelled`；人读文字的终局写「结束使用」（见[模拟引擎](04-simulation-engine.md)「出行、内容与搜索」），不改这个机器字段。
 
@@ -366,7 +366,7 @@ app 名按事件的 `app_id` 取；功能 app 也在冻结的 app 目录里，�
 
 一段不间断、不跨零点的活动，时间线的行和查看器时间轴该活动的标签写出的是同一句。暂停后恢复、或跨过零点的活动，时间线分成几行、各列各的，查看器按活动与执行段保留同一显示名并在悬停与抽屉详情中把各段的内容列全；
 受理之后一秒都没有推进就结束的活动，时间线没有这一行，查看器仍写出受理时选中的那一条。
-标题上限只在同一条写法包含多条内容时起作用：时间线的一行在自动接续之下就是一整次使用，查看器抽屉与时间轴副槽位连续使用组也是；`inspect_run.py` 与经历句每行只有一条内容。
+标题上限只在同一条写法包含多条内容时起作用：时间线的一行覆盖休闲顺播或单次使用的一整次活动，查看器抽屉与时间轴副槽位连续使用组也是；`inspect_run.py` 与经历句每行只有一条内容。
 
 经历句交给写法的快照只有三项：`kind` 是 `interact`，`location_id` 是这项活动的地点，`data.app_id` 是经历的 `app_id`；内容序列只有经历的 `content_id` 一条。
 一条内容被结算边界切成几段仍是几句，系列逐集一句。
@@ -430,7 +430,7 @@ flowchart LR
 
 - **数据源识别与运行活性**：`detect_source` 优先识别导出目录（存在 `manifest.json` 且顶层含 `frozen_run_manifest` 字典及 `artifacts.events.path`），其次识别运行目录（存在含 `agent_ids` 与 `window` 的 `manifest.json` 及 `footprints.sqlite`）。无初始目录启动时 `GET /api/meta` 返回 `{"loaded": false, "run_id": null, "source_kind": null, "recent_runs": [...]}`；`GET /api/sources` 返回当前路径与 `.work/runs/` 下按 `manifest.json` 更新时间倒序发现的运行列表；仅限本机回环客户端（`127.0.0.1` / `::1`）调用 `POST /api/open-source` 或桌面桥接 `open_path` / `pick_folder` / `pick_folder_path` 切换源（若传入目录内文件路径则自动归一到其所属父目录；若传入顶层无 `manifest.json` 但包含 `export/manifest.json` 或 `run/manifest.json` 的执行打包目录，优先归一至 `export` 目录，其次 `run` 目录；切换失败时保留原加载源不变）。运行身份 `run_id` 与运行时区 `window.timezone` 取自运行清单，工作区 `MEMORY.md` 直接读取运行目录 `agents/agent_<编号>/MEMORY.md`；当打开运行目录时复用 `worldmock.runtime.monitoring.status`（`read_status`、`event_type_counts`）报告 `liveness`（`running`、`waiting_for_model`、`stale`、`stopped` 或 `null`），仅在活性为 `running` 或 `waiting_for_model` 时前端默认开启每 `2500 ms` 一次串行 `GET /api/meta?sync=1` 实时盯盘刷新。
 - **目录外缓存与严格零写入**：全部派生观察索引保存在源目录之外（默认仓库根或当前工作目录下的 `.work/viewer-cache/<run_id>-<source_kind>-<path_sha256_12>.sqlite`，支持 `--cache-dir` 覆盖且严禁置于 `target_dir` 内部或等于 `target_dir`）。打开运行目录的 SQLite 连接一律使用 `?mode=ro` URI 并执行 `PRAGMA query_only=ON;`，读 JSONL、清单、`MEMORY.md` 与 `assets/<sha256>` 仅用只读句柄，绝不在目标目录创建锁文件、WAL 或 `-shm` 副产物。
-- **原子前缀指纹核对与增量分页同步**：每次打开与同步先探测源头 `(first_event_id, check_event_id, latest_seq)`：若缓存缺失、`meta_state` 缺失、或缓存记录的 `(run_id, source_kind, first_event_id, indexed_through_seq, indexed_event_id)` 五元组与源头不符（如覆盖重跑、分支回退或空库截断），立即关闭并删除旧缓存及同前缀 `-wal`/`-shm` 并从 `event_seq = 1` 重建。同步期间严格沿用 `EVENT_PAGE_SIZE = 256` 分页：运行目录每页读完即在 `finally` 关闭只读连接，页间不持读锁以避免与运行宿主 `120` 秒写事务争锁；导出目录则由 `meta_state.source_byte_cursor` 记录续扫偏移，从 `events.jsonl` 按换行增量读取（遇末尾半行即停），持久化精确 `(byte_offset, byte_length)` 与 `balance_accumulators_json`（保证增量同步后的每笔 `balance_after_fen` 连续准确）。
+- **原子前缀指纹核对与增量分页同步**：查看器观察索引缓存结构版本为 `_CACHE_SCHEMA_VERSION = 3`（将 `purpose == "content_filter"` 纳入索引分类 `_PURPOSE_CLASS`，不增加主唤醒 `turn_count` 且不覆盖 `sub_session_kind`）。每次打开与同步先探测源头 `(first_event_id, check_event_id, latest_seq)`：若缓存缺失、`meta_state` 缺失、缓存版本不符，或缓存记录的 `(run_id, source_kind, first_event_id, indexed_through_seq, indexed_event_id)` 五元组与源头不符（如覆盖重跑、分支回退或空库截断），立即关闭并删除旧缓存及同前缀 `-wal`/`-shm` 并从 `event_seq = 1` 重建。同步期间严格沿用 `EVENT_PAGE_SIZE = 256` 分页：运行目录每页读完即在 `finally` 关闭只读连接，页间不持读锁以避免与运行宿主 `120` 秒写事务争锁；导出目录则由 `meta_state.source_byte_cursor` 记录续扫偏移，从 `events.jsonl` 按换行增量读取（遇末尾半行即停），持久化精确 `(byte_offset, byte_length)` 与 `balance_accumulators_json`（保证增量同步后的每笔 `balance_after_fen` 连续准确）。
 - **观察分件与按需正文水合**：`observation` 的七张`观察分件`大表与完整 `model_request`/`model_response` 正文绝不复制进观察索引，索引建库阶段仅提取 `balance_fen`、`location_id`、`body.values.*` 与 `active_activities` 等标量字段。只有在右侧抽屉穿透单次`唤醒`或单条事件原文（`GET /api/wakeup/{wakeup_id}`、`GET /api/event/{seq}`）时，`read_raw_event` 才从运行目录按需开启只读连接调用 `rehydrate_observation` 解码`观察分件`，或从导出目录 `events.jsonl` 按 `(byte_offset, byte_length)` 单次寻址读取原行。
 - **冻结目录容错读取**：`wording_adapter.py` 直接读取目标目录磁盘上的 `assets/<sha256>`，只要求文件存在、字节数等于清单 `size_bytes` 且每非空行能解析为 JSON 字典；任何必需目录缺失或损坏均写入对应英文 `logging.error(...)`、记入 `/api/meta` 的 `catalog.missing_assets` 并以 `_FaultTolerantMapping` 输出「名称缺失（<身份>）」，确保查看器不因残缺素材崩溃。
 
@@ -442,12 +442,12 @@ flowchart LR
 
 - **多尺度交互、像素密度刻度与三档细节层次（LOD）**：支持顶部预设窗口切换（`全程`、`月`、`周`、`日`、`6小时`、`1小时`）、全程全局缩略导航带（Minimap Brush，叠加每日令牌开销与异常标尺，支持拖选聚焦）、以光标为中心的鼠标滚轮缩放、水平拖拽平移（带同档 LOD 视口预取缓冲以消除拖拽白边）、键盘快捷键及双击时间段或活动条聚焦放大至微观尺度；顶部时间轴按视口像素密度自适应生成跨夏令时对齐的日零点主刻度与日内整点次刻度。`GET /api/timeline` 依据窗口跨越天数 `span_days = (end - start) / 86400.0` 自动切换三档 LOD：`span_days > 7.0` 为 `macro`（宏观密度：主/副轨按像素桶堆叠活动类型时长占比、唤醒轨聚合异常钉、同城短停留合并）；`0.25 < span_days <= 7.0`（含 1 天「日」预设）为 `meso`（中观详情：真实活动条块、完整 `location_stays`、规范中文城市天气标签、跨城出行连线与全部唤醒节点）；`span_days <= 0.25`（`<= 6` 小时）为 `micro`（微观秒级：追加逐段 `activity_segments` 边界、内容完成标记与 `app_foreground`/`order_notification`/`payment_notification` 手机事件标记）。
 - **多人物独立折叠分轨与 Min-Max 保真曲线**：以 `AGENT_PALETTE` 为任意多位数字人分配独立色带与可折叠分轨组，每组依次呈现：`地点停留`轨（含规范中文城市天气标签与跨城出行连线）、`主槽位`/`副槽位`双行活动轨（按条块像素宽度严格测量截断，同组`连续使用`悬浮与选中联动高亮并在连续跨度上显示合并展示名称与`悬停分录`）、`唤醒与异常`双层轨（区分常规、`action_rejected`、`truncation_retry`、`day_session_compacted` 与挂起恢复的`搜索子会话`/`个人助手子会话`，异常标记置顶呈现，密集常规唤醒退化为刻度细线以避免遮挡），以及拆分为上下两带的生理与资金曲线轨——`能量与胃口`轨（带千卡参考刻度、饥饿/紧急警戒底色与`顺`/`腻`胃口结论标记）与`状态与余额`轨（睡眠债、放松需要、社交需要与账户余额读数），左栏按曲线同色标注各指标名。`GET /api/series` 在采样点数 `N <= width_px * 2` 时返回原始点（`mode: "raw"`），在 `N > width_px * 2` 时按 `B = max(60, width_px // 2)` 个像素时间桶保留极值按时间先后输出（`mode: "minmax"`），确保短时饥饿低谷（`< 800 kcal` / `< 400 kcal`）与余额骤降绝不被均值平滑抹掉，并在进食/收货时刻叠加`胃口结论`标记。
-- **右侧唤醒与日会话增量穿透抽屉**：点击时间轴条块、唤醒点、曲线点、拒绝榜单或事件行即自动展开抽屉并按需水合该次 `唤醒`（`GET /api/wakeup/{wakeup_id}`）。默认渲染以当次唤醒为中心的增量流：上/下唤醒与仅异常唤醒快速跳转、由 `model_request` `进度层`或 `errand_lifecycle` 提取的 `reminded_errands`、当刻客观处境卡与 `工具层.gate` 五项门禁灯、入站边界 `role: "tool"` 差量、双向提取的思考原文（兼容 `model_response` 的 `message.reasoning_content` / `provider_specific_fields.reasoning_content` 与同日 `model_request` 历史 `assistant` 思考轨迹）、原生工具调用与沙盒拒绝（突出 `error_code`、`reason` 与未核验 `self_note`），并在挂起位置原地内嵌可折叠的`搜索子会话`与`个人助手子会话`轨迹及 `Fact Guard` 核验卡片。切换 `include_full=1` 可按需水合完整七层切片（对紧凑 `groups` 形态调用 `expand_tool_layer` 展开为 `targets` 再生成下钻条目）、`day_session_compacted` `折叠摘要`、同人物同阶段前序请求块级 `diff` 与原始 JSON。
-- **长程诊断与双目标受控只读 SQL 审计**：第二视角提供 `年回顾 -> 月回顾 -> 日回顾` 三级联查（点击 `cited_event_ids`/`source_event_ids` 直接定位右侧抽屉）、`今日计划`、`个人事务`生命周期、`memory_updated`（按需分批展开）与 `MEMORY.md` 原文，全量分页消费流水（补全逐笔 `balance_after_fen`）、门店品质与外卖天气延误（`weather_delay_seconds`、`late_by_seconds`）及`胃口结论`台账，以及按 `CALL_CLASSES` 统计的日度令牌/缓存命中率堆叠与 `action_rejected` 排行榜。第三视角提供服务端分页事件流与 `POST /api/sql` 受控只读 SQL 控制台：同时施加单语句 `SELECT`/`WITH`/`EXPLAIN` 检查、`?mode=ro` + `PRAGMA query_only=ON`、`conn.set_authorizer` 白名单（拒绝一切写操作、`ATTACH`/`DETACH`、`PRAGMA` 与事务语句）、`5.0` 秒 `set_progress_handler` 超时保护与 `200` 行返回上限（`truncated` 标记）；运行目录开放 `index` 与只读 `run`（`footprints.sqlite`）双目标，导出目录禁止 `target="run"` 并返回 HTTP `403`。
+- **右侧唤醒与日会话增量穿透抽屉**：点击时间轴条块、唤醒点、曲线点、拒绝榜单或事件行即自动展开抽屉并按需水合该次 `唤醒`（`GET /api/wakeup/{wakeup_id}`）。默认渲染以当次唤醒为中心的增量流：上/下唤醒与仅异常唤醒快速跳转、由 `model_request` `进度层`或 `errand_lifecycle` 提取的 `reminded_errands`、当刻客观处境卡与 `工具层.gate` 五项门禁灯、入站边界 `role: "tool"` 差量、双向提取的思考原文（兼容 `model_response` 的 `message.reasoning_content` / `provider_specific_fields.reasoning_content` 与同日 `model_request` 历史 `assistant` 思考轨迹）、原生工具调用与沙盒拒绝（突出 `error_code`、`reason` 与未核验 `self_note`），并在对应位置原地内嵌可折叠的`搜索子会话`、`个人助手子会话`及 `内容过滤重抽`（`purpose == "content_filter"`）轨迹与 `Fact Guard` 核验卡片（不混入主行动轮次）。切换 `include_full=1` 可按需水合完整七层切片（对紧凑 `groups` 形态调用 `expand_tool_layer` 展开为 `targets` 再生成下钻条目）、`day_session_compacted` `折叠摘要`、同人物同阶段前序请求块级 `diff` 与原始 JSON。
+- **长程诊断与双目标受控只读 SQL 审计**：第二视角提供 `年回顾 -> 月回顾 -> 日回顾` 三级联查（点击 `cited_event_ids`/`source_event_ids` 直接定位右侧抽屉）、`今日计划`、`个人事务`生命周期、`memory_updated`（按需分批展开）与 `MEMORY.md` 原文，全量分页消费流水（补全逐笔 `balance_after_fen`）、门店品质与外卖天气延误（`weather_delay_seconds`、`late_by_seconds`）及`胃口结论`台账，以及按 `CALL_CLASSES`（含 `content_filter`「内容过滤重抽」）统计的日度令牌/缓存命中率堆叠与 `action_rejected` 排行榜。第三视角提供服务端分页事件流与 `POST /api/sql` 受控只读 SQL 控制台：同时施加单语句 `SELECT`/`WITH`/`EXPLAIN` 检查、`?mode=ro` + `PRAGMA query_only=ON`、`conn.set_authorizer` 白名单（拒绝一切写操作、`ATTACH`/`DETACH`、`PRAGMA` 与事务语句）、`5.0` 秒 `set_progress_handler` 超时保护与 `200` 行返回上限（`truncated` 标记）；运行目录开放 `index` 与只读 `run`（`footprints.sqlite`）双目标，导出目录禁止 `target="run"` 并返回 HTTP `403`。
 
 ### 运行查看器里的连续使用
 
-一次 app 使用里一条接一条地放，本来就是一项活动；但一次使用停下（放完一条后没有能接的内容而停下，或被人物收尾结束）、
+一次 app 使用在休闲浏览沿已审队列 `approved_queue` 顺播时，本来就是一项活动；但一次使用停下（单条播完、已审队列播完而停下，或被人物收尾结束）、
 人物同一秒又打开同一个 app 时，手机前台没有断过，库里却是几项活动。运行查看器把这样的几次使用连起来显示。
 
 - app 使用是种类为 `interact`、`data.app_id` 不为空的活动；在地点做的事、购买、搜索、个人助手、出行、睡眠和引擎代为打开的 app 前台都不参加。
@@ -481,7 +481,7 @@ flowchart LR
 | `body [--agent]` | 观察里的身体轨迹：能量、睡眠不足、饥饿与困意分级 |
 | `flows [--tail]` | 事件正文 `resource_flows` 里的分录 |
 | `rerun` | 真实复验的八项指标，只报告，不作门禁 |
-| `workday --environment <环境目录>` | 全员工作量与作息偏离（JSON）；班次、住处、播报间隔与下班、到家时段取自完整环境输入（`personas/*.toml`），`persona_sha256s` 须等于运行清单 |
+| `workday --environment <环境目录>` | 全员工作量与作息统计（JSON）；班次、住处与播报间隔取自完整环境输入（`personas/*.toml`），`persona_sha256s` 须等于运行清单 |
 
 `event` 与 `events`（含 `--full` 和一行摘要）读到的观察先把观察分件换回原表（见「事件与来源」），与存储层解码的结果相同，打印的与写入时的观察一致。
 分件缺失或摘要不符时以 `IntegrityError` 退出；观察里在分件键上带整表的旧运行库同样以 `Stored observation part reference is invalid` 退出，不为旧库留读取分支。
@@ -525,7 +525,7 @@ flowchart LR
 冻结清单的文件表必须包含全部必需文件、且不含必需与可选文件名以外的路径，目录摘要按文件表里的全部文件重算。
 清单保存原始字节摘要（含多人物 `persona_sha256s`）、五项环境身份、多模型档 `ModelIdentity` 元数据与非密模型参数。凭据正文不进入清单、事件或报告。
 
-检查点绑定准确事件前缀、共同世界（含 `AgentState.assistant_threads` 个人助手会话历史、`AgentState.suspended_loop` 无栈挂起载荷与 `AgentState.day_session` 日会话状态，`WORLD_SCHEMA_VERSION = 21`）和全体人物工作区素材。
+检查点绑定准确事件前缀、共同世界（含 `AgentState.assistant_threads` 个人助手会话历史、`AgentState.suspended_loop` 无栈挂起载荷、`AgentState.day_session` 日会话状态与内容活动 `ActivityState.approved_queue` / `autoplay_enabled`，`WORLD_SCHEMA_VERSION = 22`）和全体人物工作区素材。
 运行宿主的每一步之后写一个共同检查点，只推进不唤醒的步也写（见[运行装配与决策循环](10-runtime.md)「时钟屏障与并发唤醒循环」）；检查点不更新、不删除，每一步都能恢复，恢复从失败的那一秒继续；反事实分支干预清空全部人物 `suspended_loop` 与 `day_session`（保留检查点前已提交的 `assistant_threads`）。
 检查点表的一行是 `(checkpoint_id, body, record_sha256)`：`body` 是 zlib 流（RFC 1950，压缩级别 1，头两字节 `78 01`），
 解压后恰为检查点载荷的规范 JSON 字节；`record_sha256` 是这些未压缩字节的 SHA-256。检查点记录、恢复分支写出的
@@ -538,7 +538,7 @@ gzip 头部固定为 `1f 8b 08 00 00 00 00 00 00 ff`：修改时刻为 0、不�
 素材，不打开它。
 分支复制全部冻结环境素材和所需快照，
 恢复前认证归档成员，拒绝绝对路径、符号链接、别名与覆盖已有目标文件。
-人物工作区恢复只校验一次：每个人物的快照展开后，工作区里的普通文件恰为空集，或恰为 `MEMORY.md` 与 `memory/episodes.jsonl`，否则报 `Restored agent workspace members are invalid`；不为空时 `MEMORY.md` 去掉空白后不能为空，条目文件按[状态与序列化](09-io-formats.md)「人物工作区」逐行严格读回，任一不成立报 `Restored agent memory is invalid`；检查点缺某个人物的快照报 `Checkpoint is missing an agent workspace snapshot`。全部人物通过之后才发布子目录。人物卡片、名字与模型身份不在工作区里，恢复不另核它们：冻结的 `personas/*.toml` 与父运行的一致由运行清单的 `persona_sha256s` 核对，模型身份与代码身份由运行清单（v10）核对。
+人物工作区恢复只校验一次：每个人物的快照展开后，工作区里的普通文件恰为空集，或恰为 `MEMORY.md` 与 `memory/episodes.jsonl`，否则报 `Restored agent workspace members are invalid`；不为空时 `MEMORY.md` 去掉空白后不能为空，条目文件按[状态与序列化](09-io-formats.md)「人物工作区」逐行严格读回，任一不成立报 `Restored agent memory is invalid`；检查点缺某个人物的快照报 `Checkpoint is missing an agent workspace snapshot`。全部人物通过之后才发布子目录。统一静态 `Role`、名字与模型身份不在工作区里，恢复不另核它们：冻结的 `personas/*.toml` 与父运行的一致由运行清单的 `persona_sha256s` 核对，模型身份与代码身份由运行清单（v11）核对。
 
 分支按存储字节复制父库截止前缀。先按事件序号分页经唯一的行解码器逐条校验父事件，核对每行的序号、身份与正文一致，逐个
 读取并核对每条事件引用的素材，同时记下前缀里出现的运行身份；`source_run_ids` 仍是这些运行身份加新运行身份的升序集合。
@@ -564,11 +564,11 @@ gzip 头部固定为 `1f 8b 08 00 00 00 00 00 00 ff`：修改时刻为 0、不�
 每个值是 `{path, rows, sha256}`，`location_stays` 的 `path` 是 `location-stays.jsonl`、`weather` 的 `path` 是 `weather.jsonl`（覆盖 `[daily_coverage[0] - 1 day, daily_coverage[-1] + 1 day]` 全城逐日气象，含 `{city_id, local_date, condition, weather_label, speed_factor, min_temp_c, max_temp_c}`，按 `(city_id, local_date)` 升序，由导出包内冻结环境资产投影）；
 结构号不符报 `Export manifest is not a committed supported version`，键集不符报 `Export artifact set is invalid`。
 app 的开关、订单通知和地点停留只进事件与这些工件，不进质量报告。
-质量报告 `quality.json` 的结构号是 13。它的 `input_warnings.code_counts` 的键恰为运行输入警告码闭集的两个值
+质量报告 `quality.json` 的结构号是 14。它的 `input_warnings.code_counts` 的键恰为运行输入警告码闭集的两个值
 `CONTENT_EMPTY_WITH_MEDIA_TASTES` 与 `LOCATION_NAME_SUSPICIOUS`（见[配置](08-configuration.md)「校验与输入冻结」），
 闭集之外的码只计入 `unrecognized_code_counts`。
 质量报告的 `lineage` 节只读冻结清单：父运行各段 `parents`（身份、检查点、结束原因、错误、丢弃事件数、停机秒数 =
-分出时刻减父运行最后一条事件的落盘时刻）、按结束原因的计数、停机总秒数与段数 `segment_count`；`decision_rhythm` 统计 `decision_started` 的 `wakeup_id` 计数；`errand_metrics.conclusion_memories` 按 `(agent_id, wakeup_id)` 关联；`CALL_CLASSES` 依次单列 `"search_session"` 与 `"assistant_session"`，汇总 `kind == "day_session_compacted"` 环境事件次数为 `compaction_count`（移除对已退场记忆回填 `_backstop` 的检查），同步统计 `cached_input_tokens`、`uncached_input_tokens` 与 `cache_hit_ratio` 并按日会话与截断序列判定调用分类，新增 `"assistant_session"` 是质量报告结构号升到 13 的原因。冻结清单的 `lineage` 不是数组时报 `Quality report manifest has no lineage`。它不计入
+分出时刻减父运行最后一条事件的落盘时刻）、按结束原因的计数、停机总秒数与段数 `segment_count`；`decision_rhythm` 统计 `decision_started` 的 `wakeup_id` 计数；`errand_metrics.conclusion_memories` 按 `(agent_id, wakeup_id)` 关联；`CALL_CLASSES` 依次单列 `"search_session"`、`"assistant_session"` 与 `"content_filter"`，汇总 `kind == "day_session_compacted"` 环境事件次数为 `compaction_count`（移除对已退场记忆回填 `_backstop` 的检查），同步统计 `cached_input_tokens`、`uncached_input_tokens` 与 `cache_hit_ratio` 并按日会话与截断序列判定调用分类，新增 `"content_filter"` 是质量报告结构号升到 14 的原因。冻结清单的 `lineage` 不是数组时报 `Quality report manifest has no lineage`。它不计入
 `transport_or_terminal_failures`，该统计仍只数导出事件里失败阶段的模型证据。导出认证按已认证的事件重算整份质量报告并逐值比较，
 结构号或任何一个键与当前代码算出的不同，都报 `Export quality report disagrees with authoritative events`。
 
@@ -583,12 +583,13 @@ app 的开关、订单通知和地点停留只进事件与这些工件，不进�
 | `truncation_retry` | 没有 `purpose`，`tools` 含 `start_main_activity`，且同一 `wakeup_id` 内前序紧邻 `model_response` 的 `protocol_feedback.error_code == "OUTPUT_TRUNCATED"`（无论 `thinking` 开启与否及 `tool_choice` 取值） |
 | `search_session` | `purpose` 为 `"search_session"`：隔离上下文的 `LLM Search Session` 内部检索调用（不污染主唤醒统计） |
 | `assistant_session` | `purpose` 为 `"assistant_session"`：个人助手子会话 `AssistantSessionRunner` 内部多轮检索与回答调用（不污染主唤醒统计） |
+| `content_filter` | `purpose` 为 `"content_filter"`：按需内容过滤与重抽运行器 `ContentFilterRunner` 调用（覆盖 `app_push` 与 `interact` 通道，不污染主唤醒统计） |
 | `consolidation` | 没有 purpose，不带工具：记忆巩固；只出现在历史运行里，新运行恒为 0 |
 | `reflection` | 没有 purpose，工具恰为 `submit_reflection`：就寝反思及其校验重试；只出现在历史运行里，新运行恒为 0 |
 | `plan_day` | `purpose` 为 `plan_day`：零点计划及其校验重试 |
 | `memory_digest` | `purpose` 为 `memory_digest`：日、月、年回顾及其校验重试 |
 
-上述九类按上表次序总是列出；请求形状不属于任何一类、或终态响应没有对应请求事件的调用归入 `unrecognized`，这一行只在出现时
+上述十类按上表次序总是列出；请求形状不属于任何一类、或终态响应没有对应请求事件的调用归入 `unrecognized`，这一行只在出现时
 列在最后。每行给出请求事件数、提供商响应数、已知 token（与 `model_usage.token_usage` 同一口径，兼容从 `usage.prompt_cache_hit_tokens` 或 `usage.prompt_tokens_details.cached_tokens` 提取 `cached_input_tokens`、`uncached_input_tokens` 与 `cache_hit_ratio`）、可计价响应数、
 可计价响应的缓存命中输入（网关仅提供 `prompt_tokens_details.cached_tokens` 时同样按两者之和等于 `prompt_tokens` 派生 `prompt_cache_hit_tokens` 与 `prompt_cache_miss_tokens`）、未命中输入与输出 token 合计、峰时响应数、峰时占比（峰时响应数除以可计价响应数，保留六位小数）
 与估算成本；没有可计价响应时，按计价拆开的 token、峰时占比和估算成本为 null，峰时响应数为零。
@@ -664,7 +665,7 @@ app 的开关、订单通知和地点停留只进事件与这些工件，不进�
 
 ## 运行比对
 
-两次运行是否给了人物同样的经历按记录比对。字段分类只在这里定义，`scripts/compare_runs.py` 照此实现（支持 `WORLD_SCHEMA_VERSION = 21`、`RUN_MANIFEST_SCHEMA_VERSION = 10`、`EXPORT_SCHEMA_VERSION = 13` 与 `quality.json` v13，并把 `weather.jsonl` 纳入导出 JSONL 比对清单）：
+两次运行是否给了人物同样的经历按记录比对。字段分类只在这里定义，`scripts/compare_runs.py` 照此实现（支持 `WORLD_SCHEMA_VERSION = 22`、`RUN_MANIFEST_SCHEMA_VERSION = 11`、`EXPORT_SCHEMA_VERSION = 13` 与 `quality.json` v14，并把 `weather.jsonl` 纳入导出 JSONL 比对清单）：
 
 质量报告的 `day_plan_metrics.<代码摘要>.external_constraints` 下，`source_event_ids`、
 `other_rejections.source_event_ids` 与 `missing_evidence_event_ids` 由报告生成器按随机事件身份排序。
@@ -690,4 +691,4 @@ app 的开关、订单通知和地点停留只进事件与这些工件，不进�
   不把头一侧的原始事件身份放入基一侧再查询，也不规范化已剪掉的历史条目；动作条目的其他字段和必留键检查保持不变。
   此顺序用于恢复点、日终、全部检查点、终态与导出清单中的检查点；原始输入里的 `<event:序号>` 仍不是合法事件身份。
 
-模型证据是录音应答运行的录音带：`model_request.data.request` 与 `model_response.data.response` 完整保存提供商原文，含推理，不得裁剪；`scripts/recorded_response_run.py` 兼容 `RunConfig` v5、`RUN_MANIFEST_SCHEMA_VERSION = 10`、`WORLD_SCHEMA_VERSION = 21`、`extra_body.prompt_cache_key`、日会话连续 `messages` 以及 `search_session`、`assistant_session` 子会话请求的逐字节比较。
+模型证据是录音应答运行的录音带：`model_request.data.request` 与 `model_response.data.response` 完整保存提供商原文，含推理，不得裁剪；`scripts/recorded_response_run.py` 兼容 `RunConfig` v6、`RUN_MANIFEST_SCHEMA_VERSION = 11`、`WORLD_SCHEMA_VERSION = 22`、`extra_body.prompt_cache_key`、日会话连续 `messages` 以及 `search_session`、`assistant_session` 与 `content_filter` 请求的逐字节比较。

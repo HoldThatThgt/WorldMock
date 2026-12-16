@@ -70,11 +70,12 @@ def test_each_required_source_is_mandatory(published_environment, missing):
 
 
 @pytest.mark.parametrize("field,original", [("home_location", b'home_location = "\xe5\xae\xb6"'),
-                                           ("initial_location", b'initial_location = "\xe5\xae\xb6"')])
+                                           ("location", b'\nlocation = "\xe5\xae\xb6"')])
 def test_persona_location_reference_uses_exact_registered_display_names(published_environment, field, original):
     path = published_environment / "personas" / "persona_1.toml"
     assert original in path.read_bytes()
-    path.write_bytes(path.read_bytes().replace(original, f'{field} = "unknown"'.encode()))
+    replacement = f'{field} = "unknown"'.encode() if field == "home_location" else b'\nlocation = "unknown"'
+    path.write_bytes(path.read_bytes().replace(original, replacement))
     expected = "HOME_LOCATION_REQUIRED" if field == "home_location" else "ENVIRONMENT_REF_UNKNOWN"
     assert any(row["path"] == "personas" and row["code"] == expected
                for row in report(published_environment))
@@ -137,22 +138,23 @@ def test_republished_fixture_copy_with_a_distinct_unit_name_stays_valid(publishe
 
 
 @pytest.mark.parametrize("original,replacement,reason", [
-    (b"schema_version = 5\n", b"schema_version = 4\n", "schema_version: Input should be 5"),
-    (b"coping = \"\xe6\x8b\xbc\xe9\xab\x98\xe8\xbe\xbe\xe6\xa8\xa1\xe5\x9e\x8b\"\n", b"", "coping is required"),
-    (b"social_need_growth_per_hour = 0.06\n", b"", "social_need_growth_per_hour is required"),
-    (b"wake_window = [7.0, 7.5]\n", b"", "wake_window is required"),
-    (b"age = 32\n", b"", "identity.age is required"),
-    (b'repeat_fatigue = "none"\n', b"", "tastes.repeat_fatigue is required"),
+    (b"schema_version = 6\n", b"schema_version = 5\n", "schema_version: Input should be 6"),
+    (b'coping = "\xe6\x8b\xbc\xe9\xab\x98\xe8\xbe\xbe\xe6\xa8\xa1\xe5\x9e\x8b"\n', b"",
+     "psychology.adaptations.coping is required"),
+    (b"social_need_growth_per_hour = 0.06\n", b"", "psychology.drives.social_need_growth_per_hour is required"),
+    (b"age = 32\n", b"", "physiology.age is required"),
+    (b'repeat_fatigue = "none"\n', b"", "psychology.drives.repeat_fatigue is required"),
     (b'familiar_attachment = "none"\n', b'familiar_attachment = "often"\n',
-     "tastes.familiar_attachment: Input should be 'none', 'low', 'medium' or 'high'"),
-    (b"lunch_window = [12.0, 13.0]\n", b"lunch_window = [13.0, 12.0]\n",
-     "lunch_window: must be two finite hours with start < end"),
-    (b"sleep_need_hours = 7.5\n", b"sleep_need_hours = 7.5\nbig_five = 4\n", "big_five is not a persona field"),
+     "psychology.drives.familiar_attachment: Input should be 'none', 'low', 'medium' or 'high'"),
+    (b'lunch_window = ["12:00", "13:00"]\n', b'lunch_window = ["13:00", "12:00"]\n',
+     "physiology.lunch_window: must be two HH:MM clock times with start < end"),
+    (b"sleep_need_hours = 7.5\n", b"sleep_need_hours = 7.5\nbig_five = 4\n",
+     "physiology.big_five is not a persona field"),
 ])
 def test_persona_table_failures_are_reported_with_the_field_named(published_environment, original, replacement,
                                                                    reason):
-    """@brief 结构版本 3、缺少必填的卡片字段或口味档位、四档以外的档位、不合格的时段和未知键都让 validate 非零退出，
-    输出里是 personas/persona_1.toml、PERSONA_INVALID 和写出字段的英文原因。"""
+    """@brief 结构版本 5、缺少必填的三维本体字段或口味档位、四档以外的档位、不合格的进食窗和未知键都让 validate 非零退出，
+    输出里是 personas/persona_1.toml、PERSONA_INVALID 和写出字段路径的英文原因。"""
     path = published_environment / "personas" / "persona_1.toml"
     assert path.read_bytes().count(original) == 1
     path.write_bytes(path.read_bytes().replace(original, replacement))
@@ -161,18 +163,20 @@ def test_persona_table_failures_are_reported_with_the_field_named(published_envi
 
 
 @pytest.mark.parametrize("original,replacement,reason", [
-    (b"schema_version = 5\n", b"schema_version = 4\n", "schema_version: Input should be 5"),
-    (b"schema_version = 5\n", b"", "schema_version is required"),
-    (b"schema_version = 5\n", b"schema_version = 5\ncandidate_presentation_limit = 20\n",
+    (b"schema_version = 6\n", b"schema_version = 5\n", "schema_version: Input should be 6"),
+    (b"schema_version = 6\n", b"", "schema_version is required"),
+    (b"schema_version = 6\n", b"schema_version = 6\ncandidate_presentation_limit = 20\n",
      "Run config validation failed"),
+    (b'content_filter = "fast_search"\n', b"", "Run config validation failed"),
     (b"max_output_tokens = 16000\n", b"max_output_tokens = 16000\npersona_validation_max_retries = 3\n",
      "Run config validation failed"),
-    (b'digest = "reasoner"', b'digest = "reasoner"\n\n[model_routing.agent_overrides."99"]\naction = "reasoner"',
+    (b'content_filter = "fast_search"',
+     b'content_filter = "fast_search"\n\n[model_routing.agent_overrides."99"]\naction = "reasoner"',
      "agent_overrides references unknown agent_id: 99"),
 ])
 def test_config_of_the_previous_structure_is_rejected_by_validate(published_environment, original, replacement,
                                                                   reason):
-    """@brief config.toml 的结构版本是 5：上一版版本、缺版本号、已退场轮转字段、未知字段或引用未加载 agent_id 都让 validate 非零退出。"""
+    """@brief config.toml 的结构版本是 6：上一版版本、缺版本号、缺 content_filter 路由、已退场字段或引用未加载 agent_id 均被拒绝。"""
     path = published_environment / "config.toml"
     assert path.read_bytes().count(original) == 1
     path.write_bytes(path.read_bytes().replace(original, replacement))
@@ -187,14 +191,13 @@ def test_stale_root_persona_toml_is_rejected_as_stale_entry(published_environmen
     assert any(row["path"] == "catalog" and row["code"] == "ENVIRONMENT_STALE_FILE" for row in errors)
 
 
-def test_windows_without_any_plausible_order_pass_validation(published_environment):
-    """@brief 时段之间没有任何检查：早于晚饭的就寝、清晨才开始的就寝写法、午夜之后的下班和重叠的午饭晚饭都通过 validate。"""
+def test_overlapping_meal_windows_pass_validation(published_environment):
+    """@brief 午饭窗与晚饭窗只要各自满足 start < end 且在 00:00–24:00 内即通过 validate，不检查两窗是否重叠。"""
     path = published_environment / "personas" / "persona_1.toml"
     content = path.read_bytes()
     for original, replacement in (
-            (b"lunch_window = [12.0, 13.0]\n", b"lunch_window = [12.0, 19.0]\n"),
-            (b"dinner_window = [18.5, 19.5]\n", b"dinner_window = [18.5, 19.5]\nleave_work_window = [25.0, 25.5]\n"),
-            (b"bedtime_window = [23.0, 24.0]\n", b"bedtime_window = [5.0, 7.0]\narrive_home_window = [18.25, 18.75]\n")):
+            (b'lunch_window = ["12:00", "13:00"]\n', b'lunch_window = ["12:00", "19:00"]\n'),
+            (b'dinner_window = ["18:30", "19:30"]\n', b'dinner_window = ["18:00", "24:00"]\n')):
         assert content.count(original) == 1
         content = content.replace(original, replacement)
     path.write_bytes(content)
@@ -271,6 +274,7 @@ def test_package_with_or_without_optional_catalog_files_is_valid(published_envir
     ({"rules_version": 8}, "RULES_VERSION_MISMATCH", "The environment was published for a different rules version."),
     ({"rules_version": 9}, "RULES_VERSION_MISMATCH", "The environment was published for a different rules version."),
     ({"rules_version": 10}, "RULES_VERSION_MISMATCH", "The environment was published for a different rules version."),
+    ({"rules_version": 11}, "RULES_VERSION_MISMATCH", "The environment was published for a different rules version."),
     ({"rules_version": 6, "format_version": 5}, "RULES_VERSION_MISMATCH",
      "The environment was published for a different rules version."),
     ({"rules_version": 7, "format_version": 7}, "RULES_VERSION_MISMATCH",
@@ -539,11 +543,11 @@ def test_assistant_app_role_binding_violations_are_rejected_with_app_role_bindin
 
 
 @pytest.mark.parametrize("has_app,routing_patch,expected_reason", [
-    (False, b'digest = "reasoner"\nassistant = "reasoner"',
+    (False, b'content_filter = "fast_search"\nassistant = "reasoner"',
      "model_routing must omit assistant settings when catalog has no assistant apps"),
-    (True, b'digest = "reasoner"',
+    (True, b'content_filter = "fast_search"',
      "model_routing cannot resolve assistant profile for app 'chatgpt' and agent 1"),
-    (True, b'digest = "reasoner"\nassistant = "reasoner"\n\n[model_routing.assistant_apps]\nunknown_bot = "reasoner"',
+    (True, b'content_filter = "fast_search"\nassistant = "reasoner"\n\n[model_routing.assistant_apps]\nunknown_bot = "reasoner"',
      "model_routing.assistant_apps references unknown assistant app_id: unknown_bot"),
 ])
 def test_assistant_routing_mismatches_are_rejected_and_complete_routing_passes(
@@ -554,12 +558,12 @@ def test_assistant_routing_mismatches_are_rejected_and_complete_routing_passes(
         _add_assistant_app(published_environment)
     config_path = published_environment / "config.toml"
     original = config_path.read_bytes()
-    config_path.write_bytes(original.replace(b'digest = "reasoner"', routing_patch))
+    config_path.write_bytes(original.replace(b'content_filter = "fast_search"', routing_patch))
     assert report(published_environment) == [{
         "path": "config.toml", "code": "RUN_CONFIG_INVALID", "reason": expected_reason,
     }]
     if has_app:
         config_path.write_bytes(
-            original.replace(b'digest = "reasoner"', b'digest = "reasoner"\nassistant = "reasoner"'),
+            original.replace(b'content_filter = "fast_search"', b'content_filter = "fast_search"\nassistant = "reasoner"'),
         )
         assert accepted(published_environment)["valid"] is True

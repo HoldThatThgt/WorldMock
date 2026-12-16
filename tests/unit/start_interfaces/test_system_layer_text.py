@@ -23,11 +23,12 @@ from worldmock.state.planning.schedule import WAKE_TRIGGERS
 
 #: 系统层二十三条的逐字定稿，次序即下标。
 _RULES = (
-    ("人设层写你的身份、作息与习惯；记忆层写已经过去的事；待办层写暂停活动、个人事务、在途订单和今日计划；"
+    ("人设层写你的生理、心理特质、偏好与社会关系；记忆层写已经过去的事；待办层写暂停活动、个人事务、在途订单和今日计划；"
      "工具层用 gate 声明全局门禁（槽位占用、睡眠、在途与待收尾活动）并列出核心常驻对象、动作、固有条件与代价；"
      "环境层写身体感觉、位置、天气、气温和工作安排；进度层写此刻还没了结的事：进行中或待收尾的活动、"
      "上次决策之后新到的结果与消息、这段停留或路程里查到的答案，以及今天被拒绝的请求。"),
-    ("记忆层按饮食、工作、生活三类记已经过去的事。「今天」按时刻列出今天已完成提交的唤醒，一次唤醒一条，写明类别；"
+    ("记忆层按饮食、工作、生活三类记已经过去的事。「既往事实」列开跑前已经发生的客观事实，"
+     "后续实际行动会自然记入「今天」与「近三天」。「今天」按时刻列出今天已完成提交的唤醒，一次唤醒一条，写明类别；"
      "一次唤醒提交后，下一次唤醒就能看到它的条目，同日经搜索挂起再恢复后提交的动作也会归并到那次唤醒；"
      "「核验」是环境确认的经过；"
      "「自述」是你当时写下的话：「名称：」开头的是收尾或暂停时写的总结，「进展·名称：」是 report_status 写的进展，"
@@ -46,7 +47,7 @@ _RULES = (
      "按名称回看一项任务或活动的进展用 recall_task_summary。一次唤醒至多查三次记忆。"),
     ("拿不准时可以先看记忆再定：选吃什么，看看最近几顿吃了什么、当时觉得怎样；接着做工作，看看前几个工作日做到哪里；"
      "想照以前的某个看法或习惯做，先看看它是哪天的回顾写到的、后来有没有变，近三天以外的用 search_memory 查。"
-     "记忆只说明过去发生了什么、你当时怎么想，不替你决定；照旧、重复还是换一换都可以，照人设层的习惯和你现在的想法选。"),
+     "记忆只说明过去发生了什么、你当时怎么想，不替你决定；照旧、重复还是换一换都可以，照人设层的特质、偏好和你现在的想法选。"),
     "天气与气温只以环境层给出的事实为准，不用记忆、常识或外部服务猜测。",
     ("一次唤醒里可以连续调用工具处理事务：控制请求（report_status、pause_activity、conclude_activity、"
      "revise_day_plan）、只读查询（search_memory、recall_task_summary、lookup_targets）与被拒绝的请求都在"
@@ -64,9 +65,10 @@ _RULES = (
      "target 写目的地地点名，detail 写出行方式名称，照工具层该目的地下列出的名称写；"
      "interact 是在当前地点做一件事，target 写当前地点名，detail 写这件事的名称，照工具层当前地点下列出的名称写；"
      "sleep 是睡觉，target 写要睡的分钟数（只写数字），detail 写 null。"),
-    ("start_side_activity 开始占槽位 2 的活动，填 action、target、prefer 三项，target 始终是名称数组："
-     "purchase 是购买，逐份写商品名，同一个名称写两次就是两份，全部商品共用一个购买过程，"
-     "prefer 写想用来下单的 app；interact 是用内容 app，数组里只写一个内容 app 名称，prefer 写 null。"
+    ("start_side_activity 开始占槽位 2 的活动，填 action、target、detail、prefer 四项，target 始终是名称数组："
+     "purchase 是购买，逐份写商品名，同一个名称写两次就是两份，全部商品共用一个购买过程，detail 写 null，"
+     "prefer 写想用来下单的 app；interact 是用内容 app，数组里只写一个内容 app 名称，"
+     "有明确目的时在 detail 写简短意图、随便浏览写 null，prefer 写 null。"
      "工具层 callable_index 里 goods 汇总当前城市线下门店在售品类，online_goods 按下单 app 汇总线上在售品类与例名；"
      "只须查找核心工具层未展出的地点、内容 app 或同城门店商品名与固有条件时用 lookup_targets（零耗时且不留足迹）；"
      "想挑线上商品、不确定买什么、想比价选店或找陌生去处时单独调用 search_world，填 query 与 prefer，prefer 照工具层 prefer_apps "
@@ -76,7 +78,8 @@ _RULES = (
      "即使此刻没有展出；在地点做的事只能写当前地点下列出的名称。写得不准会返回候选，不会替你更改。"
      "prefer 例外：它只是意向，写得不准或那个 app 接不了这一单时环境另选一个，不退回也不给候选。"),
     ("在地点做哪件事由你点名：系列只写系列名称，从第一集做起，做完一集自动接下一集。"
-     "用内容 app 时看到什么由环境选择，打开后放完一条自动接下一条，直到你结束它；没有可接的内容时停下，等你收尾。"
+     "用内容 app 时看到什么由环境按你的意图与当前处境筛选：写明 detail 意图时只做匹配的一条后自动停下，"
+     "随便浏览时按筛选出的短队列顺播直到你结束或队列播完，等你收尾。"
      "app 里的内容标题不是可写的名称。功能 app 不由你选择。"),
     ("用内容 app 只是看这个 app 里的内容，不显示商品，也不会下单；看到的内容像菜单或商品介绍，也不等于买了。"
      "只列在 prefer_apps 里的 app 用来下单和在 search_world 中限定范围，不能用 interact 打开。"
@@ -112,7 +115,7 @@ _RULES = (
      "系列的 note 或进行中活动的 state 写的是第几集供一餐或供一份零食，做完那一集时算。"
      "中途用 conclude_activity 结束的不算，"
      "暂停后恢复做完的照算。note 没写这两种说法的事不解饿，名称像吃饭也一样。"),
-    ("作息与习惯照人设层过，当天特别安排照今日计划；没有相应习惯时按身体感觉安排。大致钟点只是大概，不会自动提醒。"
+    ("日常决定照人设层的特质、偏好与身体感觉，当天特别安排照今日计划；大致钟点只是大概，不会自动提醒。"
      "工作安排由环境给出，今日计划不能改变班次。今日计划只是自己的打算，环境不判定做没做完；"
      "发现计划里的事在工具层和拒绝原因里都找不到做法时，用 revise_day_plan 把它删掉或换成能做的事。"),
     ("工具层.gate 集中声明全局槽位占用、睡眠、在途与待收尾活动；目标行上的 available 与 reason 只反映目标自身固有条件，"
@@ -129,19 +132,20 @@ _RULES = (
      "列的可以是商品、店，也可以是在地点做完能解饿的那件事，喝的也算，两张清单都可以是空的。"
      "搜索结果和个人助手给的商品行上可能有一个 palate 短语，收货那一条和做完一顿饭的那一行末尾可能接半句，"
      "说连着吃（喝）有些腻了或还是吃（喝）惯的老味道。"
-     "这些和饿、困一样是身体感觉，按人设层 tastes 里 repeat_fatigue 与 familiar_attachment 写的两句和你最近吃过的东西给出；"
+     "这些和饿、困一样是身体感觉，按人设层 psychology.palate_style 里 repeat_fatigue 与 familiar_attachment "
+     "写的两句和你最近吃过的东西给出；"
      "吃不吃、换不换、怎么评价这家店，仍由你自己定。"),
 )
 
 #: 记忆与日会话核心条目、讲胃口的第二十三条的 len 与 UTF-8 编码 SHA-256。
 _NEW_RULE_DIGESTS = {
-    0: (192, "a84e075973c020a29b64a1bae6888c7413f4e01b5ba79d4816d8965175ff171d"),
-    1: (796, "c3536a962d627d2c76c064c5cd1bd517a9f2589d476a8dd5faa1e0d6bfc853aa"),
-    2: (170, "c1b35ffa989aca497c9b1083f0d008a1386dd1b9220bf3fcb846e973ca813023"),
+    0: (199, "73da485be0c1e8fb22e33f889c155260cbb347b0e507b8628c14db40a9806885"),
+    1: (838, "1c52b06b5f28904ce8342d79c9643985634f7c247967be87c1f35fe7c017aeea"),
+    2: (173, "8419f1716bb9d3c50c94914b42da324b613590b2157a75ec6e0b5ea1f63cbb05"),
     3: (33, "55c16bfba3c919e5e7d9479ca0815597db64421ea9653c392fd268a091fbb400"),
     15: (141, "c9536d64fe6dc081e4a33d4ff9844c88c0914d23b70cd39faf79c305b316e923"),
     21: (131, "4c197d20aa4ef911c9bedf65f9c520d3e53d366084cae0bfca7ead9afec6793d"),
-    22: (282, "2ce7333b7daa6d255a17e39c9c2f43ba3557e880f385276b32ae29ca0bb276dd"),
+    22: (299, "ce93b7f78e60ac6769ca100a66d79d54d378d207f4c5ca870b9db8b4bee4001f"),
 }
 
 #: 唤醒表每一行由系统层哪一条（下标）的哪段措辞说出；唤醒表增删行或改名时，这里与措辞一起改。
@@ -201,17 +205,17 @@ def test_new_rules_are_the_proposal_text_byte_for_byte():
 def test_action_rules_and_the_whole_list_match_their_digests():
     """行动规则与整表摘要与现行定稿一致。"""
     rules = LIFE_SYSTEM_LAYER["rules"]
-    assert _digest([*rules[3:15], *rules[16:21]]) == "9cbf1daebbc359b57b01948a8aaf522fefdd7b397d8f3e1050ae6104a76698ea"
-    assert _digest(rules) == "af8fe7e892f5db1706074768e9a0406df48271ed61d1a3529549753113c0aaca"
+    assert _digest([*rules[3:15], *rules[16:21]]) == "3db31142edb7762d6281af6e64358e1b7bc6c4525a9214e1f53302cd9f92bbf7"
+    assert _digest(rules) == "b4dcf180e748f0e56ddc72d90cb536223dba1f310b15d757cea3e3728206bfa8"
 
 
 def test_the_palate_rule_is_appended_last_without_numbers_or_retired_words():
     """讲胃口的第二十三条追加在原有二十二条之后（原下标都不动，个人助手规则顺延为第二十四条）；它点名环境层 palate 的
-    两张清单与人设层 tastes 的两个键，不含任何数字，也不含已删除机制的说法。"""
+    两张清单与人设层 psychology.palate_style 的两个键，不含任何数字，也不含已删除机制的说法。"""
     rules = LIFE_SYSTEM_LAYER["rules"]
     palate_rule = rules[22]
     assert rules[-1] == palate_rule and life_system_layer(True)["rules"][22:] == [palate_rule, ASSISTANT_SYSTEM_RULE]
-    for name in ("palate", "fatigued", "familiar", "tastes", "repeat_fatigue", "familiar_attachment"):
+    for name in ("palate", "fatigued", "familiar", "psychology.palate_style", "repeat_fatigue", "familiar_attachment"):
         assert name in palate_rule, name
     assert re.search(r"\d", palate_rule) is None
     for retired in _RETIRED_MECHANISMS:
@@ -251,7 +255,7 @@ def test_memory_rules_quote_existing_memory_layer_keys():
     rules = [LIFE_SYSTEM_LAYER["rules"][index] for index in (0, 1, 2, 15, 21)]
     quoted = {word for rule in rules for word in re.findall(r"「([^」]*)」", rule)}
     keys = {word for word in quoted if not word.endswith("：") and word not in {"…", "全部"}}
-    assert keys == {"今天", "核验", "自述", "折叠摘要", "回顾", "近三天", "未整理", "可查"}
+    assert keys == {"今天", "既往事实", "核验", "自述", "折叠摘要", "回顾", "近三天", "未整理", "可查"}
     assert keys <= _property_keys(MEMORY_LAYER_SCHEMA)
 
 
@@ -274,17 +278,24 @@ def test_prompt_fingerprint_binds_only_the_life_system_layer_and_the_layer_schem
     validate_layer(with_assistant)
     template = {"life": LIFE_SYSTEM_LAYER, "layer_schemas": LAYER_SCHEMAS}
     encoded = json.dumps(template, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
-    assert life_prompt_sha256() == hashlib.sha256(encoded).hexdigest()
-    assert life_prompt_sha256() == "7cac0b2a0136ec761a63738abe24352aac540f5fd4246358cd8d441d778864ec"
-    assert life_prompt_sha256(True) == "318a30ede822d20a700fa9012cc8ded612355946b70051ad166bfc503b752017"
+    assert life_prompt_sha256() == hashlib.sha256(encoded).hexdigest() == (
+        "d17284d9bc34cc98eb3eff03332bad9e1ca7292513bcdd69d462937c44148233")
+    template_on = {"life": with_assistant, "layer_schemas": LAYER_SCHEMAS}
+    encoded_on = json.dumps(template_on, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+    assert life_prompt_sha256(True) == hashlib.sha256(encoded_on).hexdigest() == (
+        "e39d44ad230cf3304c36ff5ba10406b7d2c90923072ea4b18f25f7e65b9c1b77")
+    assert life_prompt_sha256() != life_prompt_sha256(True)
 
 
 def test_the_life_system_layer_bytes_and_the_tool_fingerprint_are_unchanged():
-    """生活决策无助手默认模式的 system 消息正文摘要与 11 工具指纹不变，启用助手模式产出独立摘要与 12 工具指纹。"""
+    """生活决策无助手默认模式的 system 消息正文摘要与 11 工具指纹稳定，启用助手模式产出独立摘要与 12 工具指纹。"""
     content = system_message()["content"]
     assert hashlib.sha256(content.encode()).hexdigest() == (
-        "d675ad3b40a7e913b49ac6ac342337d8daba960a024e9d5620f44896fbb9ca31")
+        "8134d675faf5d794d2fe1df6896f413df351eda340bae9a08ba77ef820d6e6b6")
     assert hashlib.sha256(system_message(True)["content"].encode()).hexdigest() == (
-        "24b45c978857a6aecb4a619285f4561650e4270f8226ee05eebf38f81c5885cd")
-    assert life_tool_schema_sha256() == "2be1732fa26a3b8bc17cb1593b3aa2d8abe6b085742c5e305f415b46b80cb8eb"
-    assert life_tool_schema_sha256(True) == "e5c728962b4ea4929f6740365e971b52adf1f9ca8b9910fc4c8ef040417e6003"
+        "4b16750c614b2c4c20c08a8ca3eabcfb405b4b708d98732e3c861e0940111c4e")
+    assert life_tool_schema_sha256() == (
+        "83d544600ccb20b057d7d69d6af26cb685b1ea9181c5de0d25e4990de6706d79")
+    assert life_tool_schema_sha256(True) == (
+        "dca1e6494fe4fb936ee914cecaf592c7a92de2ff35304801131a17a2dc30ce80")
+    assert life_tool_schema_sha256() != life_tool_schema_sha256(True)

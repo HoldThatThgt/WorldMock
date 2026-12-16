@@ -7,29 +7,31 @@
 
 from __future__ import annotations
 
-#: 样例环境的标准班次：09:00–18:00，12:00–13:00 休息（自当地零点起的分钟）。
-_STANDARD_SHIFT = {"starts": 540, "ends": 1080, "breaks": [[720, 780]]}
+#: 样例环境的标准班次：09:00–18:00，12:00–13:00 休息。
+_STANDARD_SHIFT = {"starts": "09:00", "ends": "18:00", "breaks": [["12:00", "13:00"]]}
 
 
 def holiday_monday(persona, config):
     """人设：2026-01-05（星期一）按日期例外休息。"""
-    persona["work_schedule"]["exceptions"] = {"2026-01-05": []}
+    persona["sociology"]["work_schedule"]["exceptions"] = {"2026-01-05": []}
 
 
 def makeup_monday(persona, config):
     """人设：每周声明去掉星期一，2026-01-05（星期一）按日期例外上 09:00–18:00、12:00–13:00 休息的班。"""
-    del persona["work_schedule"]["weekly"]["0"]
-    persona["work_schedule"]["exceptions"] = {"2026-01-05": dict(_STANDARD_SHIFT)}
+    del persona["sociology"]["work_schedule"]["weekly"]["mon"]
+    persona["sociology"]["work_schedule"]["exceptions"] = {"2026-01-05": dict(_STANDARD_SHIFT)}
 
 
 def shorter_monday(persona, config):
     """人设：2026-01-05（星期一）按日期例外上 10:00–17:00、不带休息的班（同是上班，只差时段）。"""
-    persona["work_schedule"]["exceptions"] = {"2026-01-05": {"starts": 600, "ends": 1020, "breaks": []}}
+    persona["sociology"]["work_schedule"]["exceptions"] = {
+        "2026-01-05": {"starts": "10:00", "ends": "17:00", "breaks": []},
+    }
 
 
 def rest_tuesday(persona, config):
     """人设：2026-01-06（星期二）按日期例外休息，今天（星期一）照常上班。"""
-    persona["work_schedule"]["exceptions"] = {"2026-01-06": []}
+    persona["sociology"]["work_schedule"]["exceptions"] = {"2026-01-06": []}
 
 
 def rest_tuesday_from_midnight(persona, config):
@@ -42,4 +44,4 @@ def rest_tuesday_from_midnight(persona, config):
 
 def no_work_schedule(persona, config):
     """人设：去掉整个工作安排。"""
-    del persona["work_schedule"]
+    del persona["sociology"]["work_schedule"]

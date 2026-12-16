@@ -157,7 +157,7 @@ def _answered_search(engine_factory) -> dict:
     """做完的搜索：副本里零食加到 23 件，人在三杯咖啡搜「零食」并交卷包含可买与不可买各一项零食，查看进度层结构；
     口味表为空，两行都带胃口短语「尚未尝过」。"""
     def at_cafe(persona, config):
-        persona["initial_location"] = "三杯咖啡"
+        persona["initial_state"]["location"] = "三杯咖啡"
 
     with TemporaryDirectory() as scratch:
         root = copy_environment(Path(scratch) / "snacks")

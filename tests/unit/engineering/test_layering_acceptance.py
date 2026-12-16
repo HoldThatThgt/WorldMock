@@ -38,7 +38,8 @@ def test_facade_keeps_public_signatures_and_has_no_business_mixin():
     assert assignments == {"context", "observations", "actions", "barriers", "clock", "counterfactual"}
     methods = {node.name: node for node in facade.body
                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
-    assert {"create", "open", "prepare_barrier", "commit_barrier", "due_searches",
+    assert {"create", "open", "prepare_barrier", "prepare_interact_filters", "prepare_push_filters",
+            "stage_content_filters", "commit_barrier", "due_searches",
             "complete_searches", "due_assistants", "complete_assistants",
             "advance", "scheduling_state", "checkpoint"} <= set(methods)
     assert "environment" in {argument.arg for argument in methods["create"].args.args}

@@ -20,8 +20,7 @@ from worldmock.agents.protocol.engine_handle import (
     SandboxHandle,
     SearchCatalogHandle,
 )
-from worldmock.configuration.persona.persona_card import persona_card, persona_card_struct
-from worldmock.configuration.persona.persona_text import render_card
+from worldmock.configuration.persona.role import compile_persona_role, format_role_markdown
 from worldmock.runtime.framework.setup import model_identity
 from worldmock.simulation_engine.activities.assistant.assistant_context import AssistantContextView
 from worldmock.simulation_engine.activities.search.search_catalog import SearchCatalogView
@@ -65,18 +64,18 @@ def test_life_agent_construction_reads_no_file_and_calls_no_service(monkeypatch)
 
 
 def test_person_inputs_take_the_card_and_name_from_the_persona_table_and_the_identity_from_the_manifest() -> None:
-    """冻结输入逐值等于人设表与卡片函数；ModelIdentity 含多档路由与 action/search 指纹且不可变。"""
+    """冻结输入逐值等于统一静态 Role 与角色 Markdown；ModelIdentity 含多档路由与 action/search/content_filter 指纹且不可变。"""
     persona = inputs().persona_by_id[1]
     identity = _identity()
     frozen = person_inputs(persona)
-    card = persona_card(persona)
+    role = compile_persona_role(persona)
     assert isinstance(frozen, PersonInputs)
     assert (frozen.agent_id, frozen.name, frozen.has_assistant) == (persona.agent_id, persona.name, False)
     assert person_inputs(persona, has_assistant=True).has_assistant is True
-    assert frozen.persona_card == render_card(card)
-    assert frozen.persona_card_struct == persona_card_struct(card)
-    assert set(identity.prompt_sha256s) == {"action", "search"}
-    assert set(identity.tool_schema_sha256s) == {"action", "search"}
+    assert frozen.persona_role == role
+    assert frozen.role_markdown == "\n".join(format_role_markdown(role))
+    assert set(identity.prompt_sha256s) == {"action", "search", "content_filter"}
+    assert set(identity.tool_schema_sha256s) == {"action", "search", "content_filter"}
     dumped = identity.model_dump(mode="json")
     original = copy.deepcopy(dumped)
     dumped["profiles"][next(iter(dumped["profiles"]))]["effective_max_tokens"] = 1
@@ -144,3 +143,5 @@ def test_retired_person_glue_and_readonly_path_are_gone() -> None:
                  "to_workspace", "persist_agent_json", "step", "ask"):
         assert not hasattr(LifeAgent, name), name
     assert not (_SOURCE / "agents" / "prompt" / "life_context.py").exists()
+    assert not (_SOURCE / "configuration" / "persona" / "persona_card.py").exists()
+    assert not (_SOURCE / "configuration" / "persona" / "persona_text.py").exists()

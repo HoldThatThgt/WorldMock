@@ -29,7 +29,7 @@ class BodyConfig:
 def assemble_body_config(persona: PersonaConfig) -> BodyConfig:
     """@brief 用已校验的人物质量与不可变系统常数形成结算视图。"""
     constants = BODY_CONSTANTS
-    return BodyConfig(persona.body.mass_kg, constants.maximum_energy_kcal, constants.hunger_threshold_kcal,
+    return BodyConfig(persona.physiology.mass_kg, constants.maximum_energy_kcal, constants.hunger_threshold_kcal,
                       constants.emergency_threshold_kcal, constants.relaxation_need_per_awake_hour,
                       constants.activity_met)
 

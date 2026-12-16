@@ -38,7 +38,7 @@ def test_actual_purchase_content_and_current_artifacts_are_authenticated(real_ex
     manifest, activities = validate_export(real_export)
     events = artifact_rows(real_export, "events")
     assert manifest["schema_version"] == 13
-    assert manifest["checkpoint"]["state"]["schema_version"] == 21
+    assert manifest["checkpoint"]["state"]["schema_version"] == 22
     assert {name: row["path"] for name, row in manifest["artifacts"].items()} == {
         "events": "events.jsonl", "activities": "activities.jsonl",
         "verified_experiences": "verified-experiences.jsonl", "purchases": "purchases.jsonl",
@@ -59,8 +59,8 @@ def test_actual_purchase_content_and_current_artifacts_are_authenticated(real_ex
     side = [row for row in events if row["event_type"] == "action_requested"
             and row["data"]["tool_name"] == "start_side_activity"]
     assert [(row["action_id"], row["data"]["request"]) for row in side] == [
-        (action_identity("recorded-basket"), {"action": "purchase", "target": ["柠檬茶", "纸巾"], "prefer": None}),
-        (action_identity("recorded-content"), {"action": "interact", "target": ["哔哩哔哩"], "prefer": None})]
+        (action_identity("recorded-basket"), {"action": "purchase", "target": ["柠檬茶", "纸巾"], "detail": None, "prefer": None}),
+        (action_identity("recorded-content"), {"action": "interact", "target": ["哔哩哔哩"], "detail": None, "prefer": None})]
     bought = artifact_rows(real_export, "purchases")
     attempts = [row for row in bought if row["fact_kind"] == "order_attempt"]
     assert [(row["action_id"], row["request_event_id"], row["action"], row["status"], row["error_code"])
@@ -90,35 +90,35 @@ def test_actual_purchase_content_and_current_artifacts_are_authenticated(real_ex
     ("extra_artifact", "Export artifact set is invalid"),
 ])
 def test_retired_schema_is_rejected_before_consumption(real_export, version, reason):
-    """上一版导出清单（12）、上一版世界状态结构（20）、上一版运行清单（9），以及缺少工件的六份工件集合，各自在读取前
+    """上一版导出清单（12）、上一版世界状态结构（21）、上一版运行清单（10），以及缺少工件的六份工件集合，各自在读取前
     被拒绝，原因各是各的。"""
     manifest, _ = read_export(real_export)
     if version == "export":
         manifest["schema_version"] = 12
     elif version == "world":
-        manifest["checkpoint"]["state"]["schema_version"] = 20
+        manifest["checkpoint"]["state"]["schema_version"] = 21
     elif version == "five_artifacts":
         del manifest["artifacts"]["location_stays"]
     elif version == "extra_artifact":
         manifest["artifacts"]["navigation"] = dict(manifest["artifacts"]["location_stays"])
     else:
-        assert manifest["frozen_run_manifest"]["schema_version"] == 10
-        manifest["frozen_run_manifest"]["schema_version"] = 9
+        assert manifest["frozen_run_manifest"]["schema_version"] == 11
+        manifest["frozen_run_manifest"]["schema_version"] = 10
     (real_export / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(IntegrityError, match=f"^{reason}$"):
         validate_export(real_export)
 
 
 def test_quality_report_carrying_the_previous_structure_number_is_rejected(real_export):
-    """质量报告的结构号是 13：把导出里的报告改回上一版的 12，并把清单里它的长度与摘要重写成与新字节一致，
+    """质量报告的结构号是 14：把导出里的报告改回上一版的 13，并把清单里它的长度与摘要重写成与新字节一致，
     认证按事件重算整份报告后仍然拒绝；只改报告不改清单时先被字节摘要拦下。"""
     from worldmock.foundation.serialization import canonical_json
 
     manifest, _ = read_export(real_export)
     path = real_export / "quality.json"
     quality = json.loads(path.read_bytes())
-    assert quality["schema_version"] == 13
-    retired = canonical_json({**quality, "schema_version": 12})
+    assert quality["schema_version"] == 14
+    retired = canonical_json({**quality, "schema_version": 13})
     path.write_bytes(retired)
     with pytest.raises(IntegrityError, match="^Export quality report bytes do not match its manifest$"):
         validate_export(real_export)
@@ -244,11 +244,11 @@ def test_one_order_over_two_delivery_groups_exports_with_a_single_payment(engine
         validate_export(tmp_path / "one-order")
 
 
-@pytest.mark.parametrize("rules_version", [5, 6, 7, 8, 9, 10, 12, "11", True])
+@pytest.mark.parametrize("rules_version", [5, 6, 7, 8, 9, 10, 11, 13, "12", True])
 def test_export_frozen_under_another_rules_version_is_rejected_before_consumption(real_export, rules_version):
     """@brief 冻结运行清单里的规则版本不是当前规则版本时，导出在读取工件之前被拒绝。"""
     manifest, _ = read_export(real_export)
-    assert manifest["frozen_run_manifest"]["environment_identity"]["rules_version"] == 11
+    assert manifest["frozen_run_manifest"]["environment_identity"]["rules_version"] == 12
     manifest["frozen_run_manifest"]["environment_identity"]["rules_version"] = rules_version
     (real_export / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(IntegrityError, match="^Export frozen run manifest or environment identity is invalid$"):

@@ -184,15 +184,17 @@ def apply_discomfort_pulse(body: BodyState, billed_hours: float) -> BodyState:
 
 def initial_body(config: BodyConfig, hour_of_day: float, persona: PersonaConfig) -> BodyState:
     """@brief 从人设表的初值、睡眠节律、社交需要增长与惯常起床时刻构造身体，不预置活动。"""
-    wake_hour = (persona.chronotype_midsleep + persona.sleep_need_hours / 2) % 24
+    phys = persona.physiology
+    init = persona.initial_state
+    wake_hour = (phys.chronotype_midsleep + phys.sleep_need_hours / 2) % 24
     awake_hours = (hour_of_day - wake_hour) % 24
-    at_wake = sleep.initial_sleep_pressure(wake_hour, persona.sleep_need_hours, persona.chronotype_midsleep)
-    return BodyState(energy_kcal=persona.body.initial_energy_kcal,
+    at_wake = sleep.initial_sleep_pressure(wake_hour, phys.sleep_need_hours, phys.chronotype_midsleep)
+    return BodyState(energy_kcal=init.energy_kcal,
                      sleep_pressure=sleep.pressure_after_awake(at_wake, awake_hours),
-                     sleep_deficit_hours=min(24.0, persona.body.initial_sleep_debt_hours),
-                     sleep_need_hours=persona.sleep_need_hours, chronotype_midsleep=persona.chronotype_midsleep,
-                     social_need=persona.initial_social_need, relaxation_need=persona.initial_relaxation_need,
-                     social_need_growth_per_hour=persona.social_need_growth_per_hour)
+                     sleep_deficit_hours=min(24.0, init.sleep_debt_hours),
+                     sleep_need_hours=phys.sleep_need_hours, chronotype_midsleep=phys.chronotype_midsleep,
+                     social_need=init.social_need, relaxation_need=init.relaxation_need,
+                     social_need_growth_per_hour=persona.psychology.drives.social_need_growth_per_hour)
 
 def next_shared_body_boundary_seconds(body: BodyState,
                                       activities: tuple[tuple[ActivityKind, ActivityFactors], ...],

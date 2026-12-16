@@ -50,7 +50,9 @@ async def test_wakeup_generates_distinct_sequential_action_identities_across_sus
     [w2] = engine.prepare_barrier((1,))
     assert w2.wakeup_id == w1.wakeup_id and w2.mode == "resume_search"
     sb2 = engine.open_sandbox(w2)
-    m2 = ScriptedModel([ToolResponse(SIDE_TOOL, {"action": "purchase", "target": ["柠檬茶"], "prefer": "饿了么"}, call_id="c2")])
+    m2 = ScriptedModel([ToolResponse(
+        SIDE_TOOL, {"action": "purchase", "target": ["柠檬茶"], "detail": None, "prefer": "饿了么"}, call_id="c2",
+    )])
     outcome2 = await agent.decide_wakeup(w2, sb2, resolved_binding(m2, frozen=frozen, stage="action", agent_id=1))
     assert outcome2.status == "completed"
     engine.commit_barrier([outcome2])

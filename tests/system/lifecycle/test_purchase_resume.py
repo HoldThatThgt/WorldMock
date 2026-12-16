@@ -12,7 +12,7 @@ from worldmock.simulation_engine.scheduling.clock.weather import current_weather
 
 
 def at_store(persona, config):
-    persona["initial_location"] = "四季便利"
+    persona["initial_state"]["location"] = "四季便利"
 
 
 def payment_events(engine):

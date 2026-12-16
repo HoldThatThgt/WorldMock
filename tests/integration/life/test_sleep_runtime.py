@@ -35,8 +35,8 @@ _LATE_SECONDS = 27 * 60
 def _after_a_long_day(persona, config):
     """运行从周一 07:00 开始，人物惯常 08:00 起床（睡眠中点 4.0、每日睡眠需要 8 小时）：运行开始前的假定睡眠在
     前一天 08:00 就结束了，开始时已经醒了 23 小时，往回 24 小时里只睡过 1 小时；带着 5 小时欠的觉。"""
-    persona["sleep_need_hours"] = 8.0
-    persona["body"]["initial_sleep_debt_hours"] = 5.0
+    persona["physiology"]["sleep_need_hours"] = 8.0
+    persona["initial_state"]["sleep_debt_hours"] = 5.0
     config["start_time"] = datetime.fromisoformat("2026-01-05T07:00:00+08:00")
     config["stop_time"] = datetime.fromisoformat("2026-01-07T07:00:00+08:00")
 
@@ -51,7 +51,7 @@ def _at_midnight(persona, config):
 def _one_in_the_morning(persona, config):
     """运行从周一 01:00 开始、持续三天：运行开始前的假定睡眠是周日 00:15 到 07:45，人物照常睡过前一晚后熬到了 01:00；
     带着 6 小时欠的觉。"""
-    persona["body"]["initial_sleep_debt_hours"] = 6.0
+    persona["initial_state"]["sleep_debt_hours"] = 6.0
     config["start_time"] = datetime.fromisoformat("2026-01-05T01:00:00+08:00")
     config["stop_time"] = datetime.fromisoformat("2026-01-08T01:00:00+08:00")
 
@@ -191,7 +191,7 @@ def test_a_sleep_declared_at_twelve_hours_oversleeps_after_a_day_with_one_hour_o
     def worn_out(persona, config):
         """醒了 23 小时，并带着 14 小时欠的觉。"""
         _after_a_long_day(persona, config)
-        persona["body"]["initial_sleep_debt_hours"] = 14.0
+        persona["initial_state"]["sleep_debt_hours"] = 14.0
 
     engine = engine_factory(mutate=worn_out)
     start = engine.context.state.current_time

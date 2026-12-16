@@ -48,9 +48,9 @@ STAGED_PALATE = {"fatigued": ["饭团", "四季便利"], "familiar": ["柠檬茶
 def _at_store_tasting(level: str, start: str | None = None):
     """运行配置：人物在四季便利开始，重样厌倦度为 level、熟店依恋度为 none；start 给出时改运行开始时刻。"""
     def mutate(persona, config):
-        persona["initial_location"] = "四季便利"
-        persona["tastes"]["repeat_fatigue"] = level
-        persona["tastes"]["familiar_attachment"] = "none"
+        persona["initial_state"]["location"] = "四季便利"
+        persona["psychology"]["drives"]["repeat_fatigue"] = level
+        persona["psychology"]["drives"]["familiar_attachment"] = "none"
         if start is not None:
             config["start_time"] = datetime.fromisoformat(f"{start}+08:00")
     return mutate
@@ -104,7 +104,7 @@ def test_the_palate_is_shown_when_not_hungry(engine_factory):
     """同一张口味表：能量充足、饥饿体感是「不饿」的人照样看到 palate；能量低、饿着的人看到同样的两张清单；直接按两种体感
     分级重算环境层也一样。"""
     def hungry(persona, config):
-        persona["body"]["initial_energy_kcal"] = 600.0
+        persona["initial_state"]["energy_kcal"] = 600.0
 
     full, starving = engine_factory(), engine_factory(mutate=hungry)
     for engine in (full, starving):

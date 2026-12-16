@@ -48,6 +48,7 @@ from tests.life.conftest import (  # noqa: E402
     pause_request,
     report_request,
     stage_day_plan,
+    stage_default_content_filters,
     stub_day_session,
     use_app,
 )
@@ -333,6 +334,7 @@ def _settle_action(engine, tool: str, req_dict: dict):
     sb = engine.open_sandbox(wakeup)
     res = sb.dispatch_world_tool(tool, req_dict, f"{wakeup.wakeup_id}:action:0001")
     out = sb.finish_wakeup(None, stub_day_session(wakeup))
+    stage_default_content_filters(engine, engine.prepare_interact_filters([out]))
     engine.commit_barrier([out])
     return res, wakeup.wakeup_id
 

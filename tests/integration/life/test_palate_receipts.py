@@ -54,8 +54,8 @@ PROBE_RELAXATION = 0.62
 def tastes(repeat_fatigue="medium", familiar_attachment="medium", *more):
     """运行配置：人物声明的重样厌倦度与熟店依恋度，再叠加别的配置。"""
     def mutate(persona, config):
-        persona["tastes"]["repeat_fatigue"] = repeat_fatigue
-        persona["tastes"]["familiar_attachment"] = familiar_attachment
+        persona["psychology"]["drives"]["repeat_fatigue"] = repeat_fatigue
+        persona["psychology"]["drives"]["familiar_attachment"] = familiar_attachment
         for item in more:
             item(persona, config)
     return mutate
@@ -64,20 +64,20 @@ def tastes(repeat_fatigue="medium", familiar_attachment="medium", *more):
 def energy(kcal):
     """运行配置：初始能量。"""
     def mutate(persona, config):
-        persona["body"]["initial_energy_kcal"] = kcal
+        persona["initial_state"]["energy_kcal"] = kcal
     return mutate
 
 
 def relaxation(value):
     """运行配置：初始放松需要。"""
     def mutate(persona, config):
-        persona["initial_relaxation_need"] = value
+        persona["initial_state"]["relaxation_need"] = value
     return mutate
 
 
 def at_store(persona, config):
     """运行配置：人物从四季便利开始。"""
-    persona["initial_location"] = "四季便利"
+    persona["initial_state"]["location"] = "四季便利"
 
 
 def six_days(persona, config):
@@ -407,11 +407,11 @@ def test_reopening_after_a_checkpoint_keeps_the_table_and_eats_nothing_again(eng
 def hungry_at_work(relaxation_need):
     """人物在公司、能量见底（清醒且饥饿即不适），初始放松需要给定，两档都是中档。"""
     def mutate(persona, config):
-        persona["initial_location"] = "公司"
-        persona["initial_relaxation_need"] = relaxation_need
-        persona["body"]["initial_energy_kcal"] = 0.0
-        persona["tastes"]["repeat_fatigue"] = "medium"
-        persona["tastes"]["familiar_attachment"] = "medium"
+        persona["initial_state"]["location"] = "公司"
+        persona["initial_state"]["relaxation_need"] = relaxation_need
+        persona["initial_state"]["energy_kcal"] = 0.0
+        persona["psychology"]["drives"]["repeat_fatigue"] = "medium"
+        persona["psychology"]["drives"]["familiar_attachment"] = "medium"
     return mutate
 
 

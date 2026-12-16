@@ -18,6 +18,7 @@ def test_current_identity_freezes_actual_endpoint_and_separate_retry_budgets():
     assert identity.requested_model == profile.requested_model
     assert identity.max_retries == 0 and identity.transport_max_retries == 3
     assert identity.reflection_validation_max_retries == identity.day_plan_validation_max_retries == 3
+    assert identity.content_filter_validation_max_retries == 3
     assert identity.model_metadata == metadata
     dumped = identity.model_dump(mode="json")
     assert "persona_validation_max_retries" not in dumped
@@ -28,6 +29,7 @@ def test_current_identity_freezes_actual_endpoint_and_separate_retry_budgets():
     "provider", "base_url", "requested_model", "metadata_url", "context_window",
     "thinking", "max_output_tokens", "max_retries", "transport_max_retries",
     "max_react_turns", "reflection_validation_max_retries", "day_plan_validation_max_retries",
+    "content_filter_validation_max_retries",
     "model_metadata", "effective_max_tokens",
 ])
 def test_stage_profile_identity_requires_every_current_field(field):
@@ -45,5 +47,5 @@ def test_model_identity_freezes_routing_and_stage_sha256s():
     payload = identity.model_dump(mode="json")
     assert ModelIdentity.model_validate(payload) == identity
     assert set(identity.profiles) == {"reasoner", "fast_search"}
-    assert set(identity.prompt_sha256s) == {"action", "search"}
-    assert set(identity.tool_schema_sha256s) == {"action", "search"}
+    assert set(identity.prompt_sha256s) == {"action", "search", "content_filter"}
+    assert set(identity.tool_schema_sha256s) == {"action", "search", "content_filter"}

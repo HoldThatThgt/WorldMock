@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
+from collections.abc import Callable, Sequence
 from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
@@ -18,6 +19,7 @@ import pytest
 if TYPE_CHECKING:
     from worldmock.simulation_engine.engine import LifeEngine
     from worldmock.state.decisions.barrier import AgentWakeupInput
+    from worldmock.state.decisions.content_filter import ContentFilterOutcome, ContentFilterTaskSpec
 
 
 def wakeup_for(engine: LifeEngine, agent_id: int = 1) -> AgentWakeupInput:
@@ -204,7 +206,7 @@ def fixture_goods() -> tuple[str, ...]:
 class StubMemoryDigestClient:
     """确定性回顾客户端桩（经后台任务的 client 参数注入）：按脚本依次返回响应并记录请求。
 
-    脚本用尽后按请求的用户消息写一份能通过全部守卫的回答：有「人物卡片」键是日回顾，否则是月、年回顾；每个有输入的类写一段，
+    脚本用尽后按请求的用户消息写一份能通过全部守卫的回答：有「人设层」键是日回顾，否则是月、年回顾；每个有输入的类写一段，
     refs 是这一类全部编号，无输入的类为 null。日回顾的饮食类列出夹具目录商品名称中作子串出现在饮食核验里的（按首次出现的
     位置、去重），没有时写「这一天吃喝照常。」，工作类、生活类写「这一天这一类的事照常。」；月、年回顾写「这段时间的回顾已经
     整理。」。这样写出的段落非空、refs 都是这一类的编号，在夹具的条目量下不超过字数上限。raises 非空时下一次调用抛出该异常
@@ -232,7 +234,7 @@ class StubMemoryDigestClient:
 
     def answer(self, payload: dict) -> dict:
         """按一份用户消息写出的合格参数。"""
-        day = "人物卡片" in payload
+        day = "人设层" in payload
         arguments = {}
         for name, key in _DIGEST_KEYS:
             rows = payload[name] if day else next(value for label, value in payload[name].items() if label != "次数统计")
@@ -249,6 +251,159 @@ class StubMemoryDigestClient:
         verified = "\n".join(line for row in rows for line in row.get("核验", ()))
         named = sorted((name for name in dict.fromkeys(self.goods) if name in verified), key=verified.find)
         return "收到和用到了" + "、".join(named) + "。" if named else "这一天吃喝照常。"
+
+
+def content_filter_response(
+    mode: str,
+    selected_ids: Sequence[str],
+    reason: str = "符合当前情境。",
+    model: str = "test-model",
+) -> dict:
+    """内容过滤模型的确定性原始响应：唯一 submit_content_filter 调用。"""
+    text = json.dumps(
+        {"selected_ids": list(selected_ids), "mode": mode, "reason": reason},
+        ensure_ascii=False,
+    )
+    return {
+        "model": model,
+        "choices": [{"message": {"role": "assistant", "content": None, "tool_calls": [
+            {"id": "call-content-filter", "type": "function",
+             "function": {"name": "submit_content_filter", "arguments": text}}]}}],
+        "usage": {"prompt_tokens": 35, "completion_tokens": 12, "total_tokens": 47},
+    }
+
+
+def _default_filter_selection(payload: dict) -> tuple[str, list[str], str]:
+    """内容过滤客户端与引擎暂存辅助共用的默认确定性筛选策略。"""
+    candidates = payload.get("candidates") or []
+    if not candidates:
+        return "empty", [], "本批无合格候选。"
+    if payload.get("channel") == "app_push":
+        return "push", [candidates[0]["content_id"]], "符合推送情境。"
+    if payload.get("intent") is not None:
+        return "single", [candidates[0]["content_id"]], "符合当前明确意图。"
+    return "browse", [item["content_id"] for item in candidates[:min(3, len(candidates))]], "符合休闲浏览偏好。"
+
+
+class StubContentFilterClient:
+    """确定性内容过滤客户端桩：按脚本、selector 回调或默认策略返回 submit_content_filter 响应并记录请求。"""
+
+    model_name = "test-search-model"
+
+    def __init__(
+        self,
+        model_identity: dict | None = None,
+        *,
+        responses: list[dict] | None = None,
+        selector: Callable[[dict], tuple[str, list[str], str]] | None = None,
+        raises: BaseException | None = None,
+    ) -> None:
+        self.model_name = (model_identity or {}).get("requested_model", "test-search-model")
+        self.calls: list[dict] = []
+        self.responses = list(responses or [])
+        self.selector = selector
+        self.raises = raises
+
+    async def call(self, request: dict) -> dict:
+        """记录请求并按脚本、异常或筛选策略返回模型响应。"""
+        self.calls.append(request)
+        if self.raises is not None:
+            raise self.raises
+        if self.responses:
+            return self.responses.pop(0)
+        payload = json.loads(request["messages"][1]["content"])
+        decide = self.selector or _default_filter_selection
+        mode, selected_ids, reason = decide(payload)
+        return content_filter_response(mode, selected_ids, reason, model=self.model_name)
+
+    async def close(self) -> None:
+        """满足 ModelRegistry 回收接口的空关闭方法。"""
+
+
+def stage_routing_registry(config, model_metadata, default_client, *, stage_clients=None):
+    """构造按阶段分流客户端的 ModelRegistry，确保 content_filter 不会误派至主行动模型桩。"""
+    from worldmock.configuration.model.model_registry import ModelRegistry, ResolvedModelBinding
+
+    overrides = dict(stage_clients or {})
+
+    class _StageRoutingRegistry(ModelRegistry):
+        def resolve(self, stage, agent_id=None):
+            binding = super().resolve(stage, agent_id)
+            client = overrides.get(stage)
+            if client is None:
+                return binding
+            return ResolvedModelBinding(
+                profile_id=binding.profile_id,
+                profile=binding.profile,
+                metadata=binding.metadata,
+                client=client,
+                effective_max_tokens=binding.effective_max_tokens,
+            )
+
+        def resolve_assistant(self, app_id, agent_id):
+            binding = super().resolve_assistant(app_id, agent_id)
+            client = overrides.get("assistant")
+            if client is None:
+                return binding
+            return ResolvedModelBinding(
+                profile_id=binding.profile_id,
+                profile=binding.profile,
+                metadata=binding.metadata,
+                client=client,
+                effective_max_tokens=binding.effective_max_tokens,
+            )
+
+        async def close(self) -> None:
+            await super().close()
+            for client in overrides.values():
+                close = getattr(client, "close", None)
+                if callable(close):
+                    await close()
+
+    return _StageRoutingRegistry(config, model_metadata, client_factory=lambda _profile: default_client)
+
+
+def stage_default_content_filters(
+    engine: LifeEngine,
+    tasks: Sequence[ContentFilterTaskSpec],
+    *,
+    selector: Callable[[dict], tuple[str, list[str], str]] | None = None,
+) -> tuple[ContentFilterOutcome, ...]:
+    """为直接驱动 LifeEngine 的测试按默认策略或 selector 构造并暂存 ContentFilterOutcome。"""
+    from worldmock.agents.content_filter.filter_prompt import filter_user_payload
+    from worldmock.state.decisions.content_filter import ContentFilterOutcome
+
+    decide = selector or _default_filter_selection
+    outcomes: list[ContentFilterOutcome] = []
+    for task in tasks:
+        if not task.candidate_batches:
+            outcomes.append(ContentFilterOutcome(
+                task_key=task.task_key, channel=task.channel, agent_id=task.agent_id,
+                app_id=task.app_id, mode="empty", selected_ids=(), reason="无合格候选。", batch_index=0,
+            ))
+            continue
+        chosen = None
+        last_reason = "本批无合格候选。"
+        last_index = 0
+        for batch_index in range(len(task.candidate_batches)):
+            last_index = batch_index
+            payload = filter_user_payload(task, batch_index)
+            mode, selected_ids, reason = decide(payload)
+            last_reason = reason
+            if mode != "empty":
+                chosen = ContentFilterOutcome(
+                    task_key=task.task_key, channel=task.channel, agent_id=task.agent_id,
+                    app_id=task.app_id, mode=mode, selected_ids=tuple(selected_ids),
+                    reason=reason, batch_index=batch_index,
+                )
+                break
+        outcomes.append(chosen or ContentFilterOutcome(
+            task_key=task.task_key, channel=task.channel, agent_id=task.agent_id,
+            app_id=task.app_id, mode="empty", selected_ids=(), reason=last_reason, batch_index=last_index,
+        ))
+    if outcomes:
+        engine.stage_content_filters(outcomes)
+    return tuple(outcomes)
 
 
 def drive(coroutine):
@@ -327,6 +482,9 @@ def submit_barrier(engine: LifeEngine, requests: dict[int, tuple[str, object]], 
                 observation_parts=dict(wakeup.observation_parts), suspended_at=wakeup.observed_at,
             )
         outcomes.append(sandbox.finish_wakeup(suspended, stub_day_session(wakeup)))
+    filter_tasks = engine.prepare_interact_filters(outcomes)
+    if filter_tasks:
+        stage_default_content_filters(engine, filter_tasks)
     receipt = engine.commit_barrier(outcomes)
     return receipt, action_ids
 
@@ -337,20 +495,25 @@ MAIN_TOOL, SIDE_TOOL = "start_main_activity", "start_side_activity"
 NIGHT_SLEEP_MINUTES = 450
 
 
-def advance_next(engine: LifeEngine) -> None:
-    """推进到环境报告的下一个严格未来边界；零点边界照运行宿主的零点推进先生成回顾（确定性桩），再生成当日计划（确定性空清单桩），
-    最后判定节律。"""
+def advance_next(engine: LifeEngine, *, settle_midnight: bool = True) -> None:
+    """推进到环境报告的下一个严格未来边界；到期推送先暂存默认过滤结果，可选在零点边界照运行宿主顺序完成回顾与计划。"""
     state = engine.scheduling_state()
     assert state.next_event_at is not None
+    push_tasks = engine.prepare_push_filters(state.next_event_at)
+    if push_tasks:
+        stage_default_content_filters(engine, push_tasks)
     engine.advance(int(state.next_event_at.timestamp()) - engine.context.state.current_time, state.next_event_at)
-    if engine.midnight_rhythm_pending:
+    if settle_midnight and engine.midnight_rhythm_pending:
         settle_midnight_tasks(engine)
 
 
 async def advance_next_async(engine: LifeEngine) -> None:
-    """@brief 在异步宿主协程内推进到下一未来边界并在零点边界直接 await 确定性零点任务。"""
+    """@brief 在异步宿主协程内推进到下一未来边界，到期推送先暂存默认过滤结果并在零点边界直接 await 确定性零点任务。"""
     state = engine.scheduling_state()
     assert state.next_event_at is not None
+    push_tasks = engine.prepare_push_filters(state.next_event_at)
+    if push_tasks:
+        stage_default_content_filters(engine, push_tasks)
     engine.advance(int(state.next_event_at.timestamp()) - engine.context.state.current_time, state.next_event_at)
     if engine.midnight_rhythm_pending:
         await settle_midnight_tasks_async(engine)
@@ -377,9 +540,14 @@ def main_arguments(action: str, target: str, detail: str | None = None) -> dict:
     return {"action": action, "target": target, "detail": detail}
 
 
-def side_arguments(action: str, *targets: str, prefer: str | None = None) -> dict:
-    """@brief start_side_activity 的完整参数：三个键都出现，target 始终是名称数组，prefer 缺省为 null。"""
-    return {"action": action, "target": list(targets), "prefer": prefer}
+def side_arguments(
+    action: str,
+    *targets: str,
+    detail: str | None = None,
+    prefer: str | None = None,
+) -> dict:
+    """@brief start_side_activity 的完整参数：四个键都出现，target 始终是名称数组，detail 与 prefer 缺省为 null。"""
+    return {"action": action, "target": list(targets), "detail": detail, "prefer": prefer}
 
 
 def travel(target: str, method: str = "步行"):
@@ -410,11 +578,11 @@ def purchase(*goods: str, prefer: str | None = None):
     return StartSideActivityRequest.model_validate(side_arguments("purchase", *goods, prefer=prefer))
 
 
-def use_app(app: str):
-    """@brief 使用一个内容 app 的请求：prefer 为 null。"""
+def use_app(app: str, *, detail: str | None = None):
+    """@brief 使用一个内容 app 的请求：detail 为可选明确目的意图，prefer 为 null。"""
     from worldmock.state.interaction.requests import StartSideActivityRequest
 
-    return StartSideActivityRequest.model_validate(side_arguments("interact", app))
+    return StartSideActivityRequest.model_validate(side_arguments("interact", app, detail=detail))
 
 
 SEARCH_TOOL = "search_world"

@@ -37,7 +37,7 @@ def _configure(persona, config):
 
 def _at_store(persona, config):
     _configure(persona, config)
-    persona["initial_location"] = "四季便利"
+    persona["initial_state"]["location"] = "四季便利"
 
 
 def _group(engine, label, method, goods, reverse):
@@ -70,8 +70,8 @@ def _with_budget(engine_factory, difference):
     catalog = probe.context.catalog
     trip = plan_trip(catalog.graph, "home", "office", travel_method(catalog, "taxi"),
                      city_weather_factor(catalog, state, "test-city"))
-    engine = engine_factory(mutate=lambda persona, config: persona.update(
-        initial_balance_fen=total + trip.fare_fen + difference))
+    engine = engine_factory(mutate=lambda persona, config: persona["initial_state"].update(
+        balance_fen=total + trip.fare_fen + difference))
     assert quote_goods(engine.context.inputs, engine.context.state, 1, "online-notebook", None) == quote
     return engine, quote, total, trip
 
@@ -300,7 +300,7 @@ def test_snow_trip_accepts_one_day_and_rejects_the_next_longer_published_path(la
 
 
 def test_fare_shortfall_preserves_the_actual_world_and_produces_the_declared_refusal(engine_factory, caplog):
-    engine = engine_factory(mutate=lambda persona, config: persona.update(initial_balance_fen=199))
+    engine = engine_factory(mutate=lambda persona, config: persona["initial_state"].update(balance_fen=199))
     state = engine.context.state
     catalog = engine.context.catalog
     trip = plan_trip(catalog.graph, "home", "office", travel_method(catalog, "bus"),
@@ -320,7 +320,7 @@ def test_fare_shortfall_preserves_the_actual_world_and_produces_the_declared_ref
 
 @pytest.mark.parametrize("mode,fare,balance", [("walking", 0, 0), ("bus", 200, 200)])
 def test_departure_fare_receipt_uses_the_exact_world_accounts_and_zero_sum_transfer(engine_factory, mode, fare, balance):
-    engine = engine_factory(mutate=lambda persona, config: persona.update(initial_balance_fen=balance))
+    engine = engine_factory(mutate=lambda persona, config: persona["initial_state"].update(balance_fen=balance))
     state = engine.context.state
     before = state.model_dump(mode="json")
     catalog = engine.context.catalog
@@ -422,7 +422,7 @@ def test_delivery_store_and_expected_arrival_follow_the_declared_distances(
     两家店只差 3 米、折算到同一秒送达时仍取距离更短的一家；距离相同才取较小的地点身份。
     """
     def at_office(persona, config):
-        persona["initial_location"] = "公司"
+        persona["initial_state"]["location"] = "公司"
 
     root = _declared_world(tmp_path, ("cafe", "office", cafe_m), ("noodle-1", "office", noodle_m))
     engine = engine_factory(root, mutate=at_office)
@@ -605,7 +605,7 @@ def test_departure_with_a_purchase_checks_the_balance_against_the_chosen_methods
     methods = [*CUSTOM_METHODS[1:], ("dearer", "专线", 3, 301, 0, "idle")]
 
     def budget(persona, config):
-        persona["initial_balance_fen"] = total + 300
+        persona["initial_state"]["balance_fen"] = total + 300
 
     engine = engine_factory(_custom_world(tmp_path / "world", methods), mutate=budget)
     before = engine.context.state.model_copy(deep=True)

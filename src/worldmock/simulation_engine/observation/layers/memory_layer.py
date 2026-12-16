@@ -58,16 +58,17 @@ _FOLDS: WeakKeyDictionary[FootprintStore, dict[int, _TodayCache]] = WeakKeyDicti
 
 
 def memory_view(context: LayerContext, store: FootprintStore) -> MemoryView:
-    """@brief 这次观察的记忆层（可查、近三天、今天）、回看标注与已发布界。"""
+    """@brief 这次观察的记忆层（可查、既往事实、近三天、今天）、回看标注与已发布界。"""
     book = memory_book(store, context.inputs, context.agent_id)
     today = local_date(context.state.current_time, context.config.timezone)
     digests = day_digests(store, context.agent_id, store.last_event_seq)
-    recent = recent_block(digests, today, book.categories, context.persona.work_schedule)
+    recent = recent_block(digests, today, book.categories, context.persona.sociology.work_schedule)
     earliest = earliest_date(context.config.start_time, context.config.timezone)
     published = published_today(context.inputs, store, context.agent_id, context.state.current_time,
                                 store.last_event_seq)
     entries = tuple(published_entry(entry) for entry in published.entries)
-    layer = assemble_layer(earliest, recent, _today(context, store, entries, earliest, recent))
+    prior_facts = context.persona.initial_state.prior_facts
+    layer = assemble_layer(earliest, prior_facts, recent, _today(context, store, entries, earliest, recent))
     labels = note_labels(published.entries, layer["今天"], context.names["activities"])
     return MemoryView(layer=layer, note_labels=labels, published=published.published)
 
@@ -76,7 +77,7 @@ def _today(context: LayerContext, store: FootprintStore, entries: Sequence[Publi
            earliest: str, recent: dict) -> list[dict]:
     """@brief 这次观察的「今天」：从缓存的递推状态接着折入新条目；条目序列前缀变化（同日恢复重写末条）时重算。"""
     date = local_date(context.state.current_time, context.config.timezone)
-    fixed = render_layer_json(assemble_layer(earliest, recent, []))
+    fixed = render_layer_json(assemble_layer(earliest, context.persona.initial_state.prior_facts, recent, []))
     entries_tuple = tuple(entries)
     folds = _FOLDS.setdefault(store, {})
     cached = folds.get(context.agent_id)

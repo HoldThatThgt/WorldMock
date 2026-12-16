@@ -33,7 +33,7 @@ from worldmock.agents.prompt import prompt_capacity  # noqa: E402
 from worldmock.agents.prompt.life_prompt import user_layer  # noqa: E402
 from worldmock.agents.search.search_session import SearchSessionRunner  # noqa: E402
 from worldmock.configuration.model.model_registry import ModelRegistry  # noqa: E402
-from worldmock.configuration.persona.persona_text import (  # noqa: E402
+from worldmock.configuration.persona.role import (  # noqa: E402
     FAMILIAR_ATTACHMENT_TEXTS,
     REPEAT_FATIGUE_TEXTS,
 )
@@ -80,14 +80,14 @@ def _assistant_environment(tmp_path: Path) -> Path:
 def _at_cafe(persona, config):
     """人物从三杯咖啡开始：柠檬茶、薯片当场买，牛肉面经外卖从面馆下单，饭团此刻不可下单。"""
     del config
-    persona["initial_location"] = "三杯咖啡"
+    persona["initial_state"]["location"] = "三杯咖啡"
 
 
 def _tiered_at_cafe(persona, config):
     """人物从三杯咖啡开始，重样厌倦度 medium、熟店依恋度 high。"""
     _at_cafe(persona, config)
-    persona["tastes"]["repeat_fatigue"] = "medium"
-    persona["tastes"]["familiar_attachment"] = "high"
+    persona["psychology"]["drives"]["repeat_fatigue"] = "medium"
+    persona["psychology"]["drives"]["familiar_attachment"] = "high"
 
 
 def _store_of(engine, goods_id: str) -> str | None:
@@ -180,7 +180,7 @@ async def test_palate_phrases_never_reach_the_sub_sessions(engine_factory, tmp_p
                     if message["role"] == "tool"]
         assert all(any(name in receipt for receipt in receipts) for name in ("柠檬茶", "薯片", "牛肉面", "饭团"))
         wire = _wire(requests)
-        assert "palate" not in wire
+        assert '"palate"' not in wire
         assert not [phrase for phrase in _ROW_PHRASES if phrase in wire]
     _, after = act(engine, "iso-after", use_app("哔哩哔哩"))
     assert after.status == "in_progress", after.error_code
@@ -238,10 +238,11 @@ async def test_no_stock_or_tier_code_reaches_the_persona(engine_factory):
     assert all(phrase in results for phrase in ("刚喝过有点腻", "这家店最近吃得多", "常吃顺口", "尚未尝过"))
     layers = json.loads(first.requests[0]["messages"][1]["content"])
     assert len(layers) == 6
-    tastes = user_layer(layers, "人设层")["tastes"]
-    assert tastes["repeat_fatigue"] == REPEAT_FATIGUE_TEXTS["medium"]
-    assert tastes["familiar_attachment"] == FAMILIAR_ATTACHMENT_TEXTS["high"]
-    assert {tastes["repeat_fatigue"], tastes["familiar_attachment"]}.isdisjoint({"none", "low", "medium", "high"})
+    palate_style = user_layer(layers, "人设层")["psychology"]["palate_style"]
+    assert palate_style["repeat_fatigue"] == REPEAT_FATIGUE_TEXTS["medium"]
+    assert palate_style["familiar_attachment"] == FAMILIAR_ATTACHMENT_TEXTS["high"]
+    assert {palate_style["repeat_fatigue"], palate_style["familiar_attachment"]}.isdisjoint(
+        {"none", "low", "medium", "high"})
     palate = user_layer(layers, "环境层")["palate"]
     assert set(palate) == {"fatigued", "familiar"} and palate["fatigued"] and palate["familiar"]
     assert all(isinstance(name, str) for names in palate.values() for name in names)

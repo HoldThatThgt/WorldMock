@@ -13,7 +13,16 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from tests.integration.life.test_opslog import _records
-from tests.life.conftest import MAIN_TOOL, SIDE_TOOL, action_identity, do_at, stage_day_plan, stub_day_session, use_app
+from tests.life.conftest import (
+    MAIN_TOOL,
+    SIDE_TOOL,
+    action_identity,
+    do_at,
+    stage_day_plan,
+    stage_default_content_filters,
+    stub_day_session,
+    use_app,
+)
 from tests.life.environment_runtime import action_result, events
 from worldmock.foundation.errors import IntegrityError, ProtocolError
 from worldmock.simulation_engine.engine import LifeEngine
@@ -93,7 +102,9 @@ def test_mutating_the_returned_observation_changes_nothing_persisted(engine_fact
     assert sandbox.recall_task_summary(request) == engine.read_task_summary(1, request, pristine)
     aid = action_identity("facade-mutate")
     assert sandbox.dispatch_world_tool(MAIN_TOOL, do_at("家", "测试休息"), aid).accepted
-    receipt = engine.commit_barrier([sandbox.finish_wakeup(None, stub_day_session(wakeup))])
+    outcome = sandbox.finish_wakeup(None, stub_day_session(wakeup))
+    stage_default_content_filters(engine, engine.prepare_interact_filters([outcome]))
+    receipt = engine.commit_barrier([outcome])
     assert receipt.committed_agent_ids == (1,) and action_result(engine, aid).error_code is None
     stored = engine.context.store.read_event(pristine["observation_event_id"])
     assert stored.data["tool_layer"] == pristine["tool_layer"]
@@ -178,7 +189,9 @@ def test_commit_returns_receipt_and_persists_both_results_of_start_group(engine_
     side_id, main_id = action_identity("facade-group", 1), action_identity("facade-group", 2)
     sandbox.dispatch_world_tool(SIDE_TOOL, use_app("哔哩哔哩"), side_id)
     sandbox.dispatch_world_tool(MAIN_TOOL, do_at("家", "测试闲聊"), main_id)
-    receipt = engine.commit_barrier([sandbox.finish_wakeup(None, stub_day_session(wakeup))])
+    outcome = sandbox.finish_wakeup(None, stub_day_session(wakeup))
+    stage_default_content_filters(engine, engine.prepare_interact_filters([outcome]))
+    receipt = engine.commit_barrier([outcome])
     assert receipt.committed_agent_ids == (1,) and receipt.conflict_requeued_agent_ids == ()
     assert [action_result(engine, identity).action_id for identity in (side_id, main_id)] == [side_id, main_id]
     assert _committed_barrier_detail(engine) == "Barrier committed agents=[1] conflicts=[]"

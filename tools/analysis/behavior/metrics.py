@@ -19,10 +19,8 @@ from __future__ import annotations
 from worldmock.state.model.exchange import request_tool_names
 from worldmock.foundation.time.intervals import valid_interval, body_settlements
 from worldmock.recording_engine.projections.commerce.purchases import project_purchase_facts
-from worldmock.recording_engine.projections.presentation.timeline_labels import local_day_bounds, window_days
 from worldmock.state.interaction.actions import START_TOOLS
 from worldmock.state.model.memory import MEMORY_DIGEST_KEYS, MEMORY_DIGEST_KIND, valid_subjective_snapshot
-import math
 import statistics
 from collections import Counter
 from datetime import date, datetime, timedelta
@@ -143,9 +141,10 @@ def _gate(value: Any, comparison: str, threshold: Any, note: str | None = None) 
 
 
 def _decision_model_requests(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """@brief 取人物行动唤醒的模型请求事件：排除任一带 purpose 的请求（search_session、assistant_session、工作验收、
-    零点计划 plan_day、日月年回顾 memory_digest）；带工具的请求只在工具中有 start_main_activity 时计入，所以只带
-    submit_reflection 的就寝反思及其校验重试不计，不带工具的记忆巩固照计（docs/design/07-evaluation.md）。"""
+    """@brief 取人物行动唤醒的模型请求事件：排除任一带 purpose 的请求（search_session、assistant_session、
+    content_filter、工作验收、零点计划 plan_day、日月年回顾 memory_digest）；带工具的请求只在工具中有
+    start_main_activity 时计入，所以只带 submit_reflection 的就寝反思及其校验重试不计，不带工具的记忆巩固照计
+    （docs/design/07-evaluation.md）。"""
     selected = []
     for event in events:
         data = event.get("data", {})

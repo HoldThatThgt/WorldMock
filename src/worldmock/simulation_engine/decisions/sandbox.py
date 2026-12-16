@@ -213,8 +213,10 @@ class AgentSandbox:
             raw_req, req_sha = _extract_raw_request(tool_name, arguments)
             req_draft = _request_draft(self._wakeup, (call_id, tool_name, raw_req, req_sha, note), self._obs_event_id)
             self._drafts.append(req_draft)
-            invs.append(ToolInvocation(self._agent_id, self._wakeup.wakeup_id, call_id, tool_name, raw_req,
-                                       req_sha, req_draft.event_id, copy.deepcopy(self._baseline_obs), note))
+            invs.append(ToolInvocation(
+                self._agent_id, self._wakeup.wakeup_id, call_id, tool_name, raw_req,
+                req_sha, req_draft.event_id, copy.deepcopy(self._baseline_obs), note, sandbox_preview=True,
+            ))
         return self._execute_pair(invs[0], invs[1], self._baseline_obs)
 
     def record_model_exchange(self, exchange: ModelCallEvidence) -> None:
@@ -341,8 +343,10 @@ class AgentSandbox:
         raw_req, req_sha = _extract_raw_request(tool_name, arguments)
         req_draft = _request_draft(self._wakeup, (call_id, tool_name, raw_req, req_sha, note), self._obs_event_id)
         spec = ActionRecordSpec(self._wakeup.wakeup_id, call_id, tool_name, req_sha, req_draft.event_id)
-        inv = ToolInvocation(self._agent_id, self._wakeup.wakeup_id, call_id, tool_name, raw_req,
-                             req_sha, req_draft.event_id, copy.deepcopy(self._baseline_obs), note)
+        inv = ToolInvocation(
+            self._agent_id, self._wakeup.wakeup_id, call_id, tool_name, raw_req,
+            req_sha, req_draft.event_id, copy.deepcopy(self._baseline_obs), note, sandbox_preview=True,
+        )
         snapshot = self._capture_start(inv, spec, len(self._drafts) + 1) if tool_name in START_TOOLS else None
         self._drafts.append(req_draft)
         try:
@@ -365,8 +369,10 @@ class AgentSandbox:
         self._restore_start(first)
         req_draft = _request_draft(self._wakeup, (call_id, tool_name, raw_req, req_sha, note), self._obs_event_id)
         self._drafts.append(req_draft)
-        inv2 = ToolInvocation(self._agent_id, self._wakeup.wakeup_id, call_id, tool_name, raw_req,
-                              req_sha, req_draft.event_id, copy.deepcopy(first.baseline_before), note)
+        inv2 = ToolInvocation(
+            self._agent_id, self._wakeup.wakeup_id, call_id, tool_name, raw_req,
+            req_sha, req_draft.event_id, copy.deepcopy(first.baseline_before), note, sandbox_preview=True,
+        )
         return self._execute_pair(first.invocation, inv2, first.baseline_before)[1]
 
     def _execute_pair(self, inv1: ToolInvocation, inv2: ToolInvocation,

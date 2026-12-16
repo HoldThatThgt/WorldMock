@@ -10,14 +10,18 @@ import pytest
 
 from worldmock.agents.prompt.prompt_schemas import MEMORY_LAYER_SCHEMA, validate_layer
 from worldmock.foundation.errors import IntegrityError
+from worldmock.foundation.time.calendar import ISO_WEEKDAYS
 from worldmock.simulation_engine.observation.memory.days import DayDigest, recent_block
 from worldmock.simulation_engine.observation.memory.layout import assemble_layer
 from worldmock.state.model.memory import MEMORY_CATEGORIES, MEMORY_DIGEST_TEXT_LIMITS
 
 TODAY = "2026-10-08"
-#: 周一到周五当班的工作安排（键是 date.weekday()）。
-SHIFT = {"starts": 540, "ends": 1080, "breaks": []}
-SCHEDULE = SimpleNamespace(weekly={str(day): SHIFT if day < 5 else None for day in range(7)}, exceptions={})
+#: 周一到周五当班的工作安排（键是 ISO_WEEKDAYS）。
+SHIFT = {"starts": "09:00", "ends": "18:00", "breaks": []}
+SCHEDULE = SimpleNamespace(
+    weekly={day: SHIFT if idx < 5 else None for idx, day in enumerate(ISO_WEEKDAYS)},
+    exceptions={},
+)
 
 
 def _days(days, **texts) -> dict[str, DayDigest]:
@@ -109,7 +113,7 @@ UNSETTLED = {"日期": "2026-09-30", "星期": "星期三", "安排": "工作日
         "null-without-flag", "flag-false", "four-cells"])
 def test_recent_cell_schema_accepts_only_the_two_cell_shapes(recent, valid):
     """整个记忆层经 validate_layer 校验：有回顾（至多 1000 字）与未整理两种格子通过，其余形状（含 1001 字的回顾）都不合格。"""
-    layer = assemble_layer("2026-10-01", recent, [])
+    layer = assemble_layer("2026-10-01", (), recent, [])
     if valid:
         validate_layer(layer)
     else:

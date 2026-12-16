@@ -6,6 +6,7 @@ from worldmock.state.model.reflection import REFLECTION_TOOL
 from worldmock.state.interaction.actions import START_TOOLS
 from worldmock.state.model.exchange import (
     ASSISTANT_SESSION_PURPOSE,
+    CONTENT_FILTER_PURPOSE,
     MEMORY_DIGEST_PURPOSE,
     PLAN_DAY_PURPOSE,
     SEARCH_SESSION_PURPOSE,
@@ -18,7 +19,6 @@ from worldmock.state.model.memory import valid_subjective_snapshots
 from worldmock.foundation.serialization import is_sha256
 import logging
 import math
-import re
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from typing import Any
@@ -40,6 +40,7 @@ from worldmock.exchange_engine.conditions.rejection_codes import ENVIRONMENT_NAM
 
 from worldmock.state.world.kinds import ActionStatus
 
+_LOGGER = logging.getLogger(__name__)
 _ACTION_STATUSES = tuple(status.value for status in ActionStatus)
 _ACTIVITY_STATUSES = ("active", "paused", "completed", "cancelled", "failed", "truncated")
 _INTERRUPTED_STATUSES = {"cancelled", "failed", "truncated"}
@@ -48,11 +49,12 @@ _MEMORY_ERROR_WORDS = ("memory", "memories", "views")
 #: 输出截断按用途分列时，无 purpose 的请求的分组名。
 _DECISION_PURPOSE = "decision"
 
-#: 模型调用按请求形状分的九类，model_usage.by_call_class 按这个次序逐类列出
+#: 模型调用按请求形状分的十类，model_usage.by_call_class 按这个次序逐类列出
 #: （docs/design/05-recording-engine.md「完整导出认证」）。
 CALL_CLASSES = ("fresh_decision_turn", "turn_with_history", "truncation_retry", "search_session",
-                "assistant_session", "consolidation", "reflection", "plan_day", "memory_digest")
-#: 请求形状不属于九类、或终态响应没有对应请求事件的调用的分组名；只在出现时列在九类之后。
+                "assistant_session", "content_filter", "consolidation", "reflection", "plan_day",
+                "memory_digest")
+#: 请求形状不属于十类、或终态响应没有对应请求事件的调用的分组名；只在出现时列在十类之后。
 _UNRECOGNIZED_CLASS = "unrecognized"
 #: 可计价响应按计价拆开的三种 token。
 _PRICED_TOKEN_KEYS = ("cache_hit_input_tokens", "cache_miss_input_tokens", "output_tokens")
@@ -73,7 +75,7 @@ _PRICING = {
 def build_quality_report(events: list[Event], activities: list[dict], manifest: dict, names: DisplayNames) -> dict:
     """@brief 汇总完成、异常、内容、效率、记忆、模型用量、实测加速比、当日目标、个人事务与收尾记忆、运行输入警告与输出截断。
 
-    报告结构 13（SPEC.md / docs/design/05-recording-engine.md）：含 assistant_session 九类模型调用分列，
+    报告结构 14（SPEC.md / docs/design/05-recording-engine.md）：含 content_filter 十类模型调用分列，
     兼容 prompt_tokens_details.cached_tokens 提取缓存令牌与命中率，并统计 truncation_retry 与 compaction_count。
 
     @param events 已经认证且按 event_seq 排序的完整事件。
@@ -86,7 +88,7 @@ def build_quality_report(events: list[Event], activities: list[dict], manifest: 
     _validate_inputs(events, activities, manifest)
     rows = [{**event.model_dump(mode="json"), "code_sha256": manifest.get("code_sha256")} for event in events]
     return {
-        "schema_version": 13,
+        "schema_version": 14,
         "run_id": manifest["run_id"],
         "source_group_id": manifest["source_group_id"],
         "event_range": {
@@ -423,8 +425,8 @@ def _inspect_conclusion_request(event: Event, state: dict) -> None:
 def _inspect_memory_response(event: Event, state: dict) -> None:
     """@brief 人物决策的结构化错误路径指向 memories 或 views 时记为记忆协议问题。
 
-    带 purpose 的请求（search_session、assistant_session、工作验收、零点计划 plan_day、日月年回顾 memory_digest）
-    不是记忆写入点，其响应错误不计入记忆问题。
+    带 purpose 的请求（search_session、assistant_session、content_filter、工作验收、零点计划 plan_day、日月年回顾
+    memory_digest）不是记忆写入点，其响应错误不计入记忆问题。
     """
     if event.data.get("purpose"):
         return
@@ -444,7 +446,8 @@ def _inspect_memory_observation(event: Event, state: dict) -> None:
     try:
         facts = validate_verified_experiences(
             event.data.get("verified_experiences"), event.agent_id, event.occurred_at)
-    except IntegrityError:
+    except IntegrityError as error:
+        _LOGGER.error("Invalid verified experiences in observation %s: %s", event.event_id, error)
         _add_memory_problem(state, "invalid_verified_experience_window", event.event_id, event.agent_id, [])
         facts = []
     for fact in facts:
@@ -468,7 +471,8 @@ def _verified_source_matches(source: Event | None, fact: dict, observation: Even
     try:
         return fact in project_verified_experiences(
             [source], agent_id=observation.agent_id, cutoff_seq=source.event_seq)
-    except IntegrityError:
+    except IntegrityError as error:
+        _LOGGER.error("Verified experience projection failed for source %s: %s", source.event_id, error)
         return False
 
 
@@ -842,6 +846,8 @@ def _call_class(data: dict, *, after_truncation: bool = False) -> str:
         return "search_session"
     if purpose == ASSISTANT_SESSION_PURPOSE:
         return "assistant_session"
+    if purpose == CONTENT_FILTER_PURPOSE:
+        return "content_filter"
     if purpose is not None or not isinstance(request, dict):
         return _UNRECOGNIZED_CLASS
     names = request_tool_names(request)
@@ -866,7 +872,7 @@ def _message_roles(request: dict) -> list:
 
 
 def _usage_by_call_class(request_classes: list[str], usage: list[dict]) -> list[dict]:
-    """@brief 按调用类分列：九类按 CALL_CLASSES 次序总是列出，unrecognized 只在出现时列在最后；每类给出请求事件数、
+    """@brief 按调用类分列：十类按 CALL_CLASSES 次序总是列出，unrecognized 只在出现时列在最后；每类给出请求事件数、
     提供商响应数、已知 token、可计价响应按计价拆开的 token、峰时占比与估算成本。"""
     counts = Counter(request_classes)
     groups: dict[str, list[dict]] = defaultdict(list)

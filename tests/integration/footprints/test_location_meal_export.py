@@ -25,7 +25,7 @@ COMPLETION_ERROR = "Activity completion effects must use the current location co
 def _hungry_hour(persona, config):
     """一小时的运行，初始能量 1,000。"""
     one_hour(persona, config)
-    persona["body"]["initial_energy_kcal"] = 1000.0
+    persona["initial_state"]["energy_kcal"] = 1000.0
 
 
 def _finish(engine, label, unit):

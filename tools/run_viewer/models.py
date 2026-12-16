@@ -25,6 +25,7 @@ CALL_CLASSES: tuple[str, ...] = (
     "truncation_retry",
     "search_session",
     "assistant_session",
+    "content_filter",
     "consolidation",
     "reflection",
     "plan_day",

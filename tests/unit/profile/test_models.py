@@ -1,4 +1,4 @@
-"""@brief 人物卡片由人设表直接构造：逐字段照搬、数值原样、形状固定。"""
+"""@brief 统一静态 Role 由 PersonaConfig v6 三维本体确定性编译：固定键序、零超参泄漏、起点快照隔离。"""
 
 from __future__ import annotations
 
@@ -8,123 +8,82 @@ import pytest
 from pydantic import ValidationError
 
 from tests.life.persona_inputs import persona_document, persona_with
-from tests.profile.conftest import make_card
-from worldmock.configuration.persona.persona_card import (
-    PersonaCard,
-    TimeAnchors,
-    TimeWindow,
-    persona_card,
-    persona_card_struct,
+from tests.profile.conftest import make_role
+from worldmock.configuration.inputs.models import PersonaConfig
+from worldmock.configuration.persona.role import (
+    CLOSENESS_TEXTS,
+    FAMILIAR_ATTACHMENT_TEXTS,
+    REPEAT_FATIGUE_TEXTS,
+    compile_persona_role,
+    known_persons_from_role,
 )
 
-#: 卡片时间锚点 → 人设表里的时段字段。
-ANCHOR_FIELDS = {"wake": "wake_window", "leave_home": "leave_home_window", "lunch": "lunch_window",
-                 "dinner": "dinner_window", "bedtime": "bedtime_window", "leave_work": "leave_work_window",
-                 "arrive_home": "arrive_home_window"}
 
-
-def _spans(card: PersonaCard) -> dict:
-    """卡片七个锚点的（起, 止）小时，null 锚点为 None。"""
-    return {name: None if window is None else (window.start_hour, window.end_hour)
-            for name, window in ((name, getattr(card.time_anchors, name)) for name in ANCHOR_FIELDS)}
-
-
-def test_card_is_the_persona_table_field_by_field():
-    """卡片的每个字段都是人设表里写的那个值：身份、关系、口味、应对方式照搬，时段成为锚点，习惯的时段成为时段对象。"""
+def test_role_is_compiled_from_three_dimensions_with_fixed_key_order():
+    """统一 Role 固定顶层与子层键序，仅取生理/心理/社会定性语义槽位，绝不包含宿主超参与起点快照。"""
     document = persona_document()
-    card = persona_card(persona_with())
-    dumped = card.model_dump(mode="json")
-    assert set(PersonaCard.model_fields) == {
-        "identity", "relationships", "time_anchors", "chronotype_midsleep",
-        "sleep_need_hours", "habits", "tastes", "coping"}
-    for name in ("identity", "relationships", "tastes", "coping", "chronotype_midsleep",
-                 "sleep_need_hours"):
-        assert dumped[name] == document[name]
-    assert _spans(card) == {
-        "wake": (7.0, 7.5), "leave_home": (8.0, 8.5), "lunch": (12.0, 13.0), "dinner": (18.5, 19.5),
-        "bedtime": (23.0, 24.0), "leave_work": None, "arrive_home": None}
-    assert dumped["habits"] == [
-        {"trigger": row["trigger"], "response": row["response"],
-         "time_window": {"start_hour": row["time_window"][0], "end_hour": row["time_window"][1]}}
-        for row in document["habits"]]
+    role = compile_persona_role(persona_with())
+    assert list(role) == ["layer", "name", "physiology", "psychology", "sociology"]
+    assert role["layer"] == "人设层" and role["name"] == document["name"]
+    assert list(role["physiology"]) == ["age", "constitution"]
+    assert role["physiology"] == {
+        "age": document["physiology"]["age"],
+        "constitution": document["physiology"]["constitution"],
+    }
+    assert list(role["psychology"]) == ["traits", "adaptations", "preferences", "palate_style"]
+    assert role["psychology"]["traits"] == document["psychology"]["traits"]
+    assert role["psychology"]["adaptations"] == document["psychology"]["adaptations"]
+    assert role["psychology"]["preferences"] == document["psychology"]["preferences"]
+    assert role["psychology"]["palate_style"] == {
+        "repeat_fatigue": REPEAT_FATIGUE_TEXTS[document["psychology"]["drives"]["repeat_fatigue"]],
+        "familiar_attachment": FAMILIAR_ATTACHMENT_TEXTS[document["psychology"]["drives"]["familiar_attachment"]],
+    }
+    assert list(role["sociology"]) == ["occupation", "living_arrangement", "mobility", "social_style", "relationships"]
+    assert role["sociology"]["occupation"] == document["sociology"]["occupation"]
+    assert role["sociology"]["living_arrangement"] == document["sociology"]["living_arrangement"]
+    assert role["sociology"]["mobility"] == document["sociology"]["mobility"]
+    assert role["sociology"]["social_style"] == document["sociology"]["social_style"]
+    assert role["sociology"]["relationships"] == [
+        {
+            "person": item["person"],
+            "role": item["role"],
+            "closeness": CLOSENESS_TEXTS[item["closeness"]],
+            "channels": list(item["channels"]),
+        }
+        for item in document["sociology"]["relationships"]
+    ]
+    dumped = json.dumps(role, ensure_ascii=False)
+    for forbidden in ("mass_kg", "chronotype_midsleep", "sleep_need_hours", "lunch_window", "dinner_window",
+                      "social_need_growth_per_hour", "home_location", "work_schedule", "initial_state",
+                      "prior_facts", "current_goals", "balance_fen", "energy_kcal"):
+        assert forbidden not in dumped
 
 
-def test_card_construction_is_deterministic_and_reads_nothing_but_the_table():
-    """同一份人设表构造出相等的卡片；background_story、健康习惯和社交风格不进卡片。"""
-    first, second = persona_card(persona_with()), persona_card(persona_with())
-    assert first == second and persona_card_struct(first) == persona_card_struct(second)
-    retold = persona_with(background_story="换了一个完全不同的故事。", health_habits="每天游泳", social_style="话少")
-    assert persona_card(retold) == first
+def test_role_compilation_is_deterministic_and_independent_of_initial_state_and_hyperparams():
+    """同一人物本体换起点快照或宿主超参后，编译得到的静态 Role 逐字节相等。"""
+    base = compile_persona_role(persona_with())
+    mutated = compile_persona_role(persona_with(
+        physiology={"mass_kg": 80.0, "chronotype_midsleep": 5.0, "sleep_need_hours": 8.5,
+                    "lunch_window": ["11:30", "12:30"], "dinner_window": ["19:00", "20:00"]},
+        psychology={"drives": {"social_need_growth_per_hour": 0.09}},
+        initial_state={"location": "公司", "balance_fen": 999999, "energy_kcal": 1200.0,
+                       "prior_facts": ["开跑前去过图书馆。"], "current_goals": "准备汇报。"},
+    ))
+    assert base == mutated
 
 
-@pytest.mark.parametrize("declared", [
-    {"bedtime_window": (5.0, 7.0)},
-    {"bedtime_window": (17.0, 18.0), "dinner_window": (19.0, 20.0)},
-    {"bedtime_window": (19.5, 20.5), "dinner_window": (19.0, 20.0)},
-    {"bedtime_window": (0.5, 1.5)},
-    {"leave_work_window": (25.0, 25.5), "arrive_home_window": (24.0, 24.5)},
-    {"lunch_window": (18.0, 19.0), "dinner_window": (12.0, 13.0)},
-    {"wake_window": (10.0, 10.5), "leave_home_window": (8.0, 8.5)},
-    {"lunch_window": (12.1, 12.2), "dinner_window": (6.0, 20.5)},
-])
-def test_windows_enter_the_card_exactly_as_written(declared):
-    """时段不取整、不平移、不排序：晚于次日清晨的就寝、早于或压着晚饭的就寝、午夜后的下班、倒挂的午饭晚饭、
-    跨十几个小时的时段，卡片里存的都是人设表写的那两个数。"""
-    card = persona_card(persona_with(**declared))
-    spans = _spans(card)
-    for field, value in declared.items():
-        anchor = next(name for name, source in ANCHOR_FIELDS.items() if source == field)
-        assert spans[anchor] == value
+def test_optional_constitution_and_mobility_stay_explicit_null_keys():
+    """未配置 constitution 与 mobility 时仍输出显式 null 键，不省略键名，保持固定 Schema 键序。"""
+    role = make_role(physiology={"constitution": None}, sociology={"mobility": None, "relationships": []})
+    assert list(role["physiology"]) == ["age", "constitution"] and role["physiology"]["constitution"] is None
+    assert list(role["sociology"]) == ["occupation", "living_arrangement", "mobility", "social_style", "relationships"]
+    assert role["sociology"]["mobility"] is None and role["sociology"]["relationships"] == []
+    assert known_persons_from_role(role) == ()
 
 
-def test_work_windows_are_null_only_when_the_table_leaves_them_out():
-    """下班、到家时段没有写时锚点是 null，写了就照搬；与人物有没有工作安排无关。"""
-    without_job = persona_with(work_schedule=None, leave_work_window=(18.0, 18.5))
-    assert _spans(persona_card(without_job))["leave_work"] == (18.0, 18.5)
-    assert _spans(persona_card(without_job))["arrive_home"] is None
-    with_job = persona_with()
-    assert with_job.work_schedule is not None
-    assert _spans(persona_card(with_job))["leave_work"] is None
-
-
-def test_empty_relationships_and_habits_give_empty_card_lists():
-    """关系和习惯可以是空数组，卡片里就是空的。"""
-    card = persona_card(persona_with(relationships=[], habits=[]))
-    assert card.relationships == () and card.habits == ()
-
-
-def test_card_struct_matches_persona_card_and_round_trips_through_json():
-    """结构化卡片不含已删除的 situation 字段，与 PersonaCard 同构，经 JSON 往返后逐值相等。"""
-    card = make_card()
-    struct = persona_card_struct(card)
-    assert "situation" not in struct and set(struct) == set(PersonaCard.model_fields)
-    assert struct["time_anchors"]["lunch"] == {"start_hour": 12.0, "end_hour": 13.0}
-    assert struct["time_anchors"]["leave_work"] is None
-    restored = PersonaCard.model_validate(json.loads(json.dumps(struct, ensure_ascii=False)))
-    assert restored == card and persona_card_struct(restored) == struct
-    assert PersonaCard.model_validate_json(card.model_dump_json()) == card
-
-
-def test_card_shape_requires_every_anchor_key_and_rejects_unknown_fields():
-    """卡片结构只规定形状：七个锚点键都必须出现（下班、到家可以是 null），未知字段被拒绝。"""
-    anchors = make_card().time_anchors.model_dump()
-    for name in ANCHOR_FIELDS:
-        with pytest.raises(ValidationError) as caught:
-            TimeAnchors.model_validate({key: value for key, value in anchors.items() if key != name})
-        assert [(item["loc"], item["type"]) for item in caught.value.errors()] == [((name,), "missing")]
-    with pytest.raises(ValidationError):
-        TimeAnchors.model_validate({**anchors, "nap": {"start_hour": 13.0, "end_hour": 13.5}})
-    with pytest.raises(ValidationError):
-        TimeWindow.model_validate({"start_hour": 7.0, "end_hour": 7.5, "label": "wake"})
-    with pytest.raises(ValidationError):
-        PersonaCard.model_validate({**persona_card_struct(make_card()), "big_five": {"openness": 4}})
-
-
-def test_card_has_no_time_order_rule_of_its_own():
-    """卡片不检查时间先后：起床晚于出门、就寝早于晚饭、下班晚于就寝的锚点都能构造，数值不变。"""
-    anchors = TimeAnchors(
-        wake=TimeWindow(start_hour=10.0, end_hour=10.5), leave_home=TimeWindow(start_hour=8.0, end_hour=8.5),
-        lunch=TimeWindow(start_hour=12.0, end_hour=13.0), dinner=TimeWindow(start_hour=18.5, end_hour=19.5),
-        bedtime=TimeWindow(start_hour=1.0, end_hour=7.0), leave_work=TimeWindow(start_hour=23.5, end_hour=24.5),
-        arrive_home=None)
-    assert (anchors.wake.start_hour, anchors.bedtime.start_hour, anchors.leave_work.end_hour) == (10.0, 1.0, 24.5)
+def test_persona_config_rejects_retired_v5_fields():
+    """PersonaConfig v6 封闭模型拒绝全部退役 v5 字段。"""
+    base = persona_document()
+    for retired in ("background_story", "health_habits", "wake_window", "tastes", "identity", "habits", "body"):
+        with pytest.raises(ValidationError):
+            PersonaConfig.model_validate({**base, retired: "retired"})

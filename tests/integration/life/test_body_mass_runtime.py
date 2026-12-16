@@ -15,9 +15,9 @@ IDLE_CONTENT = app_content("dingtalk-idle", "静坐阅读", duration_seconds=600
 def _body(mass_kg: float, energy_kcal: float | None = None):
     """夹具人设只换体重（必要时换初始能量），其余输入不变。"""
     def mutate(persona, config):
-        persona["body"]["mass_kg"] = mass_kg
+        persona["physiology"]["mass_kg"] = mass_kg
         if energy_kcal is not None:
-            persona["body"]["initial_energy_kcal"] = energy_kcal
+            persona["initial_state"]["energy_kcal"] = energy_kcal
     return mutate
 
 

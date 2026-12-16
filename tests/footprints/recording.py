@@ -16,7 +16,7 @@ ARTIFACT_FILES = {"events": "events.jsonl", "activities": "activities.jsonl",
 
 def short_window(persona, config):
     """一小时完整运行，无需外部模型服务。"""
-    persona["initial_location"] = "四季便利"
+    persona["initial_state"]["location"] = "四季便利"
     config["stop_time"] = config["start_time"] + timedelta(hours=1)
 
 

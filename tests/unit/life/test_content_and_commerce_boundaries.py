@@ -1,7 +1,6 @@
 """真实推送、内容选择与订单边界的拒绝和幂等行为。"""
 
 from datetime import datetime
-from random import Random
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -20,8 +19,10 @@ from tests.life.prerequisite_inputs import (
 from tests.unit.life.test_environment_content import NOTICE, context_state, dingtalk_world, world_at
 from tests.unit.life.test_environment_commerce import environment, finish, operate_phases, pending, runtime, world
 from worldmock.foundation.errors import BusinessRuleError, IntegrityError, PreconditionError
+from worldmock.state.decisions.content_filter import ContentFilterOutcome
 from worldmock.state.interaction.actions import binding_action
 from worldmock.simulation_engine.scheduling.callbacks.app_push import (
+    _push_candidates,
     issue_app_push,
     open_app_push,
     release_app_pushes,
@@ -30,11 +31,11 @@ from worldmock.simulation_engine.scheduling.callbacks.app_push import (
 from worldmock.simulation_engine.commerce.purchase.basket import activity_orders
 from worldmock.simulation_engine.commerce.fulfillment.commerce import deliver_order
 from worldmock.configuration.inputs.environment import load_environment
+from worldmock.simulation_engine.activities.content.content_filter_recall import RecallQuery, recall_batches
 from worldmock.simulation_engine.activities.content.content_select import (
     ContentRequest,
     eligible_contents,
     next_episode,
-    select_from_contents,
 )
 from worldmock.simulation_engine.activities.content.interact import InteractivityRuntime
 from worldmock.simulation_engine.activities.content.location_activities import (
@@ -58,10 +59,38 @@ def app_row(context, app_id):
             "actions": [action], "selected_action": action}
 
 
+def _stage_push(context, state, scheduled_id: str) -> None:
+    """若有可推送候选应用，则为该推送事件暂存首条合法过滤结果。"""
+    candidates = _push_candidates(state, context.catalog, 1)
+    if not candidates:
+        return
+    app_id = sorted(candidates)[0]
+    stay = state.sessions["stay"].location_id if state.sessions["stay"].kind == SessionKind.STAY else None
+    batches = recall_batches(
+        context.catalog, state, ContentRequest(1, app_id, stay),
+        RecallQuery(channel="app_push", seed_key=f"content-filter:{scheduled_id}:{app_id}"),
+    )
+    if not batches:
+        return
+    context.staged_content_filters[f"push:{scheduled_id}"] = ContentFilterOutcome(
+        task_key=f"push:{scheduled_id}", channel="app_push", agent_id=1, app_id=app_id,
+        mode="push", selected_ids=(batches[0][0].content_id,), reason="测试推送选中。", batch_index=0,
+    )
+
+
+def _stage_interact(context, action_id: str, app_id: str, selected_ids: tuple[str, ...], *, mode: str = "browse") -> None:
+    """为指定 interact 动作暂存内容过滤结果。"""
+    context.staged_content_filters[f"interact:{action_id}"] = ContentFilterOutcome(
+        task_key=f"interact:{action_id}", channel="interact", agent_id=1, app_id=app_id,
+        mode=mode, selected_ids=selected_ids, reason="测试内容选中。", batch_index=0,
+    )
+
+
 def issued(context_state):
     context, state = context_state
     event = SimpleNamespace(agent_id=1, scheduled_id="actual-push", due_at=state.current_time)
-    changed, data = issue_app_push(state, event, context.catalog)
+    _stage_push(context, state, event.scheduled_id)
+    changed, data, _ = issue_app_push(state, event, context)
     return context, changed, data
 
 
@@ -83,7 +112,7 @@ def test_push_requires_a_current_session_and_release_without_session_is_identity
     absent = state.model_copy(update={"sessions": {}}, deep=True)
     event = SimpleNamespace(agent_id=1, scheduled_id="actual-push", due_at=state.current_time)
     with pytest.raises(IntegrityError, match="active session"):
-        issue_app_push(absent, event, context.catalog)
+        issue_app_push(absent, event, context)
     assert release_app_pushes(absent, 1, "c-course") is absent
     assert open_app_push(absent, 1, "bilibili", "c-course") == (absent, None)
 
@@ -117,7 +146,9 @@ def test_resume_rejects_an_activity_without_content_or_with_unknown_content(cont
     Persisted activity target is invalid 拒绝，世界状态不变。"""
     context, state = context_state
     interactivity = InteractivityRuntime(context)
-    content_state, content_activity, _ = interactivity.start(state, pending(), app_row(context, "bilibili"), "home")
+    inv = pending()
+    _stage_interact(context, inv.action_id, "bilibili", ("c-course",), mode="single")
+    content_state, content_activity, _ = interactivity.start(state, inv, app_row(context, "bilibili"), "home")
     broken = content_activity.model_copy(update={"data": {**content_activity.data, "content_id": content_id}})
     before = content_state.model_dump(mode="json")
     with pytest.raises(IntegrityError, match="Persisted activity target is invalid"):
@@ -143,15 +174,16 @@ def test_named_location_unit_starts_exactly_that_content_in_the_first_slot(conte
 
 
 def test_started_series_precedes_unseen_independent_content_without_random_redraw(context_state):
+    """已完成第一集的系列在粗召回中以第二集为代表集并入批次，且不改变世界随机态。"""
     context, state = context_state
     state.agents[1].content_progress["c-drama-1"] = ContentProgress(content_id="c-drama-1",
         position_seconds=0, completed_rounds=1, last_consumed_at=state.current_time)
-    contents = tuple(context.catalog.contents[key] for key in ("c-course", "c-drama-1", "c-drama-2", "c-drama-3"))
-    stream = Random(7)
-    before = stream.getstate()
-    selected, pin = select_from_contents(contents, state, ContentRequest(1, "bilibili", "home"), stream)
-    assert selected.content_id == "c-drama-2" and pin is None
-    assert stream.getstate() == before
+    before = state.random_state
+    batches = recall_batches(context.catalog, state, ContentRequest(1, "bilibili", "home"),
+                             RecallQuery(channel="interact", seed_key="series-rep"))
+    ids = [candidate.content_id for batch in batches for candidate in batch]
+    assert "c-drama-2" in ids and "c-drama-1" not in ids and "c-drama-3" not in ids
+    assert state.random_state == before
 
 
 def test_unknown_goods_and_orders_never_change_resources(environment):
@@ -264,7 +296,9 @@ def quiet_world(tmp_path, contents, when, location_id, origin_id="home"):
 def push(context, state):
     """在当前这一秒处理一条整点推送事件。"""
     event = SimpleNamespace(agent_id=1, scheduled_id="actual-push", due_at=state.current_time)
-    return issue_app_push(state, event, context.catalog)
+    _stage_push(context, state, event.scheduled_id)
+    changed, data, _ = issue_app_push(state, event, context)
+    return changed, data
 
 
 @pytest.mark.parametrize("when,location_id,pushed", [
@@ -327,9 +361,14 @@ def test_series_with_a_prerequisite_stops_next_episode_after_the_prerequisite_la
     """前提管开始也管续集：运行中的这一集在前提失效后不中断并照常做完，但下一集接续判定前提未满足而收尾。"""
     context, state = dingtalk_world(tmp_path, EPISODES, when=started)
     interactivity = InteractivityRuntime(context)
-    state, activity, _ = interactivity.start(state, pending(), app_row(context, "dingtalk"), "office")
+    inv = pending()
+    _stage_interact(context, inv.action_id, "dingtalk", ("dingtalk-week-1",), mode="browse")
+    state, activity, _ = interactivity.start(state, inv, app_row(context, "dingtalk"), "office")
     assert activity.data["content_id"] == "dingtalk-week-1" and activity.planned_end_at == moment(*started) + 60
-    activity = activity.model_copy(update={"data": {**activity.data, "accepted_event_id": "accepted"}})
+    activity = activity.model_copy(update={
+        "data": {**activity.data, "accepted_event_id": "accepted"},
+        "approved_queue": ("dingtalk-week-2",),
+    })
     if lapse == "road":
         road = SessionState(session_id="stay", agent_id=1, kind=SessionKind.TRANSIT, origin_id="office",
                             destination_id="home", status=SessionStatus.ACTIVE, started_at=state.current_time,

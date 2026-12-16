@@ -318,7 +318,7 @@ def _multicity_search_env(tmp_path):
 def _start_city_place(place_name: str):
     """返回把人物起点设在指定地点并配足时钟窗的 mutate 回调。"""
     def mutate(persona, config):
-        persona["initial_location"] = place_name
+        persona["initial_state"]["location"] = place_name
     return mutate
 
 

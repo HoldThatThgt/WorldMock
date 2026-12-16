@@ -16,6 +16,7 @@ from tests.life.conftest import (
     report_request,
     sleep,
     stage_day_plan,
+    stage_default_content_filters,
     stub_day_session,
     travel,
     use_app,
@@ -33,7 +34,7 @@ _REST = "进行测试休息（1月5日 08:00 起）"
 def _poor(amount: int):
     """把人物的初始余额改成给定的分。"""
     def mutate(persona, config):
-        persona["initial_balance_fen"] = amount
+        persona["initial_state"]["balance_fen"] = amount
     return mutate
 
 
@@ -42,7 +43,7 @@ def _attentive(balance: int | None = None):
     def mutate(persona, config):
         config["reconsideration_interval_seconds"] = 300
         if balance is not None:
-            persona["initial_balance_fen"] = balance
+            persona["initial_state"]["balance_fen"] = balance
     return mutate
 
 
@@ -137,6 +138,7 @@ def test_commit_returns_every_result_and_persists_both(engine_factory):
     outcome = sandbox.finish_wakeup(None, stub_day_session(wakeup))
     with pytest.raises(ProtocolError, match="Sandbox is already finished"):
         sandbox.dispatch_world_tool(MAIN_TOOL, main, action_identity("single", 3))
+    stage_default_content_filters(engine, engine.prepare_interact_filters([outcome]))
     receipt = engine.commit_barrier([outcome])
     assert receipt.committed_agent_ids == (1,) and receipt.conflict_requeued_agent_ids == ()
     assert [action_result(engine, aid).action_id for aid in (side_id, main_id)] == [side_id, main_id]
@@ -286,7 +288,7 @@ def test_bypassing_the_host_gets_the_shared_error_shape(engine_factory):
     """绕过宿主直接提交的错误请求：形状问题与名称问题各合并成一次 ACTION_REQUEST_INVALID，路径带真实调用位置。"""
     engine = engine_factory()
     bad_main = StartMainActivityRequest.model_construct(action="travel", target="公司", detail=None)
-    bad_side = StartSideActivityRequest.model_construct(action="interact", target=["哔哩哔哩", "抖音"], prefer=None)
+    bad_side = StartSideActivityRequest.model_construct(action="interact", target=["哔哩哔哩", "抖音"], detail=None, prefer=None)
     _, (main, side) = act_group(engine, "shape", bad_main, bad_side)
     assert main.error_code == side.error_code == "ACTION_REQUEST_INVALID" and main.data == side.data
     assert main.data["fix"] == "Correct every reported parameter."

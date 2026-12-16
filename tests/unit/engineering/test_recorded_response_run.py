@@ -32,13 +32,14 @@ from scripts.recorded_response_run import (
 RUN1, RUN2, CHECKPOINT = "1" * 32, "2" * 32, "c" * 32
 BASE_URL, METADATA_URL = "https://api.example.invalid/beta", "https://api.example.invalid/models"
 T0 = 1767571200
-CONFIG = ('schema_version = 5\nseed = 7\n\n[models.reasoner]\nprovider = "openai_compatible"\n'
+CONFIG = ('schema_version = 6\nseed = 7\n\n[models.reasoner]\nprovider = "openai_compatible"\n'
           f'base_url = "{BASE_URL}"\nrequested_model = "test-model"\napi_key_env = "TEST_MODEL_KEY"\n'
           f'metadata_url = "{METADATA_URL}"\ncontext_window = 262144\n'
           'thinking = true\nmax_output_tokens = 16000\n'
           'compact_trigger_tokens = 80000\nprompt_cache_key = true\n\n'
-          '[model_routing]\naction = "reasoner"\nsearch = "reasoner"\nplan_day = "reasoner"\ndigest = "reasoner"\n')
-PERSONA = 'schema_version = 3\nagent_id = 1\nname = "林舟"\n'
+          '[model_routing]\naction = "reasoner"\nsearch = "reasoner"\n'
+          'plan_day = "reasoner"\ndigest = "reasoner"\ncontent_filter = "reasoner"\n')
+PERSONA = 'schema_version = 6\nagent_id = 1\nname = "林舟"\n'
 CHAT = "/beta/chat/completions"
 TOOL_NAMES = ("start_main_activity", "start_side_activity", "report_status", "conclude_activity")
 #: 已删除的项目根参数，由片段拼出。
@@ -100,6 +101,7 @@ def _manifest(run: Path, run_id: str, parent: str | None) -> dict:
                         "max_react_turns": 8,
                         "reflection_validation_max_retries": 1,
                         "day_plan_validation_max_retries": 1,
+                        "content_filter_validation_max_retries": 3,
                         "effective_max_tokens": 16000,
                         "model_metadata": {
                             "requested_model": "test-model",
@@ -110,9 +112,9 @@ def _manifest(run: Path, run_id: str, parent: str | None) -> dict:
                     },
                 },
                 "routing": {"action": "reasoner", "search": "reasoner",
-                            "plan_day": "reasoner", "digest": "reasoner"},
-                "prompt_sha256s": {"action": digest, "search": digest},
-                "tool_schema_sha256s": {"action": digest, "search": digest},
+                            "plan_day": "reasoner", "digest": "reasoner", "content_filter": "reasoner"},
+                "prompt_sha256s": {"action": digest, "search": digest, "content_filter": digest},
+                "tool_schema_sha256s": {"action": digest, "search": digest, "content_filter": digest},
             }}
 
 
@@ -603,8 +605,9 @@ def test_raw_order_detects_a_key_order_difference(tmp_path):
 
 
 def test_purpose_recognizes_assistant_session_and_rewrites_assistant_profile_urls(tmp_path):
-    """@brief 录音偏差报告识别 assistant_session 用途，且多模型档输入复原同步改写个人助手模型地址。"""
+    """@brief 录音偏差报告识别 assistant_session 与 content_filter 用途，且多模型档输入复原同步改写个人助手模型地址。"""
     assert tool._purpose(_request(), "assistant_session") == "assistant_session"
+    assert tool._purpose(_request(), "content_filter") == "content_filter"
     assistant_base = "https://assistant.example.invalid/v1"
     assistant_meta = "https://assistant.example.invalid/v1/models"
     multi_cfg = (

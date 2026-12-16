@@ -18,17 +18,19 @@ from tests.life.conftest import (
     MAIN_TOOL,
     SIDE_TOOL,
     report_request,
+    stage_default_content_filters,
     stub_day_session,
     travel,
     use_app,
     wakeup_for,
 )
 from tests.life.environment_runtime import action_result
+from worldmock.foundation.time.calendar import ISO_WEEKDAYS
 from worldmock.simulation_engine.activities.lifecycle.activity_control import open_activities
 from worldmock.state.world.kinds import ActivityStatus
 from worldmock.state.world.world import active_activities
 from worldmock.simulation_engine.activities.lifecycle.activity_control import pending_conclusions
-STANDARD_SHIFT = {"starts": 540, "ends": 1080, "breaks": [[720, 810]]}
+STANDARD_SHIFT = {"starts": "09:00", "ends": "18:00", "breaks": [["12:00", "13:30"]]}
 from tools.analysis.behavior.metrics import behavior_metrics_report
 from tools.analysis.behavior.workday import (
     MISSING_AGENT_NOTE,
@@ -60,15 +62,15 @@ def _at(day: int, clock: str) -> int:
 
 def _schedule(**exceptions) -> WorkSchedule:
     """周一至周五 09:00–18:00、午休 12:00–13:30，工作地点 office；exceptions 按 ISO 日期覆盖（null 为不当班）。"""
-    weekly = {str(day): STANDARD_SHIFT for day in range(5)}
+    weekly = {day: STANDARD_SHIFT for day in ISO_WEEKDAYS[:5]}
     return WorkSchedule.model_validate({"workplace": "Office", "weekly": weekly,
                                         "exceptions": {day: [] if value is None else value
                                                        for day, value in exceptions.items()}})
 
 
-def _agent(schedule: WorkSchedule | None, leave=None, arrive=None) -> AgentWorkday:
+def _agent(schedule: WorkSchedule | None) -> AgentWorkday:
     """住处为 home 的人物评估输入。"""
-    return AgentWorkday(schedule, "home", "office" if schedule else None, "home", leave, arrive)
+    return AgentWorkday(schedule, "home", "office" if schedule else None, "home")
 
 
 class _Events:
@@ -246,88 +248,50 @@ def _three_days() -> tuple[_Events, dict[str, str]]:
 
 
 def _deviation_inputs() -> dict[int, AgentWorkday]:
-    """下班窗口 18:00–18:30、到家窗口 19:00–19:30 的人物 1，周三不当班。"""
-    return {1: _agent(_schedule(**{"2026-01-07": None}), leave=(18.0, 18.5), arrive=(19.0, 19.5))}
+    """周一、周二当班，周三不当班的人物 1。"""
+    return {1: _agent(_schedule(**{"2026-01-07": None}))}
 
 
-def test_routine_deviation_reports_three_items_with_evidence_tolerance_and_sleep_flags() -> None:
-    """每个本地日一行：离开工作地点的时刻对班次结束与对下班窗口各一项、到家时刻对到家窗口一项（早于窗口为负、晚于为正、
-    窗口内为 0），附离开与到家的证据事件身份；班次两端在睡的单独标注（周一睡过了上班时刻、下班时刻在小睡），不当班的
-    周三这两项为 null、离开为 null，到家取当天最后一次到家。容差等于播报间隔写进报告，偏离值不按容差抹平（周三 10 分钟
-    小于 15 分钟的容差，照报 10）。"""
+def test_routine_deviation_reports_shift_leave_home_evidence_tolerance_and_sleep_flags() -> None:
+    """每个本地日一行：离开工作地点的时刻对班次结束的偏离与到家时刻，附离开与到家的证据事件身份；班次两端在睡单独标注，
+    不当班的周三班次相关项为 null，到家取当天最后一次到家；容差等于播报间隔写进报告，且不再包含已删除的窗口偏离字段。"""
     events, ids = _three_days()
     deviation = _reports(events, _deviation_inputs(), interval=900)["routine_deviation"]
     assert deviation["tolerance_seconds"] == 900
     monday, tuesday, wednesday = deviation["agents"]["1"]["days"]
     assert monday == {"date": "2026-01-05", "left_workplace_at": "2026-01-05T17:30:00+08:00",
-                      "leave_vs_shift_end_minutes": -30.0, "leave_vs_window_minutes": -30.0,
-                      "arrived_home_at": "2026-01-05T17:50:00+08:00", "arrive_home_vs_window_minutes": -70.0,
+                      "leave_vs_shift_end_minutes": -30.0,
+                      "arrived_home_at": "2026-01-05T17:50:00+08:00",
                       "asleep_at_shift_start": True, "asleep_at_shift_end": True,
                       "evidence_event_ids": {"left_workplace": ids["monday_leave"],
                                              "arrived_home": ids["monday_home"]}}
     assert tuesday == {"date": "2026-01-06", "left_workplace_at": "2026-01-06T18:45:00+08:00",
-                       "leave_vs_shift_end_minutes": 45.0, "leave_vs_window_minutes": 15.0,
-                       "arrived_home_at": "2026-01-06T19:10:00+08:00", "arrive_home_vs_window_minutes": 0.0,
+                       "leave_vs_shift_end_minutes": 45.0,
+                       "arrived_home_at": "2026-01-06T19:10:00+08:00",
                        "asleep_at_shift_start": False, "asleep_at_shift_end": False,
                        "evidence_event_ids": {"left_workplace": ids["tuesday_leave"],
                                               "arrived_home": ids["tuesday_home"]}}
     assert wednesday == {"date": "2026-01-07", "left_workplace_at": None, "leave_vs_shift_end_minutes": None,
-                         "leave_vs_window_minutes": None, "arrived_home_at": "2026-01-07T19:40:00+08:00",
-                         "arrive_home_vs_window_minutes": 10.0, "asleep_at_shift_start": None,
-                         "asleep_at_shift_end": None,
+                         "arrived_home_at": "2026-01-07T19:40:00+08:00",
+                         "asleep_at_shift_start": None, "asleep_at_shift_end": None,
                          "evidence_event_ids": {"left_workplace": None, "arrived_home": ids["wednesday_home"]}}
 
 
 def test_people_without_a_schedule_have_null_leave_items_and_still_report_arrival_home() -> None:
-    """没有工作安排的人物不进 workload；它去了办公室也没有「离开工作地点」，离开的两项与班次两端在睡都为 null，到家取
-    当天最后一次到家、对到家窗口照常报偏离。输入里有、事件里没有的人物：有工作安排时十个量都是 0，没有日子可报。"""
+    """没有工作安排的人物不进 workload；离开工作地点与班次两端在睡都为 null，到家取当天最后一次到家。
+    输入里有、事件里没有的人物：有工作安排时六个量都是 0，没有日子可报。"""
     events = _Events()
     events.body(2, _at(0, "07:00"), _at(0, "22:00"))
     events.trip(2, _at(0, "08:30"), _at(0, "09:00"), ("home", "office"))
     _, home = events.trip(2, _at(0, "17:00"), _at(0, "18:00"), ("office", "home"))
-    reports = _reports(events, {1: _agent(_schedule()), 2: _agent(None, leave=(18.0, 18.5), arrive=(19.0, 19.5))})
+    reports = _reports(events, {1: _agent(_schedule()), 2: _agent(None)})
     assert reports["workload"]["agents"] == {"1": dict.fromkeys(WORKLOAD_KEYS, 0)}
     assert reports["routine_deviation"]["agents"]["1"] == {"days": []}
     assert reports["routine_deviation"]["agents"]["2"]["days"] == [{
         "date": "2026-01-05", "left_workplace_at": None, "leave_vs_shift_end_minutes": None,
-        "leave_vs_window_minutes": None, "arrived_home_at": "2026-01-05T18:00:00+08:00",
-        "arrive_home_vs_window_minutes": -60.0, "asleep_at_shift_start": None, "asleep_at_shift_end": None,
+        "arrived_home_at": "2026-01-05T18:00:00+08:00",
+        "asleep_at_shift_start": None, "asleep_at_shift_end": None,
         "evidence_event_ids": {"left_workplace": None, "arrived_home": home["event_id"]}}]
-
-
-def _leave_deviation(window: tuple[float, float], day: int, clock: str) -> float:
-    """下班窗口为 window 的人物在第 day 天 clock 从办公室出发回家，返回这次离开对下班窗口的偏离分钟。"""
-    events = _Events()
-    events.body(1, _at(0, "07:00"), _at(2, "12:00"))
-    events.trip(1, _at(0, "08:30"), _at(0, "08:50"), ("home", "office"))
-    left = _at(day, clock)
-    events.trip(1, left, left + 1200, ("office", "home"))
-    days = _reports(events, {1: _agent(_schedule(), leave=window)})["routine_deviation"]["agents"]["1"]["days"]
-    [row] = [item for item in days if item["left_workplace_at"] is not None]
-    assert row["date"] == f"2026-01-{5 + day:02d}"
-    return row["leave_vs_window_minutes"]
-
-
-def test_windows_are_read_on_the_clock_against_the_nearest_occurrence() -> None:
-    """下班、到家窗口按钟面读，与离开或到家最近的那一次窗口比较。写成 [25.0, 25.5] 的窗口是每天 01:00–01:30：凌晨
-    01:10 离开偏离为 0，01:40 离开晚 10 分钟，前一晚 23:50 离开早 70 分钟，都不是相差一整天的数。[23.0, 23.5] 的窗口，
-    次日 00:30 才走比前一晚那一次晚 60 分钟；写成负数的 [-1.0, -0.5] 和多写一整天的 [47.0, 47.5] 是同一个
-    23:00–23:30，[-23.0, -22.5] 是同一个 01:00–01:30。与前后两次窗口一样近时取较早的一次：对 12:00–12:30，
-    次日 00:15 离开记晚 705 分钟。"""
-    after_midnight = (25.0, 25.5)
-    assert _leave_deviation(after_midnight, 1, "01:10") == 0.0
-    assert _leave_deviation(after_midnight, 1, "01:40") == 10.0
-    assert _leave_deviation(after_midnight, 0, "23:50") == -70.0
-    assert _leave_deviation((1.0, 1.5), 1, "01:40") == 10.0
-    assert _leave_deviation((-23.0, -22.5), 0, "23:50") == -70.0
-    assert _leave_deviation((23.0, 23.5), 1, "00:30") == 60.0
-    assert _leave_deviation((23.0, 23.5), 0, "22:15") == -45.0
-    assert _leave_deviation((-1.0, -0.5), 0, "23:10") == 0.0
-    assert _leave_deviation((-1.0, -0.5), 1, "00:30") == 60.0
-    assert _leave_deviation((47.0, 47.5), 1, "00:30") == 60.0
-    assert _leave_deviation((12.0, 12.5), 1, "00:15") == 705.0
-    assert _leave_deviation((12.0, 12.5), 1, "00:16") == -704.0
-    assert _leave_deviation((12.0, 12.5), 1, "00:14") == 704.0
 
 
 def _keys(value: Any) -> set[str]:
@@ -350,22 +314,16 @@ def test_routine_deviation_uses_none_of_the_removed_plan_deviation_names() -> No
 
 
 def test_workday_inputs_use_resolved_persona_places_and_config(frozen_inputs):
-    """当前冻结环境直接提供唯一人物与已解析地点，不从旧场景推断。"""
-    from dataclasses import replace
-    from tests.life.persona_inputs import persona_with
-
+    """当前冻结环境直接提供唯一人物与已解析地点，不再携带已退役的下班或到家窗口字段。"""
     frozen = frozen_inputs.record(ENVIRONMENT_ROOT)["inputs"]
-    updated = persona_with(leave_work_window=(18.0, 18.5))
-    document = replace(frozen, personas=(updated,), persona_by_id={updated.agent_id: updated})
-    inputs = workday_inputs(document)
-    assert inputs.report_interval_seconds == document.config.progress_report_interval_seconds
-    assert set(inputs.agents) == {updated.agent_id}
+    inputs = workday_inputs(frozen)
+    assert inputs.report_interval_seconds == frozen.config.progress_report_interval_seconds
+    assert set(inputs.agents) == {1}
     first = inputs.agents[1]
-    assert first.work_schedule == updated.work_schedule
+    assert first.work_schedule == frozen.persona_by_id[1].sociology.work_schedule
     assert (first.home_location_id, first.workplace_location_id, first.initial_location_id) == (
-        document.home_location_ids[1], document.workplace_location_ids[1], document.initial_location_ids[1])
-    assert (first.leave_work_window, first.arrive_home_window) == ((18.0, 18.5), None)
-    assert workday_inputs(frozen).agents[1].leave_work_window is None
+        frozen.home_location_ids[1], frozen.workplace_location_ids[1], frozen.initial_location_ids[1])
+    assert not hasattr(first, "leave_work_window") and not hasattr(first, "arrive_home_window")
 
 
 def _workday_run(persona, config):
@@ -374,8 +332,9 @@ def _workday_run(persona, config):
                   stop_time=datetime.fromisoformat("2026-01-05T19:00:00+08:00"),
                   activity_feedback_seconds=600, progress_report_interval_seconds=600,
                   reconsideration_interval_seconds=600)
-    persona["work_schedule"] = _schedule().model_dump(mode="json")
-    persona["work_schedule"]["workplace"] = "公司"
+    schedule = _schedule().model_dump(mode="json")
+    schedule["workplace"] = "公司"
+    persona["sociology"]["work_schedule"] = schedule
 
 
 def _clock(clock):
@@ -390,6 +349,7 @@ def _decide(engine, name, tool, request):
     payload = request(wakeup.observation) if callable(request) else request
     sandbox.dispatch_world_tool(tool, payload, action_id)
     outcome = sandbox.finish_wakeup(None, stub_day_session(wakeup))
+    stage_default_content_filters(engine, engine.prepare_interact_filters([outcome]))
     engine.commit_barrier([outcome])
     return action_result(engine, action_id)
 
@@ -450,7 +410,8 @@ def test_a_real_run_leaving_on_duty_is_recomputed_as_early_leave(engine_factory)
     assert reports["routine_deviation"]["tolerance_seconds"] == 600
     [today] = reports["routine_deviation"]["agents"]["1"]["days"]
     assert (today["date"], today["left_workplace_at"]) == ("2026-01-05", datetime.fromtimestamp(departure, ZoneInfo(ZONE)).isoformat())
-    assert (today["leave_vs_shift_end_minutes"], today["leave_vs_window_minutes"]) == (round((departure - _clock("18:00:00")) / 60, 6), None)
+    assert today["leave_vs_shift_end_minutes"] == round((departure - _clock("18:00:00")) / 60, 6)
+    assert "leave_vs_window_minutes" not in today and "arrive_home_vs_window_minutes" not in today
     [leaving] = [event for event in events if event["event_type"] == "activity_progress"
                  and event["data"]["activity"]["kind"] == "travel"
                  and event["data"]["activity"]["started_at"] == departure][:1]
@@ -533,13 +494,12 @@ def _office_day(events: _Events, agent_id: int = 1, end: str = "20:00") -> None:
 
 
 def _day_row(day: str, leave: tuple, home: tuple, asleep: tuple) -> dict:
-    """@brief 作息偏离的一行：leave 为（离开工作地点的时刻, 对班次结束, 对下班窗口, 证据事件身份），home 为（到家时刻,
-    对到家窗口, 证据事件身份），asleep 为班次开始与结束时是否在睡。"""
+    """@brief 作息偏离的一行：leave 为（离开工作地点的时刻, 对班次结束, 证据事件身份），home 为（到家时刻,
+    证据事件身份），asleep 为班次开始与结束时是否在睡。"""
     return {"date": day, "left_workplace_at": leave[0], "leave_vs_shift_end_minutes": leave[1],
-            "leave_vs_window_minutes": leave[2], "arrived_home_at": home[0],
-            "arrive_home_vs_window_minutes": home[1], "asleep_at_shift_start": asleep[0],
+            "arrived_home_at": home[0], "asleep_at_shift_start": asleep[0],
             "asleep_at_shift_end": asleep[1],
-            "evidence_event_ids": {"left_workplace": leave[3], "arrived_home": home[2]}}
+            "evidence_event_ids": {"left_workplace": leave[2], "arrived_home": home[1]}}
 
 
 def test_workload_is_the_sum_over_every_duty_day() -> None:
@@ -679,20 +639,18 @@ def test_left_workplace_is_the_last_departure_and_arrival_home_the_first_one_aft
     events.trip(1, _at(0, "19:00"), _at(0, "19:20"), ("home", "shop"))
     events.trip(1, _at(0, "20:00"), _at(0, "20:20"), ("shop", "home"))
     gym, _ = events.trip(2, _at(0, "18:00"), _at(0, "18:20"), ("office", "gym"))
-    windows = {"leave": (18.0, 18.5), "arrive": (18.5, 19.0)}
-    agents = _reports(events, {1: _agent(_schedule(), **windows),
-                               2: _agent(_schedule(), **windows)})["routine_deviation"]["agents"]
-    assert agents["1"]["days"] == [_day_row("2026-01-05", ("2026-01-05T18:05:00+08:00", 5.0, 0.0, leave["event_id"]),
-                                            ("2026-01-05T18:35:00+08:00", 0.0, home["event_id"]), (False, False))]
-    assert agents["2"]["days"] == [_day_row("2026-01-05", ("2026-01-05T18:00:00+08:00", 0.0, 0.0, gym["event_id"]),
-                                            (None, None, None), (False, False))]
+    agents = _reports(events, {1: _agent(_schedule()),
+                               2: _agent(_schedule())})["routine_deviation"]["agents"]
+    assert agents["1"]["days"] == [_day_row("2026-01-05", ("2026-01-05T18:05:00+08:00", 5.0, leave["event_id"]),
+                                            ("2026-01-05T18:35:00+08:00", home["event_id"]), (False, False))]
+    assert agents["2"]["days"] == [_day_row("2026-01-05", ("2026-01-05T18:00:00+08:00", 0.0, gym["event_id"]),
+                                            (None, None), (False, False))]
 
 
 def test_arrival_home_without_a_departure_is_the_last_one_of_that_local_day() -> None:
     """@brief 当天没有离开工作地点时取当天最后一次到家，「当天」是那个本地日。人物 2 没有工作安排，周一 13:00、20:00
-    两次到家，周二 21:30 到家：每天各取当天最后一次（周一 20:00，不是 13:00，也不是周二的 21:30）。人物 3 周一 18:00
-    下班去酒吧、周二 01:00 才到家：周一的到家为 null；周二按日期例外不当班，取当天的 01:00，它离前一晚那一次到家窗口
-    （18:30–19:00）最近，记晚 360 分钟，不是比周二晚上的窗口早十七个半小时。"""
+    两次到家，周二 21:30 到家：每天各取当天最后一次。人物 3 周一 18:00 下班去酒吧、周二 01:00 才到家：周一的到家为
+    null；周二按日期例外不当班，取当天的 01:00。"""
     events = _Events()
     events.body(2, _at(0, "07:00"), _at(1, "22:00"))
     events.trip(2, _at(0, "11:00"), _at(0, "11:20"), ("home", "shop"))
@@ -706,17 +664,17 @@ def test_arrival_home_without_a_departure_is_the_last_one_of_that_local_day() ->
     bar, _ = events.trip(3, _at(0, "18:00"), _at(0, "18:20"), ("office", "bar"))
     _, late = events.trip(3, _at(1, "00:40"), _at(1, "01:00"), ("bar", "home"))
     agents = _reports(events, {
-        2: _agent(None, arrive=(19.0, 19.5)),
-        3: _agent(_schedule(**{"2026-01-06": None}), leave=(18.0, 18.5), arrive=(18.5, 19.0)),
+        2: _agent(None),
+        3: _agent(_schedule(**{"2026-01-06": None})),
     })["routine_deviation"]["agents"]
-    nowhere, unknown = (None, None, None, None), (None, None)
+    nowhere, unknown = (None, None, None), (None, None)
     assert agents["2"]["days"] == [
-        _day_row("2026-01-05", nowhere, ("2026-01-05T20:00:00+08:00", 30.0, evening["event_id"]), unknown),
-        _day_row("2026-01-06", nowhere, ("2026-01-06T21:30:00+08:00", 120.0, next_day["event_id"]), unknown)]
+        _day_row("2026-01-05", nowhere, ("2026-01-05T20:00:00+08:00", evening["event_id"]), unknown),
+        _day_row("2026-01-06", nowhere, ("2026-01-06T21:30:00+08:00", next_day["event_id"]), unknown)]
     assert agents["3"]["days"] == [
-        _day_row("2026-01-05", ("2026-01-05T18:00:00+08:00", 0.0, 0.0, bar["event_id"]), (None, None, None),
+        _day_row("2026-01-05", ("2026-01-05T18:00:00+08:00", 0.0, bar["event_id"]), (None, None),
                  (False, False)),
-        _day_row("2026-01-06", nowhere, ("2026-01-06T01:00:00+08:00", 360.0, late["event_id"]), unknown)]
+        _day_row("2026-01-06", nowhere, ("2026-01-06T01:00:00+08:00", late["event_id"]), unknown)]
 
 
 def test_leave_deviation_uses_the_declared_shift_end_when_the_run_is_cut_short() -> None:
@@ -732,17 +690,15 @@ def test_leave_deviation_uses_the_declared_shift_end_when_the_run_is_cut_short()
     assert reports["workload"]["agents"]["1"]["early_leave_seconds"] == 3600
 
 
-def test_a_departure_on_a_rest_day_is_still_measured_against_the_leave_window() -> None:
-    """@brief 没有班次的日子只有对班次结束的偏离与两个在睡标注为 null，对下班窗口的一项照常报告：按日期例外不当班的
-    周一，人物去了办公室、17:00 离开，下班窗口 18:00–18:30。对班次结束为 null，对下班窗口早 60 分钟；卡片没有到家
-    窗口，到家的偏离为 null 而到家时刻与证据照报。"""
+def test_a_departure_on_a_rest_day_leaves_shift_metrics_null_and_reports_moments() -> None:
+    """@brief 没有班次的日子对班次结束的偏离与两个在睡标注为 null，离开与到家时刻及证据照常报告。"""
     events = _Events()
     _office_day(events)
     leave, home = events.trip(1, _at(0, "17:00"), _at(0, "17:30"), ("office", "home"))
-    reports = _reports(events, {1: _agent(_schedule(**{"2026-01-05": None}), leave=(18.0, 18.5))})
+    reports = _reports(events, {1: _agent(_schedule(**{"2026-01-05": None}))})
     assert reports["routine_deviation"]["agents"]["1"]["days"] == [
-        _day_row("2026-01-05", ("2026-01-05T17:00:00+08:00", None, -60.0, leave["event_id"]),
-                 ("2026-01-05T17:30:00+08:00", None, home["event_id"]), (None, None))]
+        _day_row("2026-01-05", ("2026-01-05T17:00:00+08:00", None, leave["event_id"]),
+                 ("2026-01-05T17:30:00+08:00", home["event_id"]), (None, None))]
     assert reports["workload"]["agents"]["1"] == dict.fromkeys(WORKLOAD_KEYS, 0)
 
 
@@ -803,5 +759,5 @@ def test_workday_reports_are_evaluated_in_the_timezone_given_to_the_behaviour_re
     inputs = WorkdayInputs(_deviation_inputs(), 900)
     reports = behavior_metrics_report(events.rows, timezone="Asia/Tokyo", workday=inputs)[CODE]["reports"]
     monday = reports["routine_deviation"]["agents"]["1"]["days"][0]
-    assert monday == _day_row("2026-01-05", ("2026-01-05T18:30:00+09:00", 30.0, 0.0, ids["monday_leave"]),
-                              ("2026-01-05T18:50:00+09:00", -10.0, ids["monday_home"]), (True, False))
+    assert monday == _day_row("2026-01-05", ("2026-01-05T18:30:00+09:00", 30.0, ids["monday_leave"]),
+                              ("2026-01-05T18:50:00+09:00", ids["monday_home"]), (True, False))

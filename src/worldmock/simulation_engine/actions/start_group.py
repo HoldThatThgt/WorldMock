@@ -19,7 +19,7 @@ from worldmock.resource_engine.catalog.travel_methods import travel_method
 from worldmock.simulation_engine.actions import admission
 from worldmock.simulation_engine.actions.business_feedback import call_items
 from worldmock.simulation_engine.actions.name_resolution import name_book, resolution_data, resolve_start
-from worldmock.simulation_engine.activities.content.interact import InteractivityRuntime
+from worldmock.simulation_engine.activities.content.interact import ContentFilterEmptyError, InteractivityRuntime
 from worldmock.simulation_engine.activities.content.location_activities import consume_callback_state
 from worldmock.simulation_engine.activities.lifecycle import activity_control, sessions
 from worldmock.simulation_engine.activities.lifecycle.activities import (
@@ -73,6 +73,8 @@ class ToolInvocation:
     observation: Mapping[str, Any]
     #: 模型附带自注，可为空。
     note: str | None = None
+    #: 沙盒内仅作准入预检时为真，屏障权威重放时为假。
+    sandbox_preview: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,6 +127,9 @@ class StartGroups:
         everyone = tuple(range(len(group)))
         try:
             return self._start_all(state, self._verified(state, group))
+        except ContentFilterEmptyError as empty_error:
+            _LOGGER.error("Start group content filter returned empty for %s", empty_error.app_name)
+            raise
         except _Refused as refused:
             _LOGGER.error("Start group rejected: %s", refused.refusal.code)
             raise group_rejection(group, refused.refusal, refused.responsible) from refused
@@ -265,7 +270,7 @@ class StartGroups:
         persona = self.context.persona_by_id[agent_id]
         local = config.start_time.astimezone(ZoneInfo(config.timezone))
         assumed = assumed_sleep(int(config.start_time.timestamp()), local.hour + local.minute / 60,
-                                persona.chronotype_midsleep, persona.sleep_need_hours)
+                                persona.physiology.chronotype_midsleep, persona.physiology.sleep_need_hours)
         return [assumed, *((item.started_at, item.ended_at) for item in state.activities.values()
                            if item.agent_id == agent_id and item.kind == ActivityKind.SLEEP
                            and item.status == ActivityStatus.COMPLETED)]

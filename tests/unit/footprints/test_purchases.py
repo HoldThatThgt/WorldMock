@@ -41,16 +41,16 @@ def test_real_purchase_attempt_is_one_current_action(engine_factory):
     source = requested[attempts[0]["request_event_id"]]
     assert source["action_id"] == attempts[0]["action_id"] == action_identity("recorded-basket")
     assert source["data"]["tool_name"] == "start_side_activity"
-    assert source["data"]["request"] == {"action": "purchase", "target": ["柠檬茶", "纸巾"], "prefer": None}
+    assert source["data"]["request"] == {"action": "purchase", "target": ["柠檬茶", "纸巾"], "detail": None, "prefer": None}
     side = [row["data"]["request"] for row in requested.values() if row["data"]["tool_name"] == "start_side_activity"]
-    assert {"action": "interact", "target": ["哔哩哔哩"], "prefer": None} in side and len(side) >= 2
+    assert {"action": "interact", "target": ["哔哩哔哩"], "detail": None, "prefer": None} in side and len(side) >= 2
 
 
 def _tired_of_repeats(persona, config):
     """@brief short_window 的一小时运行，人物同一样东西吃两份就腻（重样厌倦度 medium），不会吃顺口（熟店依恋度 none）。"""
     short_window(persona, config)
-    persona["tastes"]["repeat_fatigue"] = "medium"
-    persona["tastes"]["familiar_attachment"] = "none"
+    persona["psychology"]["drives"]["repeat_fatigue"] = "medium"
+    persona["psychology"]["drives"]["familiar_attachment"] = "none"
 
 
 def test_food_receipt_rows_carry_the_palate_of_their_source(engine_factory):

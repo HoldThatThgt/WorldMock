@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from typing import Any
 
 from worldmock.agents.prompt.narration import render_layer_json
@@ -60,7 +61,7 @@ def assistant_user_message(task: AssistantTaskSpec) -> dict[str, str]:
         "new_chat": task.new_chat,
         "turn_budget": task.turn_budget,
         "prior_turns": [] if task.new_chat else [dict(item) for item in task.prior_turns],
-        "persona": task.persona_summary,
+        "persona": copy.deepcopy(task.persona_role),
         "environment": dict(task.environment_snapshot),
         "todo": dict(task.todo_snapshot),
         "open_apps": list(task.open_apps),

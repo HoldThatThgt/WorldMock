@@ -47,8 +47,7 @@ from tests.life.environment_runtime import _suspended_for, act, act_group, event
 from tests.unit.runtime.model_client_fixtures import provider_error, scripted_client
 from worldmock.configuration.model.model_client import ModelClient
 from worldmock.configuration.model.model_registry import ResolvedModelBinding
-from worldmock.configuration.persona.persona_card import persona_card
-from worldmock.configuration.persona.persona_text import render_card
+from worldmock.configuration.persona.role import compile_persona_role
 from worldmock.configuration.persona.work_schedule import shift_on
 from worldmock.foundation.errors import IntegrityError, ProtocolError
 from worldmock.foundation.time.readable import local_date
@@ -98,8 +97,7 @@ def _live(engine, until: int | None = None, decide=settle_decision) -> None:
         elif state.next_event_at is None:
             return
         else:
-            engine.advance(int(state.next_event_at.timestamp()) - engine.context.state.current_time,
-                           state.next_event_at)
+            advance_next(engine, settle_midnight=False)
 
 
 def _stage_registry(engine, stage: str, client):
@@ -209,7 +207,7 @@ def test_day_digest_payload_numbers_category_parts_of_full_entries(engine_factor
     assert _digests(engine, client) == [{"agent_id": 1, "tier": "day", "period": "2026-01-05", "fallback": []}]
     [request] = client.calls
     expected = {
-        "人物卡片": render_card(persona_card(engine.context.persona_by_id[1])),
+        "人设层": compile_persona_role(engine.context.persona_by_id[1]),
         "饮食": [
             {"编号": "n1", "时刻": "08:00", "核验": ["搜索饿了么：查到 1 项商品、0 个地点"],
              "当时查到": ["08:05 在饿了么搜柠檬茶", "柠檬茶 12元"]},
@@ -263,7 +261,7 @@ def test_category_without_entries_is_null_and_not_fallback(engine_factory):
 def _without_work(persona, config):
     """人物没有工作安排（目录也没有「工作」覆盖），从 2026-01-05 23:00 开始。"""
     _late(persona, config)
-    del persona["work_schedule"]
+    persona["sociology"].pop("work_schedule", None)
 
 
 def test_disabled_work_category_is_always_null(engine_factory):
@@ -498,7 +496,7 @@ def test_month_digest_reads_day_digests_and_count_lines(engine_factory):
     settle_midnight_tasks(engine, digest_client=client)
     assert _periods(engine) == [("day", "2026-10-31"), ("month", "2026-10")]
     assert _digest_events(engine)[0].data["fallback"] == ["life"]
-    assert [json.loads(call["messages"][1]["content"]).get("人物卡片") is None for call in client.calls] == [
+    assert [json.loads(call["messages"][1]["content"]).get("人设层") is None for call in client.calls] == [
         False] * 4 + [True]
     expected = {
         "饮食": {"日回顾": [{"编号": "d1", "日期": "2026-10-31", "回顾": "收到和用到了柠檬茶。"}], "次数统计": ["柠檬茶 1 次"]},
@@ -613,7 +611,7 @@ def test_count_lines_count_food_receipts_cooked_kits_and_ended_activities(engine
     次数相同按首次计入的事件先后。"""
     def mutate(persona, config):
         _stop("2026-01-05T18:00:00")(persona, config)
-        persona["initial_balance_fen"] = 12000
+        persona["initial_state"]["balance_fen"] = 12000
 
     engine = grocery_engine(engine_factory, tmp_path, mutate=mutate, change=_purchase_expense, initial=0)
     stage_day_plan(engine, submitted=True)
@@ -667,7 +665,7 @@ def _rest_days(*rest):
     def mutate(persona, config):
         _stop("2026-01-11T08:00:00")(persona, config)
         for day in rest:
-            persona["work_schedule"].setdefault("exceptions", {})[day] = []
+            persona["sociology"]["work_schedule"].setdefault("exceptions", {})[day] = []
     return mutate
 
 
@@ -675,7 +673,7 @@ def _commuting(engine, label) -> None:
     """当班日在家没事做时去公司一次（住处与班次地点之间的出行归工作），其余照 settle_decision。"""
     state = engine.context.state
     today = local_date(state.current_time, ZONE)
-    schedule = engine.context.persona_by_id[1].work_schedule
+    schedule = engine.context.persona_by_id[1].sociology.work_schedule
     busy = [item for item in state.activities.values()
             if item.status in {"active", "paused"} or item.concluded_at is None]
     went = any(item.kind == ActivityKind.TRAVEL and local_date(item.started_at, ZONE) == today

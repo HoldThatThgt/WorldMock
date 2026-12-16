@@ -24,8 +24,8 @@ _EFFECT_MEMBERS = ("food", "relaxation_relief", "social_relief")
 
 def _tired_of_repeats(persona):
     """@brief 档位：同一样东西吃两份就腻，不会吃顺口。"""
-    persona["tastes"]["repeat_fatigue"] = "medium"
-    persona["tastes"]["familiar_attachment"] = "none"
+    persona["psychology"]["drives"]["repeat_fatigue"] = "medium"
+    persona["psychology"]["drives"]["familiar_attachment"] = "none"
 
 
 def _shop_hour(persona, config):
@@ -37,7 +37,7 @@ def _shop_hour(persona, config):
 def _hungry_hour(persona, config):
     """@brief 一小时的运行，初始能量 1,000，再设档位。"""
     one_hour(persona, config)
-    persona["body"]["initial_energy_kcal"] = 1000.0
+    persona["initial_state"]["energy_kcal"] = 1000.0
     _tired_of_repeats(persona)
 
 

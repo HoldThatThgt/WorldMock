@@ -1,7 +1,10 @@
 """当前冻结环境的真实提交、逐边界推进与只读观察的帮助函数，以及几种常用的运行配置。"""
 
 from datetime import timedelta
+from pathlib import Path
 
+from tests import data_paths
+from tests.frozen_inputs import fixture_metadata
 from tests.life.conftest import (
     ASSISTANT_TOOL,
     action_identity,
@@ -10,6 +13,7 @@ from tests.life.conftest import (
     conclude_request,
     report_request,
     sleep,
+    stage_default_content_filters,
     stub_day_session,
     tool_of,
     travel,
@@ -29,7 +33,24 @@ def _suspended_for(wakeup, action_id: str, activity_id: str, kind: str = "search
     )
 
 
-def act(engine, label, request, tool=None, action_id=None):
+def make_engine(run_dir: Path, environment_root: Path | None = None, *,
+                run_id: str = "test-0", create_options: dict | None = None):
+    """@brief 从指定环境目录快速构造单次真实生活引擎，供单元与集成测试直接驱动。"""
+    from tests.integration.runtime_fixtures import current_run_identity
+    from worldmock.configuration.inputs.environment import load_environment
+    from worldmock.runtime.framework.setup import model_identity
+    from worldmock.simulation_engine.engine import LifeEngine
+
+    source = Path(environment_root) if environment_root is not None else data_paths.ENVIRONMENT_ROOT
+    inputs = load_environment(source, metadata_loader=fixture_metadata)
+    identity = current_run_identity(inputs, run_id)
+    return LifeEngine.create(
+        inputs, Path(run_dir), identity,
+        model_identity(inputs.config, inputs.model_metadata), dict(create_options or {}),
+    )
+
+
+def act(engine, label, request, tool=None, action_id=None, *, filter_selector=None):
     """从当前观察登记一项真实请求并原子结算；工具名缺省由请求模型给出。"""
     [wakeup] = engine.prepare_barrier((1,))
     sandbox = engine.open_sandbox(wakeup)
@@ -39,6 +60,9 @@ def act(engine, label, request, tool=None, action_id=None):
     kind = "assistant" if tool_name == ASSISTANT_TOOL else "search"
     suspended = _suspended_for(wakeup, identity, res.activity_id, kind) if res.suspended else None
     outcome = sandbox.finish_wakeup(suspended, stub_day_session(wakeup))
+    filter_tasks = engine.prepare_interact_filters([outcome])
+    if filter_tasks:
+        stage_default_content_filters(engine, filter_tasks, selector=filter_selector)
     engine.commit_barrier([outcome])
     return wakeup.observation, action_result(engine, identity)
 
@@ -59,6 +83,9 @@ def act_group(engine, label, *requests):
         for identity, request in zip(identities, requests, strict=True):
             sandbox.dispatch_world_tool(tool_of(request), request, identity)
     outcome = sandbox.finish_wakeup(None, stub_day_session(wakeup))
+    filter_tasks = engine.prepare_interact_filters([outcome])
+    if filter_tasks:
+        stage_default_content_filters(engine, filter_tasks)
     engine.commit_barrier([outcome])
     return wakeup.observation, [action_result(engine, identity) for identity in identities]
 

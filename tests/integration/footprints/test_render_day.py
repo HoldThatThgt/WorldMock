@@ -100,11 +100,13 @@ def _labels(engine, out, prefix):
 
 
 def _drama_only(tmp_path):
-    """夹具副本：哔哩哔哩只留「测试剧集」三集（每集 30 分钟），别的内容解除与它的绑定。"""
+    """夹具副本：哔哩哔哩只留三条每条 30 分钟的独立视频，别的内容解除与它的绑定，便于验证已审顺播队列。"""
     root = copy_environment(tmp_path / "drama-environment")
     rows = []
     for row in catalog_rows(root, "content-catalog.jsonl"):
-        if "bilibili" in row.get("app_ids", []) and not row["content_id"].startswith("c-drama-"):
+        if row["content_id"].startswith("c-drama-"):
+            row = {key: value for key, value in row.items() if key != "series"}
+        elif "bilibili" in row.get("app_ids", []):
             row = {**row, "app_ids": [app for app in row["app_ids"] if app != "bilibili"]}
             if not row["app_ids"]:
                 continue
@@ -151,10 +153,11 @@ def test_app_use_row_names_the_app_and_every_item_in_order(engine_factory, tmp_p
     assert label == f"使用哔哩哔哩{listed if len(titles) <= 3 else f'{listed}等 {len(titles)} 条'}"
     assert titles and label_findings(label) == []
 
+    _drama_q = lambda _p: ("browse", ["c-drama-1", "c-drama-2", "c-drama-3"], "顺播三集")
     drama = _drama_only(tmp_path)
     engine = engine_factory(environment_root=drama, mutate=_report_every_quarter_hour)
     started_at = engine.context.state.current_time
-    _, series = act(engine, "series", use_app("哔哩哔哩"))
+    _, series = act(engine, "series", use_app("哔哩哔哩"), filter_selector=_drama_q)
     _ready_after(engine, started_at + 1800)
     assert engine.context.state.agents[1].content_progress["c-drama-2"].position_seconds > 0
     name = engine.context.state.activities[series.activity_id].name
@@ -165,7 +168,7 @@ def test_app_use_row_names_the_app_and_every_item_in_order(engine_factory, tmp_p
     assert _labels(engine, tmp_path / "series", "使用") == ["使用哔哩哔哩《测试剧集第一集》《测试剧集第二集》"]
 
     engine = engine_factory(environment_root=drama, mutate=_report_every_quarter_hour)
-    _, resumed = act(engine, "media", use_app("哔哩哔哩"))
+    _, resumed = act(engine, "media", use_app("哔哩哔哩"), filter_selector=_drama_q)
     while not engine.scheduling_state().ready_agent_ids:
         advance_next(engine)
     name = engine.context.state.activities[resumed.activity_id].name
@@ -186,7 +189,10 @@ def test_rows_list_what_was_played_not_the_next_item_in_the_snapshot(engine_fact
     只有第一集，inspect_run 对这条进度事件写的也是第一集。"""
     engine = engine_factory(environment_root=_drama_only(tmp_path))
     started_at = engine.context.state.current_time
-    _, series = act(engine, "series", use_app("哔哩哔哩"))
+    _, series = act(
+        engine, "series", use_app("哔哩哔哩"),
+        filter_selector=lambda _p: ("browse", ["c-drama-1", "c-drama-2", "c-drama-3"], "顺播三集"),
+    )
     while not engine.scheduling_state().ready_agent_ids:
         advance_next(engine)
     assert engine.context.state.current_time == started_at + 1800
@@ -218,7 +224,8 @@ def test_location_rows_name_the_place_the_unit_and_the_series_episodes(engine_fa
     write_catalog_rows(branch, "location.jsonl", places)
 
     def at_branch(persona, config):
-        persona["home_location"] = persona["initial_location"] = "家（老宅）"
+        persona["sociology"]["home_location"] = "家（老宅）"
+        persona["initial_state"]["location"] = "家（老宅）"
 
     engine = engine_factory(environment_root=branch, mutate=at_branch)
     _, rest = act(engine, "rest", do_at("家（老宅）", "测试休息"))
@@ -269,7 +276,7 @@ def test_purchase_row_is_split_by_order_with_its_channel(engine_factory, tmp_pat
         f"购买柠檬茶×2（经{apps['lemon-tea']}下单）", "购买平台笔记本（经哔哩哔哩下单）"]
 
     def at_store(persona, config):
-        persona["initial_location"] = "四季便利"
+        persona["initial_state"]["location"] = "四季便利"
 
     engine = engine_factory(mutate=at_store)
     for prefix, goods, apps in (("pickup", ("纸巾", "饭团"), (None,)), ("split", ("纸巾", "牛肉面"), (None, "meituan"))):
@@ -462,8 +469,8 @@ def test_inspect_run_brief_reads_start_requests_and_result():
     side = inspect_run._brief({"event_type": "action_requested", "resource_changes": {},
                                "data": {"tool_name": "start_side_activity",
                                         "request": {"action": "purchase", "target": ["牛肉面", "薯片"],
-                                                    "prefer": None}}}, display)
-    assert side == 'start_side_activity {"action": "purchase", "target": ["牛肉面", "薯片"], "prefer": null}'
+                                                    "detail": None, "prefer": None}}}, display)
+    assert side == 'start_side_activity {"action": "purchase", "target": ["牛肉面", "薯片"], "detail": null, "prefer": null}'
     accepted = inspect_run._brief({"event_type": "action_result", "resource_changes": {},
                                    "data": {"status": "in_progress", "error_code": None,
                                             "message": "Activities started",

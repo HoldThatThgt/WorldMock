@@ -12,7 +12,7 @@ async def test_native_request_uses_current_location_availability_and_stable_tool
                                                                                  sleepable):
     """当前地点的行只有可点名的事与睡觉（没有出行），别的地点只有各出行方式的行（步行在前，其余按出行方式身份升序）；
     九个原生工具的声明不随地点改变。"""
-    engine = engine_factory(mutate=lambda persona, config: persona.update(initial_location=initial))
+    engine = engine_factory(mutate=lambda persona, config: persona["initial_state"].update(location=initial))
     stage_day_plan(engine)
     observed, [request], _, [result] = await decide(engine, "location", [
         ToolResponse(SIDE_TOOL, side_arguments("interact", "抖音"))])
@@ -30,4 +30,4 @@ async def test_native_request_uses_current_location_availability_and_stable_tool
     assert len(request["tools"]) == 11
     assert [tool["function"]["name"] for tool in request["tools"][:2]] == [MAIN_TOOL, SIDE_TOOL]
     assert set(request["tools"][0]["function"]["parameters"]["properties"]) == {"action", "target", "detail"}
-    assert set(request["tools"][1]["function"]["parameters"]["properties"]) == {"action", "target", "prefer"}
+    assert set(request["tools"][1]["function"]["parameters"]["properties"]) == {"action", "target", "detail", "prefer"}

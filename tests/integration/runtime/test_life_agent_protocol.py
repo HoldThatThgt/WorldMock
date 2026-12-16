@@ -237,7 +237,7 @@ def _layers() -> dict:
         "environment_layer": {"layer": "环境层", "observed_at": _NOW_ISO, "body": dict(_BODY),
                               "location": {"session_kind": "stay", "name": "自己家", "place_type": "住宅",
                                            "fixed_rules": []}},
-        "memory_layer": assemble_layer(None, {}, []),
+        "memory_layer": assemble_layer(None, (), {}, []),
         "persona_views": {"relationships": [], "preferences": []},
         "progress_layer": {"layer": "进度层", "session_started_at": "2026-01-04T18:00:00+00:00", "events": []},
         "progress_meta": [],
@@ -325,7 +325,8 @@ def _functions(has_assistant: bool = False) -> dict[str, dict]:
 def _person_7(name: str = "Alice") -> PersonInputs:
     """构造 7 号人物冻结人设输入。"""
     frozen = inputs()
-    return replace(person_inputs(frozen.persona_by_id[1]), agent_id=7, name=name)
+    base = person_inputs(frozen.persona_by_id[1])
+    return replace(base, agent_id=7, name=name, persona_role={**base.persona_role, "name": name})
 
 
 def _binding(dispatcher, *, stage: str = "action", max_turns: int = 16):
@@ -437,7 +438,7 @@ def test_life_agent_schema_is_closed_and_host_fields_are_hidden() -> None:
         MAIN_TOOL, SIDE_TOOL, SEARCH_TOOL, "report_status", "continue_activity", "lookup_targets")})
     for tool, fields, actions in (
         (MAIN_TOOL, ["action", "target", "detail"], ["travel", "interact", "sleep"]),
-        (SIDE_TOOL, ["action", "target", "prefer"], ["purchase", "interact"]),
+        (SIDE_TOOL, ["action", "target", "detail", "prefer"], ["purchase", "interact"]),
     ):
         parameters = closed[tool]["parameters"]
         assert {"agent_id", "wakeup_id", "action_id"}.isdisjoint(parameters["properties"])
@@ -490,7 +491,7 @@ def test_how_to_live_a_day_is_one_resident_section_of_the_life_system_layer() ->
     rules = json.loads(action_system)["rules"]
     for sentence in ("同时最多两项活动", "睡着后到你写的时长才会再请你决策", "商品实际收到时自动吃掉或用掉",
                      "都只是你的想法和回忆，不能改变身体、资金、内容进度或订单结果", "工作安排由环境给出",
-                     "没有进行中的活动时时间不会往前走", "打开后放完一条自动接下一条", "环境也不按它们限制你此刻能做什么",
+                     "没有进行中的活动时时间不会往前走", "写明 detail 意图时只做匹配的一条后自动停下", "环境也不按它们限制你此刻能做什么",
                      "系列的 note 或进行中活动的 state", "今日计划只是自己的打算",
                      "个人事务只记要买到或取到的商品", "调用 search_world 会发起异步搜索并挂起本次唤醒"):
         assert sum(sentence in rule for rule in rules) == 1
@@ -592,7 +593,7 @@ async def test_wakeup_messages_are_system_layer_and_six_layer_user() -> None:
             assert layer["callable_index"] == obs[key]["callable_index"]
         elif key is not None:
             assert layer == obs[key]
-    assert user_layer(layers, "人设层")["identity"]["name"] == "Alice"
+    assert user_layer(layers, "人设层")["name"] == "Alice"
     for leaked in ("observation-current", "result-prior", "game-visible", "session-7-0001", "task-visible"):
         assert leaked not in messages[1]["content"]
 

@@ -7,6 +7,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from worldmock.foundation.serialization import sha256_json
+from worldmock.foundation.time.calendar import clock_window_hours
 from worldmock.recording_engine.events.models import EventDraft, validate_resource_flows
 from worldmock.simulation_engine.body import felt
 from worldmock.simulation_engine.body.body import last_flows
@@ -104,7 +105,13 @@ def _failure_draft(occurred_at: int, error: Exception | str) -> EventDraft:
 def meal_windows_by_agent(personas: Any | Iterable[Any]) -> dict[int, felt.MealWindows]:
     """@brief 全部数字人物的餐时窗口索引（支持传入人设序列或单个人设配置）。"""
     items = (personas,) if hasattr(personas, "agent_id") else tuple(personas)
-    return {item.agent_id: felt.MealWindows(lunch=item.lunch_window, dinner=item.dinner_window) for item in items}
+    return {
+        item.agent_id: felt.MealWindows(
+            lunch=clock_window_hours(item.physiology.lunch_window),
+            dinner=clock_window_hours(item.physiology.dinner_window),
+        )
+        for item in items
+    }
 
 
 def place_names(catalog) -> dict[str, str]:

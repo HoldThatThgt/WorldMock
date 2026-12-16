@@ -35,7 +35,7 @@ def _fixed_context_window(monkeypatch) -> None:
 
 def _after_a_long_day(persona, config):
     """周一 07:00 开始、持续两天；人物惯常 08:00 起床，开始时已经醒了 23 小时。"""
-    persona["sleep_need_hours"] = 8.0
+    persona["physiology"]["sleep_need_hours"] = 8.0
     config["start_time"] = datetime.fromisoformat("2026-01-05T07:00:00+08:00")
     config["stop_time"] = datetime.fromisoformat("2026-01-07T07:00:00+08:00")
 

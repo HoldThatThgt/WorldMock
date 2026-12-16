@@ -1,9 +1,9 @@
-"""@brief 多数字人设与双维模型路由配置的严格 TOML 输入模型。"""
+"""@brief 多数字人三维静态本体、起点快照与多维模型路由配置的严格 TOML 输入模型。"""
 
 from __future__ import annotations
 
 import logging
-import math
+import re
 from datetime import date, datetime
 from typing import Annotated, Literal, TypeVar
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -12,18 +12,22 @@ from pydantic import AfterValidator, ConfigDict, Field, field_validator, model_v
 
 from worldmock.exchange_engine.definitions.types import ReliefLevel
 from worldmock.foundation.models import DeepFrozenModel
+from worldmock.foundation.time.calendar import ISO_WEEKDAYS, clock_minutes
 
 _LOGGER = logging.getLogger(__name__)
-
-#: 输入明确拒绝的已删除人设模板字段。
-LEGACY_TEMPLATE_FIELDS = frozenset({
-    "occupation", "routine_preference", "consumption_preference", "risk_preference",
-})
-
 
 _Item = TypeVar("_Item")
 #: 数组：TOML 数组读入后冻结成元组；容器这一层不按严格模式（TOML 解析出来的是 list），元素仍按严格模式校验。
 Array = Annotated[tuple[_Item, ...], Field(strict=False)]
+#: 非空白文字字段：至少含一个非空白字符，用词由数据集决定。
+NonBlankText = Annotated[str, Field(pattern=r"\S")]
+
+#: 生理体质字段禁止声明显式钟点或睡眠钟点锚句的正则表。
+_CONSTITUTION_CLOCK_PATTERNS = (
+    re.compile(r"\b(?:[01]?\d|2[0-3]):[0-5]\d\b", re.ASCII),
+    re.compile(r"(?<!\d)(?:[01]?\d|2[0-4])\s*点(?:半|[0-5]?\d分?)?"),
+    re.compile(r"(?:起床|入睡|就寝|睡觉|熬夜)[^\n，。；]{0,10}\d"),
+)
 
 
 class InputModel(DeepFrozenModel):
@@ -38,53 +42,6 @@ def _invalid(reason: str) -> None:
     raise ValueError(reason)
 
 
-class BodyInitialConfig(InputModel):
-    """@brief 人物声明的身体质量、能量与睡眠债初值。"""
-
-    mass_kg: float = Field(gt=0, le=300, allow_inf_nan=False)
-    initial_energy_kcal: float = Field(ge=0, le=2400, allow_inf_nan=False)
-    initial_sleep_debt_hours: float = Field(ge=0, allow_inf_nan=False)
-
-
-class WorkShift(InputModel):
-    """@brief 当日半开班次与按分钟声明的休息时段。"""
-
-    starts: int = Field(ge=0, lt=1440)
-    ends: int = Field(gt=0, le=1440)
-    breaks: Array[Array[int]]
-
-    @model_validator(mode="after")
-    def validate_shift(self) -> WorkShift:
-        """@brief 班次和休息区间有正长度、升序且互不重叠。"""
-        if self.starts >= self.ends:
-            _invalid("work shift must satisfy 0 <= starts < ends <= 1440")
-        if any(len(pair) != 2 or not self.starts <= pair[0] < pair[1] <= self.ends for pair in self.breaks):
-            _invalid("work shift breaks must lie within the shift")
-        if any(left[1] > right[0] for left, right in zip(self.breaks, self.breaks[1:])):
-            _invalid("work shift breaks must be ascending and must not overlap")
-        return self
-
-
-class WorkSchedule(InputModel):
-    """@brief 按地点显示名声明的工作安排，未声明的星期不当班。"""
-
-    workplace: str = Field(min_length=1, pattern=r"\S")
-    weekly: dict[str, WorkShift]
-    exceptions: dict[str, WorkShift | Array[WorkShift]] = Field(default_factory=dict)
-
-    @model_validator(mode="after")
-    def validate_schedule(self) -> WorkSchedule:
-        """@brief 星期使用既有零至六，日期覆盖与休息日期不得冲突。"""
-        if set(self.weekly) - set("0123456"):
-            _invalid("work_schedule weekly contains an invalid weekday")
-        for value in self.exceptions:
-            if not _canonical_date(value):
-                _invalid("work_schedule exception dates must use canonical ISO format")
-        if any(isinstance(shift, (list, tuple)) and shift for shift in self.exceptions.values()):
-            _invalid("work_schedule exceptions must contain a shift or an empty list")
-        return self
-
-
 def _canonical_date(value: str) -> bool:
     """@brief 判断日期是否为规范的 ISO 日历日期。"""
     try:
@@ -94,104 +51,282 @@ def _canonical_date(value: str) -> bool:
         return False
 
 
-def _hour_window(window: tuple[float, ...]) -> tuple[float, ...]:
-    """@brief 时段只检查一条：恰好两个有限的小时数，起点小于终点；不检查范围、跨度或与其他时段的关系。"""
-    if len(window) != 2 or any(not math.isfinite(value) for value in window) or not window[0] < window[1]:
-        _invalid("must be two finite hours with start < end")
+def _clock_window(window: tuple[str, ...]) -> tuple[str, ...]:
+    """@brief 校验 HH:MM 钟点窗：恰好两项合法钟点且起点早于终点（终点允许 24:00）。"""
+    if len(window) != 2:
+        _invalid("must be two HH:MM clock times with start < end")
+    try:
+        start = clock_minutes(window[0])
+        end = clock_minutes(window[1], allow_day_end=True)
+    except ValueError:
+        _invalid("must be two HH:MM clock times with start < end")
+    if start >= end:
+        _invalid("must be two HH:MM clock times with start < end")
     return window
 
 
-#: 时段：自午夜起的小时数 [起点, 终点]，越过午夜的时刻写成大于 24 的小时数。
-HourWindow = Annotated[tuple[float, ...], Field(strict=False), AfterValidator(_hour_window)]
-#: 口味数组与联系渠道数组里的一项：非空白文字，用词由数据集决定。
-NonBlankText = Annotated[str, Field(pattern=r"\S")]
+#: 钟点时段：两个 "HH:MM" 钟点字符串构成的半开区间 [起点, 终点]，终点允许 "24:00"。
+ClockWindow = Annotated[tuple[str, ...], Field(strict=False), AfterValidator(_clock_window)]
 
 
-class Identity(InputModel):
-    """@brief 人物卡片的身份：年龄、职业、居住方式。年龄不进任何计算，只要求是严格整数，不设范围。"""
+def _shift_bounds(shift: WorkShift) -> tuple[int, int]:
+    """@brief 解析班次起止钟点分钟数并校验 0 <= start < end <= 1440。"""
+    try:
+        start, end = shift.start_minutes, shift.end_minutes
+    except ValueError:
+        _invalid("work shift must satisfy 0 <= starts < ends <= 1440")
+    if start >= end:
+        _invalid("work shift must satisfy 0 <= starts < ends <= 1440")
+    return start, end
 
+
+class PhysiologyConfig(InputModel):
+    """@brief 人物跨时间不变的生理本体：年龄、体格、昼夜与进食节律及体质说明。"""
+
+    #: 生理年龄，仅进静态角色，不参与数值计算。
     age: int
-    occupation: str = Field(min_length=1, max_length=20)
-    living_arrangement: str = Field(min_length=1, max_length=30)
+    #: 体重（公斤），驱动基础代谢与活动消耗。
+    mass_kg: float = Field(gt=0, le=300, allow_inf_nan=False)
+    #: 自由日睡眠中点（小时），驱动昼夜困意相位。
+    chronotype_midsleep: float = Field(ge=0, lt=24, allow_inf_nan=False)
+    #: 每日基础睡眠需要（小时），驱动欠觉公式。
+    sleep_need_hours: float = Field(ge=7, le=9, allow_inf_nan=False)
+    #: 午餐进食钟点窗（"HH:MM"），驱动饥饿加成。
+    lunch_window: ClockWindow
+    #: 晚餐进食钟点窗（"HH:MM"），驱动饥饿加成。
+    dinner_window: ClockWindow
+    #: 可选躯体过敏、慢性特征与日常体力活动倾向；严禁声明显式钟点或睡眠锚句。
+    constitution: NonBlankText | None = None
+
+    @field_validator("constitution")
+    @classmethod
+    def validate_constitution(cls, value: str | None) -> str | None:
+        """@brief 禁止在生理体质说明中声明显式钟点或睡眠钟点锚句。
+
+        @param value 生理体质说明文本或空值
+        @return 通过校验的原值
+        """
+        if value is not None and any(pattern.search(value) for pattern in _CONSTITUTION_CLOCK_PATTERNS):
+            _invalid(
+                "constitution must not declare clock times or sleep-clock anchors; "
+                "use physiology sleep parameters instead"
+            )
+        return value
 
 
-class Relationship(InputModel):
-    """@brief 人物卡片的一条关系：姓名或称谓、角色、亲密度（0 到 30）与一到三个联系渠道。
+class PsychologyDrivesConfig(InputModel):
+    """@brief 心理动力学与享乐适应超参：社交增长率、重样厌倦度与熟店依恋度。"""
 
-    渠道的用词不设闭集，每项只要求非空白；卡片文本把关系写成「渠道、渠道联系」，所以至少一项，至多三项是提示容量的条数上限。
-    """
-
-    name_or_appellation: str = Field(min_length=1, max_length=12)
-    role: str = Field(min_length=1, max_length=12)
-    intimacy: int = Field(ge=0, le=30)
-    channels: Array[NonBlankText] = Field(min_length=1, max_length=3)
-
-
-class HabitDeclaration(InputModel):
-    """@brief 人设表里的一条习惯签名：情境、反应与写成两个小时数的时段。"""
-
-    trigger: str = Field(min_length=1, max_length=30)
-    response: str = Field(min_length=1, max_length=40)
-    time_window: HourWindow
-
-
-class Tastes(InputModel):
-    """@brief 人物卡片的口味：内容题材、饮食喜好、常用媒介三个数组（都可以为空），以及重样厌倦度与熟店依恋度
-    两个四档档位（必填，没有缺省值）。"""
-
-    content_genres: Array[NonBlankText] = Field(max_length=6)
-    food_preferences: Array[NonBlankText] = Field(max_length=6)
-    media: Array[NonBlankText] = Field(max_length=4)
-    #: 重样厌倦度：同一样东西吃多了多快觉得腻；每档的数值见 docs/design/02-exchange-engine.md「吃腻与吃顺口」。
+    #: 清醒时社交需要每小时自然增长量。
+    social_need_growth_per_hour: float = Field(ge=0.02, le=0.10, allow_inf_nan=False)
+    #: 重样厌倦度四档枚举，驱动口味表半衰期与角色定性句。
     repeat_fatigue: ReliefLevel
-    #: 熟店依恋度：同一样东西多快吃成常吃顺口的；每档的数值见同一节。
+    #: 熟店依恋度四档枚举，驱动口味表半衰期与角色定性句。
     familiar_attachment: ReliefLevel
 
 
-class PersonaConfig(InputModel):
-    """@brief 单个人物的声明表：位置与初始资源、工作安排，以及由数据集直接填写的完整人物卡片。
+class OceanTraitsConfig(InputModel):
+    """@brief 大五人格（OCEAN）五因子定性描述，整体进入统一静态角色。"""
 
-    卡片字段没有缺省值；下班、到家两个时段不写表示没有固定时刻。时段之间不做任何先后或重叠检查。
-    """
+    #: 开放性定性描述。
+    openness: NonBlankText
+    #: 尽责性定性描述。
+    conscientiousness: NonBlankText
+    #: 外倾性定性描述。
+    extraversion: NonBlankText
+    #: 宜人性定性描述。
+    agreeableness: NonBlankText
+    #: 神经质定性描述。
+    neuroticism: NonBlankText
 
-    schema_version: Literal[5]
-    agent_id: int = Field(gt=0)
-    name: str = Field(min_length=1, pattern=r"\S")
-    background_story: str = Field(min_length=1)
-    health_habits: str | None = None
-    social_style: str | None = None
-    home_location: str = Field(min_length=1, pattern=r"\S")
-    initial_location: str = Field(min_length=1, pattern=r"\S")
-    initial_balance_fen: int = Field(ge=0)
-    initial_relaxation_need: float = Field(ge=0, le=1, allow_inf_nan=False)
-    initial_social_need: float = Field(ge=0, le=1, allow_inf_nan=False)
-    social_need_growth_per_hour: float = Field(ge=0.02, le=0.10, allow_inf_nan=False)
-    body: BodyInitialConfig
+
+class AdaptationsConfig(InputModel):
+    """@brief 心理特征适应层：消费与生活价值观、压力应对方式。"""
+
+    #: 消费与生活价值观定性描述。
+    values: NonBlankText
+    #: 压力应对方式定性描述。
+    coping: NonBlankText
+
+
+class PreferencesConfig(InputModel):
+    """@brief 心理领域品味层：饮食喜好、内容题材与常用应用列表。"""
+
+    #: 饮食喜好列表（允许为空，至多八项）。
+    food: Array[NonBlankText] = Field(max_length=8)
+    #: 内容题材列表（允许为空，至多八项）。
+    content: Array[NonBlankText] = Field(max_length=8)
+    #: 常用应用列表（允许为空，至多八项）。
+    apps: Array[NonBlankText] = Field(max_length=8)
+
+
+class PsychologyConfig(InputModel):
+    """@brief 人物跨时间不变的心理本体：动力学超参、大五特质、特征适应与领域品味。"""
+
+    #: 心理动力学与享乐适应超参。
+    drives: PsychologyDrivesConfig
+    #: 大五人格五因子定性描述。
+    traits: OceanTraitsConfig
+    #: 价值观与压力应对特征适应。
+    adaptations: AdaptationsConfig
+    #: 饮食、内容与常用应用领域品味。
+    preferences: PreferencesConfig
+
+
+class WorkShift(InputModel):
+    """@brief 当日半开班次与按 "HH:MM" 声明的休息时段。"""
+
+    #: 班次开始钟点（"HH:MM"）。
+    starts: str
+    #: 班次结束钟点（"HH:MM"，允许 "24:00"）。
+    ends: str
+    #: 班次内升序且不重叠的休息钟点窗元组。
+    breaks: Array[ClockWindow] = ()
+
+    @property
+    def start_minutes(self) -> int:
+        """@brief 返回班次开始时刻距当地零点的分钟数。"""
+        return clock_minutes(self.starts)
+
+    @property
+    def end_minutes(self) -> int:
+        """@brief 返回班次结束时刻距当地零点的分钟数（24:00 为 1440）。"""
+        return clock_minutes(self.ends, allow_day_end=True)
+
+    @property
+    def break_ranges(self) -> tuple[tuple[int, int], ...]:
+        """@brief 返回班次内各休息时段的分钟起止二元组。"""
+        return tuple((clock_minutes(pair[0]), clock_minutes(pair[1], allow_day_end=True)) for pair in self.breaks)
+
+    @model_validator(mode="after")
+    def validate_shift(self) -> WorkShift:
+        """@brief 班次和休息区间有正长度、升序且互不重叠。"""
+        start, end = _shift_bounds(self)
+        ranges = self.break_ranges
+        if any(not start <= pair[0] < pair[1] <= end for pair in ranges):
+            _invalid("work shift breaks must lie within the shift")
+        if any(left[1] > right[0] for left, right in zip(ranges, ranges[1:])):
+            _invalid("work shift breaks must be ascending and must not overlap")
+        return self
+
+
+class WorkSchedule(InputModel):
+    """@brief 按地点显示名声明的工作安排，未声明的星期不当班。"""
+
+    #: 工作地点完整显示名。
+    workplace: NonBlankText
+    #: 每周按英文星期缩写（mon..sun）索引的班次映射。
+    weekly: dict[str, WorkShift]
+    #: 按规范 ISO 日期整日覆盖的特殊班次或空数组映射。
+    exceptions: dict[str, WorkShift | Array[WorkShift]] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_schedule(self) -> WorkSchedule:
+        """@brief 星期使用 mon..sun 英文简写，日期覆盖与休息日期合法。"""
+        if set(self.weekly) - set(ISO_WEEKDAYS):
+            _invalid("work_schedule weekly contains an invalid weekday")
+        for value in self.exceptions:
+            if not _canonical_date(value):
+                _invalid("work_schedule exception dates must use canonical ISO format")
+        if any(isinstance(shift, (list, tuple)) and shift for shift in self.exceptions.values()):
+            _invalid("work_schedule exceptions must contain a shift or an empty list")
+        return self
+
+
+class Relationship(InputModel):
+    """@brief 社会关系网络中的一条关系：称谓、社会角色、Granovetter 三档亲密度与联系渠道。"""
+
+    #: 关系对象的姓名或称呼，作为人物已知关系白名单项。
+    person: NonBlankText
+    #: 关系对象的社会角色描述。
+    role: NonBlankText
+    #: Granovetter 三档语义亲密程度枚举。
+    closeness: Literal["strong", "moderate", "weak"]
+    #: 常用联系渠道非空白文本元组（一至三项）。
+    channels: Array[NonBlankText] = Field(min_length=1, max_length=3)
+
+
+class SociologyConfig(InputModel):
+    """@brief 人物跨时间不变的社会本体：身份、居住、住处、出行、互动规范、班次与关系网。"""
+
+    #: 职业或学业社会身份。
+    occupation: NonBlankText
+    #: 居住形态与家庭地域背景。
+    living_arrangement: NonBlankText
+    #: 人物自有住处地点完整显示名。
+    home_location: NonBlankText
+    #: 可选市内与城际出行方式习惯说明。
+    mobility: NonBlankText | None = None
+    #: 人际与社区互动规范说明。
+    social_style: NonBlankText
+    #: 可选制度考勤工作安排；省略表示无固定班次。
     work_schedule: WorkSchedule | None = None
-    chronotype_midsleep: float = Field(ge=0, lt=24, allow_inf_nan=False)
-    sleep_need_hours: float = Field(ge=7, le=9, allow_inf_nan=False)
-    wake_window: HourWindow
-    leave_home_window: HourWindow
-    lunch_window: HourWindow
-    dinner_window: HourWindow
-    bedtime_window: HourWindow
-    leave_work_window: HourWindow | None = None
-    arrive_home_window: HourWindow | None = None
-    identity: Identity
-    relationships: Array[Relationship] = Field(max_length=4)
-    habits: Array[HabitDeclaration] = Field(max_length=5)
-    tastes: Tastes
-    coping: str = Field(min_length=1, max_length=60)
+    #: 社会关系网络元组（允许为空，至多八条，person 去空白唯一）。
+    relationships: Array[Relationship] = Field(default=(), max_length=8)
+
+    @model_validator(mode="after")
+    def validate_relationships(self) -> SociologyConfig:
+        """@brief 核对社会关系列表中的人物称谓去首尾空白后全局唯一。"""
+        names = [item.person.strip() for item in self.relationships]
+        if len(names) != len(set(names)):
+            _invalid("sociology.relationships contains duplicate person names")
+        return self
+
+
+class InitialStateConfig(InputModel):
+    """@brief 仅在实验起点生效一次的物理水位、资金水位、既往事实与阶段目标快照。"""
+
+    #: 模拟起点所在地点完整显示名。
+    location: NonBlankText
+    #: 模拟起点账户余额（分）。
+    balance_fen: int = Field(ge=0)
+    #: 模拟起点身体能量（千卡，至多 2400）。
+    energy_kcal: float = Field(ge=0, le=2400, allow_inf_nan=False)
+    #: 模拟起点累计睡眠债（小时）。
+    sleep_debt_hours: float = Field(ge=0, allow_inf_nan=False)
+    #: 模拟起点放松需要水位（0 至 1）。
+    relaxation_need: float = Field(ge=0, le=1, allow_inf_nan=False)
+    #: 模拟起点社交需要水位（0 至 1）。
+    social_need: float = Field(ge=0, le=1, allow_inf_nan=False)
+    #: 开跑前已经发生的客观过去式事实元组（允许为空，至多十二条）。
+    prior_facts: Array[NonBlankText] = Field(default=(), max_length=12)
+    #: 可选人物在起点已知的当下阶段个人目标（仅进零点计划）。
+    current_goals: NonBlankText | None = None
+
+
+class PersonaConfig(InputModel):
+    """@brief 单个人物的声明表（schema_version = 6）：三维静态本体与模拟起点快照。"""
+
+    #: 人设配置文件结构版本号。
+    schema_version: Literal[6]
+    #: 全局唯一正整数人物编号。
+    agent_id: int = Field(gt=0)
+    #: 去首尾空白后全局唯一的人物姓名。
+    name: NonBlankText
+    #: 跨时间不变的生理本体声明。
+    physiology: PhysiologyConfig
+    #: 跨时间不变的心理本体声明。
+    psychology: PsychologyConfig
+    #: 跨时间不变的社会本体声明。
+    sociology: SociologyConfig
+    #: 仅在实验起点生效一次的模拟起点快照。
+    initial_state: InitialStateConfig
 
 
 class CalendarConfig(InputModel):
     """@brief 运行日历沿用特殊日期和排班核对事实。"""
 
+    #: 春节假期 ISO 日期元组。
     spring_festival_dates: Array[str]
+    #: 调休补班 ISO 日期元组。
     makeup_work_dates: Array[str]
+    #: 加班机会 ISO 日期元组。
     overtime_opportunity_dates: Array[str]
+    #: 病假 ISO 日期。
     sick_leave_date: str
+    #: 事假 ISO 日期。
     personal_leave_date: str
+    #: 社交聚餐 ISO 日期。
     social_dinner_date: str
 
     @model_validator(mode="after")
@@ -207,30 +342,47 @@ class CalendarConfig(InputModel):
         return self
 
 
-#: 常驻必填认知阶段闭集：主决策、搜索子会话、零点计划、日/月/年回顾。
-MODEL_STAGES = ("action", "search", "plan_day", "digest")
+#: 常驻必填认知阶段闭集：主决策、搜索子会话、零点计划、日/月/年回顾、按需内容过滤。
+MODEL_STAGES: tuple[str, ...] = ("action", "search", "plan_day", "digest", "content_filter")
 #: 人物级模型覆盖可指定的全部认知阶段闭集（含可选个人助手子会话）。
-OVERRIDE_MODEL_STAGES = ("action", "search", "assistant", "plan_day", "digest")
+OVERRIDE_MODEL_STAGES: tuple[str, ...] = ("action", "search", "assistant", "plan_day", "digest", "content_filter")
 
 
 class ModelProfileConfig(InputModel):
     """@brief 单个命名模型档的非密端点、凭据引用、容量与校验预算。"""
 
+    #: 模型协议提供方类型。
     provider: Literal["openai_compatible"]
+    #: 模型服务基础 URL。
     base_url: str = Field(min_length=1)
+    #: 请求的模型标识。
     requested_model: str = Field(min_length=1, pattern=r"\S")
+    #: 凭据环境变量名称。
     api_key_env: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+    #: 模型容量元数据核验端点 URL。
     metadata_url: str = Field(min_length=1)
+    #: 配置声明的上下文窗口令牌数。
     context_window: int = Field(ge=262144)
+    #: 是否开启模型推理思考模式。
     thinking: bool
+    #: 单次请求最大输出令牌数。
     max_output_tokens: int = Field(gt=0)
+    #: 日会话触发上下文压缩的输入令牌阈值。
     compact_trigger_tokens: int = Field(default=80000, ge=16384)
+    #: 是否发送显式前缀缓存键。
     prompt_cache_key: bool = False
+    #: 协议层校验最大重试次数。
     max_retries: int = Field(default=0, ge=0, le=10)
+    #: 网络传输层最大重试次数。
     transport_max_retries: int = Field(default=3, ge=0, le=10)
+    #: 单次唤醒或子会话的最大工具交互回合数。
     max_react_turns: int = Field(default=16, ge=1, le=64)
+    #: 记忆回顾校验最大重试次数。
     reflection_validation_max_retries: int = Field(default=3, ge=0, le=5)
+    #: 零点当日计划校验最大重试次数。
     day_plan_validation_max_retries: int = Field(default=3, ge=0, le=5)
+    #: 按需内容过滤协议校验与事实守卫最大重试次数。
+    content_filter_validation_max_retries: int = Field(default=3, ge=0, le=5)
 
     @model_validator(mode="after")
     def validate_compact_trigger(self) -> ModelProfileConfig:
@@ -241,7 +393,7 @@ class ModelProfileConfig(InputModel):
 
 
 class ModelStageOverride(InputModel):
-    """@brief 单个人物在五个认知阶段中可覆盖的模型档名称；至少指定一个阶段。"""
+    """@brief 单个人物在六个认知阶段中可覆盖的模型档名称；至少指定一个阶段。"""
 
     #: 主决策循环覆盖模型档名称。
     action: NonBlankText | None = None
@@ -253,6 +405,8 @@ class ModelStageOverride(InputModel):
     plan_day: NonBlankText | None = None
     #: 日/月/年记忆回顾覆盖模型档名称。
     digest: NonBlankText | None = None
+    #: 按需内容过滤覆盖模型档名称。
+    content_filter: NonBlankText | None = None
 
     @model_validator(mode="after")
     def validate_non_empty_override(self) -> ModelStageOverride:
@@ -277,6 +431,8 @@ class ModelRoutingConfig(InputModel):
     plan_day: str = Field(min_length=1, pattern=r"\S")
     #: 日/月/年记忆回顾默认模型档名称。
     digest: str = Field(min_length=1, pattern=r"\S")
+    #: 按需内容过滤默认模型档名称。
+    content_filter: NonBlankText
     #: 按规范正整数人物编号字符串索引的人物阶段覆盖表。
     agent_overrides: dict[str, ModelStageOverride] = Field(default_factory=dict)
 
@@ -291,7 +447,11 @@ class ModelRoutingConfig(InputModel):
 
 
 def has_assistant_routing(routing: ModelRoutingConfig) -> bool:
-    """@brief 判断模型路由表是否声明了任何个人助手路由项（阶段默认、应用专属或人物覆盖）。"""
+    """@brief 判断模型路由表是否声明了任何个人助手路由项（阶段默认、应用专属或人物覆盖）。
+
+    @param routing 已校验的模型路由配置
+    @return 存在任一个人助手路由项时返回真
+    """
     return (
         routing.assistant is not None
         or bool(routing.assistant_apps)
@@ -300,7 +460,13 @@ def has_assistant_routing(routing: ModelRoutingConfig) -> bool:
 
 
 def resolve_assistant_profile_id(routing: ModelRoutingConfig, app_id: str, agent_id: int) -> str | None:
-    """@brief 按「人物级覆盖 -> 应用级路由 -> 阶段默认」三级优先级解析个人助手模型档名称。"""
+    """@brief 按「人物级覆盖 -> 应用级路由 -> 阶段默认」三级优先级解析个人助手模型档名称。
+
+    @param routing 已校验的模型路由配置
+    @param app_id 个人助手应用标识
+    @param agent_id 人物编号
+    @return 命中的模型档名称；未配置时返回 None
+    """
     override = routing.agent_overrides.get(str(agent_id))
     if override is not None and override.assistant is not None:
         return override.assistant
@@ -311,7 +477,11 @@ def resolve_assistant_profile_id(routing: ModelRoutingConfig, app_id: str, agent
 
 
 def referenced_profile_ids(routing: ModelRoutingConfig) -> tuple[str, ...]:
-    """@brief 按稳定顺序去重返回默认路由、个人助手应用路由与人物覆盖实际引用的全部模型档名称。"""
+    """@brief 按稳定顺序去重返回默认路由、个人助手应用路由与人物覆盖实际引用的全部模型档名称。
+
+    @param routing 已校验的模型路由配置
+    @return 去重后的模型档名称元组
+    """
     names: list[str] = [getattr(routing, stage) for stage in MODEL_STAGES]
     if routing.assistant is not None:
         names.append(routing.assistant)
@@ -327,10 +497,10 @@ def referenced_profile_ids(routing: ModelRoutingConfig) -> tuple[str, ...]:
 
 
 class RunConfig(InputModel):
-    """@brief 一次多数字人运行的时区、时间、唯一种子、节律与多维模型配置；结构版本为 5。"""
+    """@brief 一次多数字人运行的时区、时间、唯一种子、节律与多维模型配置；结构版本为 6。"""
 
     #: 运行配置文件结构版本号。
-    schema_version: Literal[5]
+    schema_version: Literal[6]
     #: 全局确定性随机种子整数。
     seed: int
     #: 运行场景本地 IANA 时区名称。
@@ -351,6 +521,8 @@ class RunConfig(InputModel):
     models: dict[str, ModelProfileConfig]
     #: 三维认知阶段、个人助手应用与人物模型路由表。
     model_routing: ModelRoutingConfig
+    #: 可选简短外部世界背景说明（仅传给后台 content_filter，数字人永远不可见）。
+    world_context: Annotated[str, Field(pattern=r"\S", max_length=600)] | None = None
 
     @model_validator(mode="after")
     def validate_times(self) -> RunConfig:
@@ -406,7 +578,12 @@ class ModelMetadata(InputModel):
 
 
 def effective_max_tokens(configured: int, metadata: ModelMetadata) -> int:
-    """@brief 计算有效输出上限：服务端给出输出上限时取配置与服务端较小值，未给出时取配置值。"""
+    """@brief 计算有效输出上限：服务端给出输出上限时取配置与服务端较小值，未给出时取配置值。
+
+    @param configured 配置档声明的最大输出令牌数
+    @param metadata 服务端核验的模型容量元数据
+    @return 实际生效的最大输出令牌上限
+    """
     if metadata.max_output_tokens is None:
         return configured
     return min(configured, metadata.max_output_tokens)

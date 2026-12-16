@@ -19,13 +19,12 @@ from tests.life.conftest import (
 )
 from tests.life.environment_inputs import catalog_rows, copy_environment, write_catalog_rows
 from tests.life.environment_runtime import act, finish_activity, observe_only, reach, settle_decision
-from worldmock.foundation.randomness import random_stream
 from worldmock.simulation_engine.activities.content.content_select import (
     ContentRequest,
-    autoplay_content,
     eligible_contents,
     next_episode,
 )
+from worldmock.simulation_engine.activities.content.content_filter_recall import RecallQuery, recall_batches
 from worldmock.simulation_engine.activities.content.location_activities import unit_locked
 from worldmock.simulation_engine.observation.wording.content_prerequisite import (
     app_prerequisite_refusal,
@@ -33,6 +32,7 @@ from worldmock.simulation_engine.observation.wording.content_prerequisite import
     prerequisite_unmet,
 )
 from worldmock.simulation_engine.scheduling.callbacks.app_push import _push_candidates, issue_app_push
+from worldmock.state.decisions.content_filter import ContentFilterOutcome
 from worldmock.state.planning.events import ScheduledEvent
 
 
@@ -92,7 +92,7 @@ def _series_and_repeatable_env(root, *, include_b_office: bool = True, repeatabl
 def _start_at(place_name: str, *, hour: int = 9, minute: int = 0, feedback: int = 60):
     """@brief 返回给定起点、启动时刻与反馈步长的配置函数。"""
     def mutate(persona, config):
-        persona["initial_location"] = place_name
+        persona["initial_state"]["location"] = place_name
         config["activity_feedback_seconds"] = feedback
         config["reconsideration_interval_seconds"] = feedback
         config["start_time"] = datetime(2026, 1, 5, hour, minute, tzinfo=ZoneInfo("Asia/Shanghai"))
@@ -159,20 +159,28 @@ def test_full_unit_target_episode_suspends_on_locked_episode_and_unlocks(engine_
     _, stopped = act(engine, "stop-work", conclude_request(work_name), "conclude_activity")
     assert stopped.status == "completed"
 
+    # 10:00 后在乙城分部再打开哔哩哔哩：第 2 集解锁并作为唯一代表集播放，放完后停止（不盲抽第 3 集）；
+    # 再次打开哔哩哔哩则进入第 3 集并完成。
     _, unlock = act(engine, "unlock-bili", use_app("哔哩哔哩"))
     assert unlock.status == "in_progress"
     assert engine.context.state.activities[unlock.activity_id].data["content_id"] == "s-cross-2"
     while engine.context.state.activities[unlock.activity_id].status == "active":
         if engine.scheduling_state().ready_agent_ids:
-            settle_decision(engine, f"ep23-step-{engine.context.state.current_time}")
+            settle_decision(engine, f"ep2-step-{engine.context.state.current_time}")
         else:
             advance_next(engine)
     played_ids = [item["content_id"] for item in engine.context.state.activities[unlock.activity_id].data["played"]]
-    assert played_ids == ["s-cross-2", "s-cross-3"]
+    assert played_ids == ["s-cross-2"]
+    act2_name = engine.context.state.activities[unlock.activity_id].name
+    _, end2 = act(engine, "conclude-ep2", conclude_request(act2_name), "conclude_activity")
+    assert end2.status == "completed"
+    _, ep3 = act(engine, "play-ep3", use_app("哔哩哔哩"))
+    assert ep3.status == "in_progress"
+    assert engine.context.state.activities[ep3.activity_id].data["content_id"] == "s-cross-3"
 
 
-def test_autoplay_and_push_candidates_respect_unit_target_episode_and_pushable(engine_factory, tmp_path):
-    """@brief app_push 与 autoplay_content 均读取完整单元的 target_episode 及可推送资格，不推不播被锁后序集。"""
+def test_recall_and_push_candidates_respect_unit_target_episode_and_pushable(engine_factory, tmp_path):
+    """@brief app_push 与 recall_batches 均读取完整单元的 target_episode 及可推送资格，不推不召回被锁后序集。"""
     root = _series_and_repeatable_env(copy_environment(tmp_path / "env"))
     rows = catalog_rows(root, "content-catalog.jsonl")
     # 给 哔哩哔哩 加一部已开始系列（「无推系列」，第 1 集 pushable=False 尚未读，第 2 集 pushable=True）检验不可推送代表集。
@@ -195,16 +203,20 @@ def test_autoplay_and_push_candidates_respect_unit_target_episode_and_pushable(e
     assert "bilibili" not in candidates
     assert "keep" in candidates
 
-    # 把 s-cross-1 当作在刚放完时的串联场景：即使 s-nopush-2 与 s-cross-3 可推，代表集分别是不可推/未解锁，autoplay 为 None。
-    auto = autoplay_content(
-        catalog, state, ContentRequest(1, "bilibili", "home", previous_content_id="s-cross-1"),
-        random_stream(state.random_state, "auto:1"),
+    # recall_batches 在 app_push 通道下跳过 pushable=False 的 s-nopush-1 与未解锁的 s-cross-2，返回空批次。
+    batches = recall_batches(
+        catalog, state, ContentRequest(1, "bilibili", "home"),
+        RecallQuery(channel="app_push", seed_key="push-check"),
     )
-    assert auto is None
-    # 发出定时推送同样跳过 哔哩哔哩 而投递给 Keep。
+    assert batches == ()
+    # 发出定时推送同样跳过 哔哩哔哩 而消费暂存过滤结果投递给 Keep。
     ev = ScheduledEvent(scheduled_id="push-check", kind="app_push", due_at=state.current_time,
                         sequence=1, agent_id=1, data={})
-    _, notice = issue_app_push(state, ev, catalog)
+    engine.context.staged_content_filters["push:push-check"] = ContentFilterOutcome(
+        task_key="push:push-check", channel="app_push", agent_id=1, app_id="keep",
+        mode="push", selected_ids=("k-once-a",), reason="Push keep note.", batch_index=0,
+    )
+    _, notice, _ = issue_app_push(state, ev, engine.context)
     assert notice["app_id"] == "keep" and notice["content_id"] == "k-once-a"
 
 

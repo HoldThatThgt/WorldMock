@@ -1,12 +1,6 @@
-"""内容 app 自动接续的选取细则、随时可暂停的判定、「结束使用」的唯一判定与进度快照的形状，直接调用生产函数。
-
-接续顺序在真实目录行上算：样例环境副本加「测试番剧」与「测试纪录片」两部两集的哔哩哔哩系列，世界取
-test_environment_content.world_at（人物停留在家，当前会话是 stay），进度、推送与暂停的活动手写。
-"""
+"""内容 app 已审队列顺播、随时可暂停的判定、「结束使用」的唯一判定与进度快照的形状，直接调用生产函数。"""
 
 from __future__ import annotations
-
-from random import Random
 
 import pytest
 
@@ -14,109 +8,78 @@ from tests.life.environment_inputs import bilibili_series_rows, second_series_en
 from tests.life.prerequisite_inputs import add_rows
 from tests.unit.life.test_environment_content import world_at
 from tests.unit.test_environment_engine_admission import occupied, running
+from worldmock.simulation_engine.activities.content import content_select
+from worldmock.simulation_engine.activities.content.interact import InteractivityRuntime, _content_data
 from worldmock.simulation_engine.activities.lifecycle import activity_control
+from worldmock.simulation_engine.activities.lifecycle.activities import (
+    ActivityOrigin,
+    ActivityStartParams,
+    start_activity,
+)
 from worldmock.simulation_engine.evidence.activity import OUTCOME_APP_USE_ENDED, app_use_ended, conclusion_outcome
 from worldmock.simulation_engine.observation.wording.activity_titles import (
     TitleIndex,
     activity_snapshot,
     progress_snapshot,
 )
-from worldmock.simulation_engine.activities.content.content_select import ContentRequest, autoplay_content
-from worldmock.state.world.kinds import ActivityKind, ActivityStatus
 from worldmock.state.world.agent import AppPush, ContentProgress
-
-#: 每种情形都用这几个种子各抽一次：候选集合错了，总有一个种子抽到别的。
-_SEEDS = range(6)
+from worldmock.state.world.kinds import ActivityKind, ActivityStatus
 
 
 @pytest.fixture(scope="module")
 def catalogs(tmp_path_factory):
-    """两份副本的根目录：plain 是三部系列都可推送的副本；unpushable 另把「测试纪录片第二集」改成不可推送。"""
-    roots = {}
-    for name in ("plain", "unpushable"):
-        root = second_series_environment(tmp_path_factory.mktemp(name) / "environment")
-        add_rows(root, "content-catalog.jsonl", "content_id", *bilibili_series_rows("c-doc", "测试纪录片", "low"))
-        if name == "unpushable":
-            set_content(root, "c-doc-2", pushable=False)
-        roots[name] = root
-    return roots
+    """带扩展哔哩哔哩系列内容的测试目录副本。"""
+    root = second_series_environment(tmp_path_factory.mktemp("plain") / "environment")
+    add_rows(root, "content-catalog.jsonl", "content_id", *bilibili_series_rows("c-doc", "测试纪录片", "low"))
+    set_content(root, "c-doc-2", pushable=False)
+    return root
 
 
-#: 情形：（副本，刚放完的那一条，进度 {内容: (位置, 轮数, 晚于开始的秒数)}，推送 (app, 内容, 状态) 或 None，
-#: 暂停活动停在的内容或 None，期望）。期望是一条内容或 None 时不取随机数；是元组时它是第 3 行按身份升序的全部候选，
-#: 随机流恰取一次 randrange。
-_SEEN = {"c-image": (0, 1, 0), "c-long": (0, 1, 0)}
-_ANIME_DONE = {"c-anime-1": (0, 1, 0), "c-anime-2": (0, 1, 0)}
-_CASES = {
-    "only-the-unpushable-item-is-unseen": ("plain", "c-image", {**_SEEN, "c-article": (0, 1, 0)}, None, None, None),
-    "the-unseen-item-is-reserved-by-a-bilibili-push": (
-        "plain", "c-image", _SEEN, ("bilibili", "c-article", "pending"), None, None),
-    "the-unseen-item-is-reserved-by-a-douyin-push": (
-        "plain", "c-image", _SEEN, ("douyin", "c-article", "opened"), None, None),
-    "a-released-push-reserves-nothing": (
-        "plain", "c-image", _SEEN, ("bilibili", "c-article", "released"), None, ("c-article",)),
-    "unseen-means-no-progress-record-and-never-a-series": (
-        "plain", "c-image", {**_SEEN, "c-long": (120, 0, 0)}, None, None, ("c-article",)),
-    "every-unseen-pushable-item-is-a-candidate": (
-        "plain", "c-image", {"c-image": (0, 1, 0)}, None, None, ("c-article", "c-long")),
-    "equal-recency-goes-to-the-smaller-representative": (
-        "plain", "c-anime-2", {**_ANIME_DONE, "c-drama-1": (300, 0, 60), "c-doc-1": (0, 1, 60)}, None, None,
-        "c-doc-2"),
-    "the-most-recently-watched-series-wins": (
-        "plain", "c-anime-2", {**_ANIME_DONE, "c-drama-1": (300, 0, 120), "c-doc-1": (0, 1, 60)}, None, None,
-        "c-drama-1"),
-    "a-series-watched-to-equal-rounds-is-not-started": (
-        "plain", "c-anime-2", {**_ANIME_DONE, "c-doc-1": (0, 1, 60), "c-doc-2": (0, 1, 60)}, None, None, None),
-    "a-paused-use-reserves-its-episode": (
-        "plain", "c-anime-2", {**_ANIME_DONE, "c-drama-1": (300, 0, 60)}, None, "c-drama-1", None),
-    "the-finished-series-is-never-chosen-again": (
-        "plain", "c-anime-2", {"c-anime-1": (0, 2, 0), "c-anime-2": (0, 1, 0)}, None, None, None),
-    "an-unpushable-representative-skips-the-series": (
-        "unpushable", "c-anime-2", {**_ANIME_DONE, "c-doc-1": (0, 1, 60)}, None, None, None),
-    "a-pushable-representative-is-chosen-despite-an-unpushable-episode": (
-        "unpushable", "c-anime-2", {**_ANIME_DONE, "c-doc-1": (120, 0, 60)}, None, None, "c-doc-1"),
-    "a-push-for-a-later-episode-does-not-reserve-the-series": (
-        "plain", "c-anime-2", {**_ANIME_DONE, "c-drama-1": (300, 0, 60)}, ("bilibili", "c-drama-2", "pending"), None,
-        "c-drama-1"),
-    "an-item-never-chains-into-a-started-series": (
-        "plain", "c-image", {**_SEEN, "c-article": (0, 1, 0), "c-drama-1": (300, 0, 60)}, None, None, None),
-}
+def test_approved_queue_continuation_and_autoplay_disabled_stop(catalogs):
+    """已审短队列按序消费并跳过被推送/暂停活动预留的内容，不盲抽新内容；autoplay_enabled=False 时播完即停。"""
+    assert not hasattr(content_select, "autoplay_content")
+    assert not hasattr(content_select, "select_content")
+    context, state = world_at(catalogs)
+    first = context.catalog.contents["c-image"]
+    state.sessions["stay"].app_pushes["bilibili"] = AppPush(
+        push_id="push-res", content_id="c-article", issued_at=state.current_time, status="pending",
+    )
+    data = {**_content_data(first, "bilibili", 0, None), "accepted_event_id": "evt-1"}
+    _, activity = start_activity(
+        state.agents[1], ActivityStartParams("interact", first.duration_seconds, data=data),
+        state.current_time, ActivityOrigin("action", "wakeup", "event"), context.bodies[1],
+    )
+    done = activity.model_copy(update={
+        "media_position_seconds": float(first.duration_seconds),
+        "elapsed_seconds": first.duration_seconds,
+        "last_settled_at": state.current_time + first.duration_seconds,
+        "ended_at": state.current_time + first.duration_seconds,
+        "status": ActivityStatus.COMPLETED,
+        "approved_queue": ("c-article", "c-long"),
+        "autoplay_enabled": True,
+    })
+    staged = state.model_copy(update={
+        "current_time": done.ended_at,
+        "activities": {done.activity_id: done},
+    })
+    changed, evidence = InteractivityRuntime(context).advance(staged, done, staged.current_time)
+    assert evidence["completed"] is True
+    continued = changed.activities[done.activity_id]
+    assert continued.status == ActivityStatus.ACTIVE
+    assert continued.data["content_id"] == "c-long"
+    assert continued.data["draw_index"] == 1
+    assert continued.approved_queue == ()
+    assert changed.random_state == staged.random_state
 
-
-def _world(root, progress, push, paused):
-    """按情形手写进度、当前会话的推送与一项暂停的 app 使用；返回（目录，世界）。"""
-    context, state = world_at(root)
-    start = state.current_time
-    state.agents[1].content_progress = {
-        key: ContentProgress(content_id=key, position_seconds=position, completed_rounds=rounds,
-                             last_consumed_at=start + later)
-        for key, (position, rounds, later) in progress.items()}
-    if push is not None:
-        app_id, content_id, status = push
-        state.sessions["stay"].app_pushes[app_id] = AppPush(push_id="push", content_id=content_id,
-                                                            issued_at=start, status=status)
-    if paused is not None:
-        held = running("interact", ActivityKind.INTERACT, "second")
-        state.activities[held.activity_id] = held.model_copy(update={
-            "status": ActivityStatus.PAUSED, "data": {**held.data, "app_id": "bilibili", "content_id": paused}})
-    return context.catalog, state
-
-
-@pytest.mark.parametrize("case", list(_CASES))
-def test_autoplay_content_picks_by_the_rows_on_real_catalog_rows(catalogs, case):
-    """接续顺序的选取细则：可推送与预留按将要放的那一条判（指向系列里别的一集的推送不预留这部系列），开始了没看完
-    有两种情形、看完的不算，同一时刻按代表集身份，刚放完的单元整体排除，没看过只认没有进度记录；单条之后不接开始了的
-    系列；第 3 行恰取一次随机数，第 2 行与没有候选时随机流不动。"""
-    copy, finished, progress, push, paused, expected = _CASES[case]
-    catalog, state = _world(catalogs[copy], progress, push, paused)
-    request = ContentRequest(1, "bilibili", "home", "activity-feed", finished)
-    for seed in _SEEDS:
-        stream, twin = Random(seed), Random(seed)
-        chosen = autoplay_content(catalog, state, request, stream)
-        wanted = expected[twin.randrange(len(expected))] if isinstance(expected, tuple) else expected
-        assert (chosen.content_id if chosen is not None else None) == wanted, seed
-        assert stream.getstate() == twin.getstate(), seed
-    assert state.agents[1].content_progress.keys() == progress.keys()
+    # autoplay_enabled=False 时播完首条直接 COMPLETED 停止
+    single_done = done.model_copy(update={"approved_queue": (), "autoplay_enabled": False})
+    staged_single = state.model_copy(update={
+        "current_time": single_done.ended_at,
+        "activities": {single_done.activity_id: single_done},
+    })
+    stopped, _ = InteractivityRuntime(context).advance(staged_single, single_done, staged_single.current_time)
+    assert stopped.activities[single_done.activity_id].status == ActivityStatus.COMPLETED
+    assert stopped.activities[single_done.activity_id].data["content_id"] == "c-image"
 
 
 def _app_use(seconds: int, *, app: bool):

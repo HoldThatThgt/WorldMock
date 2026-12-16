@@ -11,7 +11,7 @@ from statistics import NormalDist
 
 import pytest
 
-from worldmock.configuration.inputs.models import Tastes
+from worldmock.configuration.inputs.models import PsychologyDrivesConfig
 from worldmock.exchange_engine.commerce.operators import goods_quality
 from worldmock.exchange_engine.commerce.taste import TasteStocks, taste_feeling
 from worldmock.exchange_engine.definitions.constants import TASTE_QUALITY_WEIGHTS
@@ -38,8 +38,11 @@ class Diner:
 
     def __init__(self, repeat_fatigue: str, familiar_attachment: str):
         """两个口味档位；身体各项取合法值，放松需要从 0.5 起，口味表为空。"""
-        self.tastes = Tastes(content_genres=(), food_preferences=(), media=(), repeat_fatigue=repeat_fatigue,
-                             familiar_attachment=familiar_attachment)
+        self.tastes = PsychologyDrivesConfig(
+            social_need_growth_per_hour=0.05,
+            repeat_fatigue=repeat_fatigue,
+            familiar_attachment=familiar_attachment,
+        )
         body = BodyState(energy_kcal=1200.0, sleep_pressure=0.2, sleep_deficit_hours=0.0, sleep_need_hours=8.0,
                          chronotype_midsleep=3.5, social_need=0.3, relaxation_need=0.5,
                          social_need_growth_per_hour=0.05)

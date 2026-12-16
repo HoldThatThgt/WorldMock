@@ -79,4 +79,4 @@ def test_the_progress_layer_must_be_the_last_user_layer(caplog):
         with caplog.at_level(logging.ERROR), pytest.raises(RuntimeError,
                                                            match="^Progress layer must be the last user layer$"):
             last_progress_layer(broken)
-        assert f"User layers end with {last} instead of 进度层" in caplog.messages
+        assert f"User layers end with {last} instead of progress layer" in caplog.messages

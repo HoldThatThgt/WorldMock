@@ -45,8 +45,8 @@ def _initial_state(inputs: EnvironmentInputs, run_id: str) -> WorldState:
     """@brief 无隐式活动地初始化全部数字人物、签名账户与目录回调状态。"""
     start = int(inputs.config.start_time.timestamp())
     agents = {persona.agent_id: _initial_agent(inputs, persona, start) for persona in inputs.personas}
-    total_balance = sum(persona.initial_balance_fen for persona in inputs.personas)
-    accounts = {f"agent:{persona.agent_id}": persona.initial_balance_fen for persona in inputs.personas}
+    total_balance = sum(persona.initial_state.balance_fen for persona in inputs.personas)
+    accounts = {f"agent:{persona.agent_id}": persona.initial_state.balance_fen for persona in inputs.personas}
     accounts["external:scenario"] = -total_balance
     state = WorldState(
         schema_version=WORLD_SCHEMA_VERSION, version=0, current_time=start,
@@ -92,7 +92,7 @@ def _freeze_environment(inputs: EnvironmentInputs, assets: AssetStore) -> dict[s
 
 def _run_manifest(inputs: EnvironmentInputs, identity: RunIdentity,
                   options: dict[str, Any], assets: dict[str, dict]) -> dict[str, Any]:
-    """@brief 构造 v9 运行清单：多数字人摘要、双维模型身份与冻结环境资产。"""
+    """@brief 构造 v11 运行清单：多数字人摘要、双维模型身份与冻结环境资产。"""
     return {
         "schema_version": RUN_MANIFEST_SCHEMA_VERSION, "run_id": identity.run_id,
         "source_group_id": identity.source_group_id,
@@ -102,7 +102,6 @@ def _run_manifest(inputs: EnvironmentInputs, identity: RunIdentity,
         "code_sha256": identity.code_sha256, "git_commit": identity.git_commit, "git_dirty": identity.git_dirty,
         "model_identity": identity.model_identity.model_dump(mode="json"),
         "input_warnings": frozen_input_warnings(options.get("input_warnings")),
-        "persona_habit_responses": options.get("persona_habit_responses"),
         "window": {"start": int(inputs.config.start_time.timestamp()),
                    "end": int(inputs.config.stop_time.timestamp()), "timezone": inputs.config.timezone},
         "lineage": [],

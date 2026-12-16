@@ -15,57 +15,65 @@ from worldmock.foundation.errors import EnvironmentInputError
 def write_input(root, name, values):
     document = tomlkit.parse((root / name).read_text(encoding="utf-8"))
     for key, value in values.items():
-        document[key] = value
+        parts = key.split(".")
+        target = document
+        for part in parts[:-1]:
+            if part not in target or not isinstance(target[part], dict):
+                target[part] = tomlkit.table()
+            target = target[part]
+        target[parts[-1]] = value
     (root / name).write_text(tomlkit.dumps(document), encoding="utf-8", newline="\n")
 
 
 @pytest.mark.parametrize("shift", [
-    {"starts": 600, "ends": 600, "breaks": []},
-    {"starts": 600, "ends": 900, "breaks": [[590, 700]]},
-    {"starts": 600, "ends": 900, "breaks": [[700]]},
-    {"starts": 600, "ends": 900, "breaks": [[700, 800], [750, 850]]},
+    {"starts": "10:00", "ends": "10:00", "breaks": []},
+    {"starts": "10:00", "ends": "15:00", "breaks": [["09:50", "11:40"]]},
+    {"starts": "10:00", "ends": "15:00", "breaks": [["11:40"]]},
+    {"starts": "10:00", "ends": "15:00", "breaks": [["11:40", "13:20"], ["12:30", "14:10"]]},
 ])
 def test_invalid_work_shift_cannot_be_loaded(tmp_path, shift):
     root = copy_environment(tmp_path / "input")
-    write_input(root, "personas/persona_1.toml", {"work_schedule": {"workplace": "公司", "weekly": {"0": shift}}})
-    with pytest.raises(EnvironmentInputError, match=r"^work_schedule\.weekly\.0(\.breaks\.0)?: ") as caught:
+    write_input(root, "personas/persona_1.toml",
+                {"sociology.work_schedule": {"workplace": "公司", "weekly": {"mon": shift}}})
+    with pytest.raises(EnvironmentInputError, match=r"^sociology\.work_schedule\.weekly\.mon(\.breaks\.0)?: ") as caught:
         parse_persona_file(root / "personas" / "persona_1.toml")
     assert (caught.value.path, caught.value.code) == ("personas/persona_1.toml", "PERSONA_INVALID")
 
 
 @pytest.mark.parametrize("schedule", [
-    {"workplace": "公司", "weekly": {"mon": {"starts": 540, "ends": 1080, "breaks": []}}},
+    {"workplace": "公司", "weekly": {"0": {"starts": "09:00", "ends": "18:00", "breaks": []}}},
     {"workplace": "公司", "weekly": {}, "exceptions": {"20260105": []}},
     {"workplace": "公司", "weekly": {}, "exceptions": {"invalid": []}},
     {"workplace": "公司", "weekly": {},
-     "exceptions": {"2026-01-05": [{"starts": 540, "ends": 1080, "breaks": []}]}},
+     "exceptions": {"2026-01-05": [{"starts": "09:00", "ends": "18:00", "breaks": []}]}},
 ])
 def test_work_schedule_has_canonical_weekdays_dates_and_one_daily_shift(tmp_path, schedule):
     root = copy_environment(tmp_path / "input")
-    write_input(root, "personas/persona_1.toml", {"work_schedule": schedule})
-    with pytest.raises(EnvironmentInputError, match=r"^work_schedule: ") as caught:
+    write_input(root, "personas/persona_1.toml", {"sociology.work_schedule": schedule})
+    with pytest.raises(EnvironmentInputError, match=r"^sociology\.work_schedule: ") as caught:
         parse_persona_file(root / "personas" / "persona_1.toml")
     assert (caught.value.path, caught.value.code) == ("personas/persona_1.toml", "PERSONA_INVALID")
 
 
 @pytest.mark.parametrize("shift,reason", [
-    ({"starts": 600, "ends": 500, "breaks": []},
-     "work_schedule.exceptions.2026-01-05: work shift must satisfy 0 <= starts < ends <= 1440"),
-    ({"starts": 600, "ends": 900, "breaks": [[590, 700]]},
-     "work_schedule.exceptions.2026-01-05: work shift breaks must lie within the shift"),
-    ({"starts": 600, "breaks": []}, "work_schedule.exceptions.2026-01-05.ends is required"),
-    ({"starts": "nine", "ends": 700, "breaks": []},
-     "work_schedule.exceptions.2026-01-05.starts: Input should be a valid integer"),
-    ({"starts": 600, "ends": 700, "breaks": [], "overtime": True},
-     "work_schedule.exceptions.2026-01-05.overtime is not a persona field"),
-    ("rest", "work_schedule.exceptions.2026-01-05: Input should be a valid dictionary or instance of WorkShift"),
+    ({"starts": "10:00", "ends": "08:20", "breaks": []},
+     "sociology.work_schedule.exceptions.2026-01-05: work shift must satisfy 0 <= starts < ends <= 1440"),
+    ({"starts": "10:00", "ends": "15:00", "breaks": [["09:50", "11:40"]]},
+     "sociology.work_schedule.exceptions.2026-01-05: work shift breaks must lie within the shift"),
+    ({"starts": "10:00", "breaks": []}, "sociology.work_schedule.exceptions.2026-01-05.ends is required"),
+    ({"starts": 540, "ends": "11:40", "breaks": []},
+     "sociology.work_schedule.exceptions.2026-01-05.starts: Input should be a valid string"),
+    ({"starts": "10:00", "ends": "11:40", "breaks": [], "overtime": True},
+     "sociology.work_schedule.exceptions.2026-01-05.overtime is not a persona field"),
+    ("rest", "sociology.work_schedule.exceptions.2026-01-05: Input should be a valid dictionary or instance of WorkShift"),
 ])
 def test_a_bad_shift_in_a_date_exception_is_named_by_its_date_without_validator_tags(tmp_path, shift, reason):
     """日期例外里的班次出错时，原因的路径写到那个日期或班次里的字段为止：只由字段名、表的键和数组下标组成，
     不带校验库内部的联合分支与校验器标记。"""
     root = copy_environment(tmp_path / "input")
-    write_input(root, "personas/persona_1.toml", {"work_schedule": {"workplace": "公司", "weekly": {},
-                                                                       "exceptions": {"2026-01-05": shift}}})
+    write_input(root, "personas/persona_1.toml", {
+        "sociology.work_schedule": {"workplace": "公司", "weekly": {}, "exceptions": {"2026-01-05": shift}},
+    })
     with pytest.raises(EnvironmentInputError) as caught:
         parse_persona_file(root / "personas" / "persona_1.toml")
     assert (caught.value.path, caught.value.code, caught.value.reason) == (
@@ -73,44 +81,52 @@ def test_a_bad_shift_in_a_date_exception_is_named_by_its_date_without_validator_
 
 
 @pytest.mark.parametrize("exception", [
-    {"starts": 600, "ends": 900, "breaks": [[700, 720], [800, 810]]},
+    {"starts": "10:00", "ends": "15:00", "breaks": [["11:40", "12:00"], ["13:20", "13:30"]]},
     [],
 ])
 def test_nested_arrays_and_the_union_branch_load_from_toml_arrays(tmp_path, exception):
     """带 breaks 的班次，以及 exceptions 里写一个班次或写空数组，都能从 TOML 数组读入，读回的数组是元组。"""
     root = copy_environment(tmp_path / "input")
-    shift = {"starts": 540, "ends": 1080, "breaks": [[720, 780]]}
-    write_input(root, "personas/persona_1.toml", {"work_schedule": {"workplace": "公司", "weekly": {"0": shift},
-                                                                       "exceptions": {"2026-01-05": exception}}})
+    shift = {"starts": "09:00", "ends": "18:00", "breaks": [["12:00", "13:00"]]}
+    write_input(root, "personas/persona_1.toml", {
+        "sociology.work_schedule": {"workplace": "公司", "weekly": {"mon": shift},
+                                    "exceptions": {"2026-01-05": exception}},
+    })
     persona = parse_persona_file(root / "personas" / "persona_1.toml")[0]
-    schedule = persona.work_schedule
-    assert schedule.weekly["0"].breaks == ((720, 780),)
+    schedule = persona.sociology.work_schedule
+    assert schedule.weekly["mon"].breaks == (("12:00", "13:00"),)
+    assert schedule.weekly["mon"].break_ranges == ((720, 780),)
     loaded = schedule.exceptions["2026-01-05"]
-    assert loaded == () if exception == [] else loaded.breaks == ((700, 720), (800, 810))
+    assert loaded == () if exception == [] else loaded.breaks == (("11:40", "12:00"), ("13:20", "13:30"))
 
 
-@pytest.mark.parametrize("value", ["1", True, 1.0])
-def test_integer_arrays_still_take_only_strict_integers(tmp_path, value):
-    """容器一层不按严格模式，元素仍按严格模式校验：整数数组里写 "1"、true、1.0 照旧被拒。"""
+@pytest.mark.parametrize("value", [1, True, 1.0])
+def test_clock_window_arrays_still_take_only_strict_strings(tmp_path, value):
+    """容器一层不按严格模式，元素仍按严格模式校验：钟点数组里写 1、true、1.0 照旧被拒。"""
     root = copy_environment(tmp_path / "input")
-    shift = {"starts": 540, "ends": 1080, "breaks": [[720, value]]}
-    write_input(root, "personas/persona_1.toml", {"work_schedule": {"workplace": "公司", "weekly": {"0": shift}}})
+    shift = {"starts": "09:00", "ends": "18:00", "breaks": [["12:00", value]]}
+    write_input(root, "personas/persona_1.toml",
+                {"sociology.work_schedule": {"workplace": "公司", "weekly": {"mon": shift}}})
     with pytest.raises(EnvironmentInputError) as caught:
         parse_persona_file(root / "personas" / "persona_1.toml")
     assert (caught.value.path, caught.value.code) == ("personas/persona_1.toml", "PERSONA_INVALID")
-    assert caught.value.reason == "work_schedule.weekly.0.breaks.0.1: Input should be a valid integer"
+    assert caught.value.reason == "sociology.work_schedule.weekly.mon.breaks.0.1: Input should be a valid string"
 
 
 @pytest.mark.parametrize("values,reason", [
-    ({"lunch_window": [12.0]}, "lunch_window: must be two finite hours with start < end"),
-    ({"dinner_window": [12.0, 12.0]}, "dinner_window: must be two finite hours with start < end"),
-    ({"bedtime_window": [24.0, 23.0]}, "bedtime_window: must be two finite hours with start < end"),
-    ({"lunch_window": [float("nan"), 13.0]}, "lunch_window: must be two finite hours with start < end"),
-    ({"wake_window": [7.0, float("inf")]}, "wake_window: must be two finite hours with start < end"),
-    ({"leave_home_window": "08:00-08:30"}, "leave_home_window: Input should be a valid tuple"),
+    ({"physiology.lunch_window": ["12:00"]}, "physiology.lunch_window: must be two HH:MM clock times with start < end"),
+    ({"physiology.dinner_window": ["12:00", "12:00"]},
+     "physiology.dinner_window: must be two HH:MM clock times with start < end"),
+    ({"physiology.dinner_window": ["23:00", "22:00"]},
+     "physiology.dinner_window: must be two HH:MM clock times with start < end"),
+    ({"physiology.lunch_window": ["24:00", "24:00"]},
+     "physiology.lunch_window: must be two HH:MM clock times with start < end"),
+    ({"physiology.lunch_window": ["25:00", "26:00"]},
+     "physiology.lunch_window: must be two HH:MM clock times with start < end"),
+    ({"physiology.dinner_window": "18:00-19:30"}, "physiology.dinner_window: Input should be a valid tuple"),
 ])
-def test_personal_windows_need_two_finite_hours_in_order(tmp_path, values, reason):
-    """每个时段只有形状这一条检查，不成立时在纯准入阶段被拒绝，英文原因随 PERSONA_INVALID 返回并写出字段。"""
+def test_personal_windows_need_two_clock_times_in_order(tmp_path, values, reason):
+    """每个进食窗只接受两项有序 HH:MM 钟点，不成立时在纯准入阶段被拒绝并写出字段路径。"""
     root = copy_environment(tmp_path / "input")
     write_input(root, "personas/persona_1.toml", values)
     with pytest.raises(EnvironmentInputError) as caught:
@@ -120,31 +136,34 @@ def test_personal_windows_need_two_finite_hours_in_order(tmp_path, values, reaso
 
 
 @pytest.mark.parametrize("values", [
-    {"leave_work_window": [19.0, 20.0], "arrive_home_window": [18.0, 19.0]},
-    {"dinner_window": [19.0, 20.0], "bedtime_window": [19.5, 25.0]},
-    {"lunch_window": [12.0, 13.5], "dinner_window": [13.0, 14.0]},
-    {"lunch_window": [1.0, 15.0]},
-    {"bedtime_window": [23.0, 31.0]},
-    {"bedtime_window": [5.0, 7.0]},
-    {"leave_work_window": [25.0, 25.5]},
+    {"physiology.lunch_window": ["12:00", "13:30"], "physiology.dinner_window": ["13:00", "14:00"]},
+    {"physiology.lunch_window": ["01:00", "15:00"]},
+    {"physiology.dinner_window": ["22:00", "24:00"]},
 ])
-def test_windows_that_contradict_each_other_or_leave_the_day_load_as_written(tmp_path, values):
-    """时段之间没有先后、重叠、范围或跨度检查：这些写法通过完整环境加载，引擎的饭点窗口也照写的值装配。"""
+def test_meal_windows_that_overlap_or_span_day_load_as_written(tmp_path, values):
+    """午晚餐窗之间没有互相约束检查：只要各自合法就能加载，引擎的饭点窗口按 clock_window_hours 装配。"""
+    from worldmock.foundation.time.calendar import clock_window_hours
     from worldmock.simulation_engine.world.world_updates import meal_windows_by_agent
 
     root = copy_environment(tmp_path / "input")
     write_input(root, "personas/persona_1.toml", values)
     loaded = load_environment(root, metadata_loader=fixture_metadata).persona_by_id[1]
-    assert {name: list(getattr(loaded, name)) for name in values} == values
+    assert {key: list(getattr(loaded.physiology, key.split(".")[1])) for key in values} == values
     windows = meal_windows_by_agent(loaded)[loaded.agent_id]
-    assert (windows.lunch, windows.dinner) == (tuple(loaded.lunch_window), tuple(loaded.dinner_window))
+    assert (windows.lunch, windows.dinner) == (
+        clock_window_hours(loaded.physiology.lunch_window),
+        clock_window_hours(loaded.physiology.dinner_window),
+    )
 
 
-@pytest.mark.parametrize("field", ["occupation", "routine_preference", "consumption_preference", "risk_preference"])
-def test_deleted_persona_templates_are_rejected_as_input(tmp_path, field):
+@pytest.mark.parametrize("field", [
+    "occupation", "routine_preference", "consumption_preference", "risk_preference",
+    "background_story", "wake_window", "tastes",
+])
+def test_deleted_persona_fields_are_rejected_as_input(tmp_path, field):
     root = copy_environment(tmp_path / "input")
     write_input(root, "personas/persona_1.toml", {field: "obsolete"})
-    with pytest.raises(EnvironmentInputError, match="legacy template fields are deleted, merge them into the card"):
+    with pytest.raises(EnvironmentInputError, match=f"^{field} is not a persona field$"):
         parse_persona_file(root / "personas" / "persona_1.toml")
 
 
@@ -193,7 +212,7 @@ def test_input_files_reject_noncanonical_bytes(tmp_path, payload, name, parser):
         parser(target)
 
 
-@pytest.mark.parametrize("field,name", [("home_location", "公司"), ("initial_location", "不存在的地方")])
+@pytest.mark.parametrize("field,name", [("sociology.home_location", "公司"), ("initial_state.location", "不存在的地方")])
 def test_persona_references_resolve_actual_registered_locations(tmp_path, field, name):
     from worldmock.resource_engine.registration.errors import RegistrationError
 
@@ -203,13 +222,13 @@ def test_persona_references_resolve_actual_registered_locations(tmp_path, field,
         load_environment(root, metadata_loader=fixture_metadata)
 
 
-def test_persona_story_is_required_text_without_a_minimum_length(tmp_path):
-    """background_story 必填且非空，但一句话就够：零点计划原样读它，引擎不从中抽取任何字段。"""
+def test_persona_values_is_required_text_without_a_minimum_length(tmp_path):
+    """psychology.adaptations.values 必填且非空白，但不设最小长度上限。"""
     root = copy_environment(tmp_path / "input")
-    write_input(root, "personas/persona_1.toml", {"background_story": "Too short"})
-    assert parse_persona_file(root / "personas" / "persona_1.toml")[0].background_story == "Too short"
-    write_input(root, "personas/persona_1.toml", {"background_story": ""})
-    with pytest.raises(EnvironmentInputError, match="^background_story: String should have at least 1 character$"):
+    write_input(root, "personas/persona_1.toml", {"psychology.adaptations.values": "Too short"})
+    assert parse_persona_file(root / "personas" / "persona_1.toml")[0].psychology.adaptations.values == "Too short"
+    write_input(root, "personas/persona_1.toml", {"psychology.adaptations.values": ""})
+    with pytest.raises(EnvironmentInputError, match=r"^psychology\.adaptations\.values: String should match pattern"):
         parse_persona_file(root / "personas" / "persona_1.toml")
 
 

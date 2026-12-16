@@ -45,7 +45,7 @@ def _effects(engine) -> list:
 
 def test_same_name_twice_buys_two_portions_in_one_delivery_group(engine_factory):
     """规格的例子：牛肉面一份、柠檬茶两份，三条数量为 1 的记录、一个配送组、运费只收一次。"""
-    engine = engine_factory(mutate=lambda persona, config: persona.update(initial_location="公司"))
+    engine = engine_factory(mutate=lambda persona, config: persona["initial_state"].update(location="公司"))
     _, result = act(engine, "basket", purchase("牛肉面", "柠檬茶", "柠檬茶"))
     assert result.status == "in_progress", result.error_code
     orders = _orders(engine, result)
@@ -67,7 +67,8 @@ def test_same_name_twice_buys_two_portions_in_one_delivery_group(engine_factory)
     until_ended(engine, result.activity_id)
     assert engine.context.state.accounts["agent:1"] == 200000 - 5700
     record = progress_calls(observe_only(engine, "after"), "start_side_activity")[0]
-    assert record["arguments"] == {"action": "purchase", "target": ["牛肉面", "柠檬茶", "柠檬茶"], "prefer": None}
+    assert record["arguments"] == {"action": "purchase", "target": ["牛肉面", "柠檬茶", "柠檬茶"],
+                                   "detail": None, "prefer": None}
     purchases = record["result"]["details"]["purchases"]
     assert [(row["product"], row["quantity"], row["channel"]) for row in purchases] == [
         ("牛肉面", "1 份", "美团"), ("柠檬茶", "1 份", "美团"), ("柠檬茶", "1 份", "美团")]
@@ -120,7 +121,7 @@ def test_two_stores_make_two_delivery_groups_with_two_fees(engine_factory, tmp_p
 def test_balance_short_at_payment_cancels_the_whole_purchase(engine_factory):
     """开始时够、付款时不够：整次购买取消，不会只买其中几件，不扣款也不收货。"""
     def mutate(persona, config):
-        persona["initial_balance_fen"] = 5000
+        persona["initial_state"]["balance_fen"] = 5000
         config["reconsideration_interval_seconds"] = 60
 
     engine = engine_factory(mutate=mutate)

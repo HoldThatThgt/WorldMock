@@ -28,17 +28,17 @@ flowchart LR
 
 | 文件 | 是否必需 | 登记内容 | 不存在时 |
 | --- | --- | --- | --- |
-| `manifest.json` | 必需 | `format_version: 9`、环境身份和版本、`rules_version: 11`、每个存在的目录 JSONL 的路径、摘要和字节数，以及 `catalog_content_sha256` | 加载失败 |
+| `manifest.json` | 必需 | `format_version: 9`、环境身份和版本、`rules_version: 12`、每个存在的目录 JSONL 的路径、摘要和字节数，以及 `catalog_content_sha256` | 加载失败 |
 | `app-catalog.jsonl` | 必需 | app 身份、名称、角色（`content`、`function`、`assistant`），以及功能 app 的购买绑定与出行方式绑定，可选的记忆类别覆盖 `memory_category` | 加载失败 |
 | `location.jsonl` | 必需 | 全部实际地点、所属城市 `city_id`、显示名、自由类型、内容 app、住宿（含可选 `sleep_consumes_state`）和驿站资格、营业安排、实际售卖商品的商铺评分 | 加载失败 |
 | `merchant-catalog.jsonl` | 必需 | 商品身份、名称、四类商品、固定价格、地点类型或内容 app 绑定，线上商品可选的即时电子履约标记 `instant`，以及可选商品说明 `summary` | 加载失败 |
-| `content-catalog.jsonl` | 必需 | 内容身份、标题、时长、体力消耗、推送与自动接续资格、心理缓解档位、摘要与容器；可选是否可重复消费 `repeatable`；内容可以另写前提 `prerequisite`（app 内容支持 `city_ids`、`location_kinds` 与 `opens`，地点内容支持 `opens` 与可选 `city_ids`、禁止重复写 `location_kinds` 且强制 `pushable: false`）；绑定到地点类型的内容可以另写凭状态 `consumes_state` 与完成效果 `completion_effects`；任何内容都可以另写记忆类别覆盖 `memory_category` | 加载失败 |
+| `content-catalog.jsonl` | 必需 | 内容身份、标题、时长、体力消耗、推送粗召回资格、心理缓解档位、摘要与容器；可选是否可重复消费 `repeatable`；内容可以另写前提 `prerequisite`（app 内容支持 `city_ids`、`location_kinds` 与 `opens`，地点内容支持 `opens` 与可选 `city_ids`、禁止重复写 `location_kinds` 且强制 `pushable: false`）；绑定到地点类型的内容可以另写凭状态 `consumes_state` 与完成效果 `completion_effects`；任何内容都可以另写记忆类别覆盖 `memory_category` | 加载失败 |
 | `callbacks.jsonl` | 可选 | 状态声明（`reset_on_goods` 与可选 `gain_on_goods`）和触发规则 | 没有状态，没有规则 |
 | `map.jsonl` | 可选 | 声明的两地距离与可选边限制（`travel_method_ids`、`consumes_state` 与 `opens`） | 没有声明，分城内部全随机生成（不跨城建边） |
 | `travel-method.jsonl` | 可选 | 数据集定义的出行方式与可选的同城通用标记 `city_wide` | 只有引擎自带的步行 |
 | `weather.jsonl` | 可选 | 分城逐日天气条件与摄氏日极值（`city_id`、`local_date`、`condition`、`min_temp_c`、`max_temp_c`）；整表全有或全无 | 由 `Catalog` 按季节曲线、分城常驻温差与温度门控确定性合成 |
 
-规则版本 `RULES_VERSION` 是 `11`（定义于 `exchange_engine/definitions/constants.py`），目录格式 `format_version` 是 `9`；这两个号只在本节维护，直接拒绝规则版本 `10` 及更早的环境包。
+规则版本 `RULES_VERSION` 是 `12`（定义于 `exchange_engine/definitions/constants.py`），目录格式 `format_version` 是 `9`；这两个号只在本节维护，直接拒绝规则版本 `11` 及更早的环境包。
 
 内容行与 app 行的 `memory_category` 取「饮食」「工作」「生活」之一，省略表示按推导规则；它只用于记忆的类别（[人物](06-agent.md#agent-记忆的类别)「记忆的类别」中的目录覆盖规则），不参与索引、准入、结算、名称解析和任何提示层。
 写成 `null` 由行模型拒绝；同一系列各集必须写同一个值或都不写，系列检查在比较 `consumes_state` 之后比较它，接着再比较 `repeatable`。
@@ -130,7 +130,7 @@ app、地点显示名、商品名分别在所属文件唯一。app 名不得与�
 | `WEATHER_COVERAGE_INVALID` | 非空 `weather.jsonl` 未覆盖 `location.jsonl` 全部已登记城市、同城日期存在断档、不同城市覆盖日期区间不一致，或在环境加载时未完整包含运行活跃覆盖日前后各扩一天 `[first_day - 1, last_day + 1]` |
 | `WEATHER_TEMPERATURE_CONFLICT` | `weather.jsonl` 声明 `condition == "snow"` 时 `min_temp_c > 2.0 ℃` |
 | `HOME_LOCATION_REQUIRED` | 没有显式住宿地点，或任一人物住处未解析到住宿地点 |
-| `HOME_NOT_SLEEPABLE` | 某位人物住处没有标 `sleepable`；原因 `The persona home must be marked sleepable.`，详情对应该人物配置中的 `home_location` |
+| `HOME_NOT_SLEEPABLE` | 某位人物住处没有标 `sleepable`；原因 `The persona home must be marked sleepable.`，详情对应该人物配置中的 `[sociology].home_location` |
 | `PARCEL_STATION_REQUIRED` | 目录存在非即时线上商品（`app_ids` 非空且 `instant` 为假）而未登记任何驿站，或在环境加载时某位人物住处所属城市（`home_location.city_id`）内没有任何驿站；或已声明的驿站类型没有绑定地点内容 |
 | `APP_ROLE_BINDING_INVALID` | 内容 app 或个人助手 app（`role == "assistant"`）带有 `actions` 或 `travel_method_ids` 字段（空数组也算），或地点、商品、内容、状态提醒引用功能 app 或个人助手 app，或回调规则 `footprint_chain.steps[].app_pool` 引用个人助手 app；原因 `Only function apps may bind actions or travel methods, and only content apps may be referenced by locations, goods or contents.` |
 | `APP_UNBOUND` | 内容 app 没有有效内容来源，或功能 app 的 `actions` 与 `travel_method_ids` 都为空（个人助手 app 无需绑定静态内容、商品或动作即合法放行）；原因 `An app must have content, or an action or travel method binding, for its role.` |
@@ -352,8 +352,9 @@ app 行只有 `app_id`、`name`、`role`、可选 `memory_category` 和功能 ap
 内容必填身份、标题、`exertion`、`pushable`、`relaxation_relief`、`social_relief`、摘要、来源和时长。
 体力消耗档为 `idle`、`light`、`moderate`、`heavy`；两个心理缓解档独立取 `none`、`low`、`medium`、`high`，
 固定每小时缓解量为 0、0.1、0.3、0.5，由身体结算按实际消费时间应用。
-`pushable` 是严格布尔：为真的 app 内容可以被推送，也可以在一次 app 使用里接在同一个 app 的别的内容之后自动放；
-为假的只在打开 app 时被挑中，或作为正在放的系列的下一集接着放。同一系列各集可以不同，自动接续怎样读它见[模拟引擎](04-simulation-engine.md)「出行、内容与搜索」。
+`pushable` 是严格布尔：`pushable: true` 仅门控到期 `app_push` 的确定性粗召回候选池，是否真正推送仍须经 `content_filter` 语义过滤与 `Fact Guard` 核验；
+人物主动打开内容 app（`interact`）时，粗召回不限制 `pushable`，保证功能操作与非推送条目均可按意图召回；
+休闲浏览顺播仅顺序消费当次过滤落盘的已审短队列 `approved_queue`（播放中途零额外模型调用、不再按 `pushable` 盲抽新内容），地点系列仍保留 `next_episode` 接续下一集。同一系列各集可声明不同 `pushable`，具体规则见[模拟引擎](04-simulation-engine.md)「出行、内容与搜索」。
 时长是至少 60 秒的严格整数，摘要至多 200 字符。
 来源完整形状为 `{kind, url, notice}`，真实来源必须有非空 URL。
 
@@ -389,7 +390,7 @@ app 行只有 `app_id`、`name`、`role`、可选 `memory_category` 和功能 ap
 同一系列各集的 `consumes_state` 必须相同（都不写，或写同一个状态名）；`memory_category` 与 `repeatable` 也必须全系列一致（不一致均报 `CONTENT_SERIES_INVALID`）；`completion_effects` 每集各写各的，不要求相同，一个系列可以有几集声明 `food`。
 绑定到地点类型的内容，不属于系列时的 `title` 和系列的 `series.title` 是人物要写的名称，系列各集的 `title` 不是；
 绑定到 app 的内容标题不是可写的名称，人物只写 app 名。
-目录提供按集号排序的系列索引；挑选、进度、自动接续和恢复由模拟引擎处理。
+目录提供按集号排序的系列索引；粗召回、按需过滤提交、进度、已审顺播和恢复由模拟引擎处理。
 
 绑定到 app 或绑定到地点类型的内容均可以另写前提 `prerequisite`，声明这条内容只有人在某座城市、某类地点、或当地时间落在某些时段内才能开始。
 省略表示没有前提，随时随地能开始；「没有前提」只有省略一种写法，显式 `null` 拒绝。前提对象只有三个成员，其他键拒绝。

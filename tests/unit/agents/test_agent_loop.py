@@ -101,7 +101,7 @@ def _observation() -> dict[str, Any]:
         "observation_event_id": "obs-evt-1",
         "verified_experiences": [],
         "wake_reasons": ["planned_end"],
-        "memory_layer": {"layer": "记忆层", "可查": {}, "近三天": {}, "今天": []},
+        "memory_layer": {"layer": "记忆层", "可查": {}, "既往事实": [], "近三天": {}, "今天": []},
         "todo_layer": {"layer": "待办层", "paused_activities": [], "errands": [], "orders": [], "day_plan": None},
         "tool_layer": {
             "layer": "工具层",
@@ -267,7 +267,7 @@ async def test_life_agent_regular_wakeup_runs_queries_control_limit_truncation_a
             "errands": []})]),
         _reply([
             _tool_call("s1", "start_main_activity", {"action": "sleep", "target": "420", "detail": None}),
-            _tool_call("s2", "start_side_activity", {"action": "interact", "target": ["微博"], "prefer": None}),
+            _tool_call("s2", "start_side_activity", {"action": "interact", "target": ["微博"], "detail": None, "prefer": None}),
         ], content="开始睡觉并刷会手机"),
     ])
     wakeup = AgentWakeupInput(
@@ -331,7 +331,7 @@ async def test_life_agent_search_world_suspend_and_resume_preserves_constant_too
     ])
     resume_client = _ScriptedClient([
         _reply([_tool_call("final-go", "start_side_activity", {
-            "action": "purchase", "target": ["苹果"], "prefer": "盒马"})]),
+            "action": "purchase", "target": ["苹果"], "detail": None, "prefer": "盒马"})]),
     ])
     wakeup_2 = AgentWakeupInput(
         wakeup_id=saved.wakeup_id, run_id="run", agent_id=1, observed_at=1300,

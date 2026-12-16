@@ -225,7 +225,7 @@ def test_cli_cache_dir_rejection_and_non_loopback_host_warning(engine_factory, t
 
 def _live_window(persona, config):
     """@brief 三小时运行窗口，便于并发盯盘测试完成多次活动周期。"""
-    persona["initial_location"] = "四季便利"
+    persona["initial_state"]["location"] = "四季便利"
     config["stop_time"] = config["start_time"] + timedelta(hours=3)
 
 
@@ -342,11 +342,11 @@ def _write_stress_export(export_dir: Path, t0: int) -> int:
 
     window = {"start": "2026-01-05T00:00:00+08:00", "end": "2026-02-04T00:00:00+08:00", "timezone": "Asia/Shanghai"}
     run_manifest = {
-        "schema_version": 10, "run_id": "stress-30d", "source_group_id": "stress-30d",
+        "schema_version": 11, "run_id": "stress-30d", "source_group_id": "stress-30d",
         "agent_ids": [1, 2, 3], "window": window, "environment_assets": assets, "lineage": [],
     }
     export_manifest = {
-        "schema_version": 12, "run_id": "stress-30d", "source_group_id": "stress-30d", "window": window,
+        "schema_version": 13, "run_id": "stress-30d", "source_group_id": "stress-30d", "window": window,
         "frozen_run_manifest": run_manifest,
         "artifacts": {"events": {"path": "events.jsonl", "rows": seq, "sha256": "0" * 64}}, "lineage": [],
     }

@@ -1,12 +1,12 @@
 """@brief 场景声明的工作安排按日期与世界时钟求值（docs/design/08-configuration.md「人物声明」）。
 
-工作安排是人物配置上必填可空的 `work_schedule`：工作地点、每周七天的班次（周一为 "0"）、按 ISO 日期覆盖的例外与班次内
-的休息时段，时刻为自当地零点起的分钟，区间一律半开；None 表示当日不当班。这里的函数都是纯函数，只读场景声明与时钟：
-不从星期或任务分布推断班次，不看人物在不在场，也不带时区字段（复用场景唯一的 timezone）。
-环境层 `duty` 与 `tomorrow`、零点计划输入「上班安排」都经这里取同一天的班次。
+工作安排是人物配置社会本体上可选的 `sociology.work_schedule`：工作地点、每周七天的班次（键为 mon..sun）、按 ISO 日期
+覆盖的例外与班次内的休息时段，起止按 "HH:MM" 声明并经属性暴露自当地零点起的分钟，区间一律半开；None 表示当日不当班。
+这里的函数都是纯函数，只读场景声明与时钟：不从星期或任务分布推断班次，不看人物在不在场，也不带时区字段（复用场景唯一的
+timezone）。环境层 `duty` 与 `tomorrow`、零点计划输入「上班安排」都经这里取同一天的班次。
 
-本模块只依赖标准库，按属性读取 input_models.WorkSchedule / WorkShift（weekly、exceptions、workplace、starts、
-ends、breaks），因此加载检查、环境层与度量都可以导入它而不成环。
+本模块仅依赖标准库与基础星期常量，按属性读取 WorkSchedule / WorkShift（weekly、exceptions、workplace、
+start_minutes、end_minutes、break_ranges），因此加载检查、环境层与度量都可以导入它而不成环。
 """
 
 from __future__ import annotations
@@ -14,6 +14,8 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from typing import Any, Mapping
 from zoneinfo import ZoneInfo
+
+from worldmock.foundation.time.calendar import ISO_WEEKDAYS
 
 #: 「上班安排」的两种日子（环境层 duty 与零点计划输入的 day）。
 DAY_WORK = "工作日"
@@ -36,21 +38,21 @@ def shift_on(schedule: Any, day: date) -> Any:
     key = day.isoformat()
     if key in schedule.exceptions:
         return schedule.exceptions[key] or None
-    return schedule.weekly.get(str(day.weekday()))
+    return schedule.weekly.get(ISO_WEEKDAYS[day.weekday()])
 
 
 def shift_span(shift: Any, day: date, zone: ZoneInfo) -> tuple[int, int]:
     """@brief 班次的起止时刻（按当地日历时间构造的半开区间）。"""
     midnight = datetime.combine(day, datetime.min.time(), zone)
-    return (int((midnight + timedelta(minutes=shift.starts)).timestamp()),
-            int((midnight + timedelta(minutes=shift.ends)).timestamp()))
+    return (int((midnight + timedelta(minutes=shift.start_minutes)).timestamp()),
+            int((midnight + timedelta(minutes=shift.end_minutes)).timestamp()))
 
 
 def break_spans(shift: Any, day: date, zone: ZoneInfo) -> tuple[tuple[int, int], ...]:
     """@brief 班次内各休息时段的起止时刻（半开区间，按声明顺序）。"""
     midnight = datetime.combine(day, datetime.min.time(), zone)
     return tuple((int((midnight + timedelta(minutes=begin)).timestamp()),
-                  int((midnight + timedelta(minutes=finish)).timestamp())) for begin, finish in shift.breaks)
+                  int((midnight + timedelta(minutes=finish)).timestamp())) for begin, finish in shift.break_ranges)
 
 
 def duty_status(shift: Any, day: date, now: int, zone: ZoneInfo) -> str:
@@ -77,14 +79,14 @@ def day_arrangement(schedule: Any, day: date, places: Mapping[str, str]) -> dict
     note = _exception_note(schedule, day)
     if shift is None:
         return {"day": DAY_REST, "hours": None, "place": None, "breaks": [], "note": note}
-    return {"day": DAY_WORK, "hours": _span_text(shift.starts, shift.ends),
+    return {"day": DAY_WORK, "hours": _span_text(shift.start_minutes, shift.end_minutes),
             "place": schedule.workplace,
-            "breaks": [_span_text(begin, finish) for begin, finish in shift.breaks], "note": note}
+            "breaks": [_span_text(begin, finish) for begin, finish in shift.break_ranges], "note": note}
 
 
 def _exception_note(schedule: Any, day: date) -> str | None:
     """@brief 日期例外把这一天的上班或休息改得与每周声明不同时的一句说明；其余情形为 None。"""
-    usual = schedule.weekly.get(str(day.weekday())) is not None
+    usual = schedule.weekly.get(ISO_WEEKDAYS[day.weekday()]) is not None
     if usual == (shift_on(schedule, day) is not None):
         return None
     name = WEEKDAY_NAMES[day.weekday()]

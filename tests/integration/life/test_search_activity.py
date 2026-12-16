@@ -253,7 +253,7 @@ async def test_search_suspends_and_resumes_same_agent_loop_with_tool_result(engi
 
     sandbox2 = engine.open_sandbox(resumed)
     model2 = ScriptedModel([
-        ToolResponse(SIDE_TOOL, {"action": "purchase", "target": ["柠檬茶"], "prefer": "饿了么"},
+        ToolResponse(SIDE_TOOL, {"action": "purchase", "target": ["柠檬茶"], "detail": None, "prefer": "饿了么"},
                      call_id="call-buy-2", reasoning="现在直接下单。"),
     ])
     binding2 = resolved_binding(model2, frozen=frozen, stage="action", agent_id=1)

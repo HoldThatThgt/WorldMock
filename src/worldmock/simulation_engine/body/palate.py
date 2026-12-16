@@ -11,7 +11,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from worldmock.configuration.inputs.models import Tastes
+from worldmock.configuration.inputs.models import PsychologyDrivesConfig
 from worldmock.exchange_engine.commerce.taste import (
     TasteStocks, decayed_stocks, fed_stocks, palate_relaxation, palate_verdict, taste_feeling)
 from worldmock.exchange_engine.definitions.body_constants import RESOURCE_METAS
@@ -57,15 +57,15 @@ def stocks_at(row: TasteRow | None, now: int) -> TasteStocks:
         return _UNTASTED
     return decayed_stocks(TasteStocks(row.fatigue_stock, row.habit_stock), now - row.last_eaten_at)
 
-def settle_portion(agent: AgentState, tastes: Tastes, portion: Portion,
+def settle_portion(agent: AgentState, drives: PsychologyDrivesConfig, portion: Portion,
                    now: int) -> tuple[AgentState, dict | None, list[dict]]:
     """@brief 吃下一份：按吃之前的存量定结论，结算放松需要那一笔，再把这一份写进那样东西与卖出商铺两行。
 
-    :param agent: 已结算这一份原有效果（热量、饮料缓解或完成效果）之后的人物。
-    :param tastes: 这位人物声明的口味，读重样厌倦度与熟店依恋度两档。
-    :param portion: 这一份记在哪一行、卖出商铺与品质。
-    :param now: 吃下的这一秒（UTC 纪元秒），也是写下的行的上次进食时刻。
-    :returns: （新人物，胃口结论证据或 None，零条或一条放松需要分录字典）。
+    @param agent 已结算这一份原有效果（热量、饮料缓解或完成效果）之后的人物。
+    @param drives 这位人物声明的心理驱力配置，读重样厌倦度与熟店依恋度两档。
+    @param portion 这一份记在哪一行、卖出商铺与品质。
+    @param now 吃下的这一秒（UTC 纪元秒），也是写下的行的上次进食时刻。
+    @return （新人物，胃口结论证据或 None，零条或一条放松需要分录字典）。
     """
     table = agent.taste_table
     rows = getattr(table, portion.kind)
@@ -74,7 +74,7 @@ def settle_portion(agent: AgentState, tastes: Tastes, portion: Portion,
     quality = TASTE_UNRATED_QUALITY if portion.quality is None else portion.quality
     verdict = palate_verdict(item, store, quality)
     body, evidence, flows = _settle_relaxation(agent.body, verdict, agent.agent_id, now)
-    levels = (tastes.repeat_fatigue, tastes.familiar_attachment)
+    levels = (drives.repeat_fatigue, drives.familiar_attachment)
     update = {portion.kind: {**rows, portion.key: _fed_row(item, TASTE_ITEM_COEFFICIENT, levels, quality, now)}}
     if store is not None:
         update["stores"] = {**table.stores,

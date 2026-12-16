@@ -108,8 +108,8 @@ def _observation(clock: str = "08:00", today_entries: list[dict[str, Any]] | Non
         "observation_event_id": "obs-evt-1",
         "verified_experiences": [],
         "wake_reasons": ["planned_end"],
-        "memory_layer": {"layer": "记忆层", "可查": {"最早日期": "2026-01-04"}, "近三天": {},
-                         "今天": today_entries or []},
+        "memory_layer": {"layer": "记忆层", "可查": {"最早日期": "2026-01-04"}, "既往事实": ["测试前置事实"],
+                         "近三天": {}, "今天": today_entries or []},
         "todo_layer": {"layer": "待办层", "paused_activities": [], "errands": [], "orders": [], "day_plan": None},
         "tool_layer": {"layer": "工具层", "gate": _gate(), "targets": [],
                        "callable_index": {"goods": [], "online_goods": [], "prefer_apps": []}},
@@ -218,14 +218,14 @@ def test_tool_groups_and_schemas_enforce_gate_and_reject_count_line():
         validate_layer(missing_gate)
 
     retired_mem = {
-        "layer": "记忆层", "可查": {}, "近三天": {},
+        "layer": "记忆层", "可查": {}, "既往事实": [], "近三天": {},
         "今天": [{"时刻": "08:00–09:00", "类别": "生活", "条数": 3}],
     }
     with pytest.raises(ValueError, match="violates its schema"):
         validate_layer(retired_mem)
 
     compacted_mem = {
-        "layer": "记忆层", "可查": {}, "近三天": {}, "今天": [],
+        "layer": "记忆层", "可查": {}, "既往事实": ["测试前置事实"], "近三天": {}, "今天": [],
         "折叠摘要": {
             "folded_through_seq": 12, "folded_until_clock": "11:30",
             "completed_activities": ["10:15 散步结束"], "places_visited": ["公园"],
@@ -243,7 +243,7 @@ async def test_day_session_prefix_continuity_paired_delta_cache_key_and_lookup_c
         _reply([_tool_call("q1", "lookup_targets", {"kind": "location", "keyword": "咖啡", "limit": 5, "offset": 0})]),
         _reply([
             _tool_call("s1", "start_main_activity", {"action": "sleep", "target": "120", "detail": None}),
-            _tool_call("s2", "start_side_activity", {"action": "interact", "target": ["微博"], "prefer": None}),
+            _tool_call("s2", "start_side_activity", {"action": "interact", "target": ["微博"], "detail": None, "prefer": None}),
         ]),
     ])
     sb1 = _SandboxStub([
@@ -353,8 +353,8 @@ async def test_in_day_compaction_tail_splitting_and_wakeup_hook(monkeypatch):
     base_history = [
         {"role": "system", "content": '{"layer":"系统层"}'},
         {"role": "user", "content": json.dumps([
-            {"layer": "人设层", "identity": {"name": "林舟"}},
-            {"layer": "记忆层", "可查": {"最早日期": "2026-01-04"}, "近三天": {}, "今天": []},
+            {"layer": "人设层", "name": "林舟"},
+            {"layer": "记忆层", "可查": {"最早日期": "2026-01-04"}, "既往事实": ["测试前置事实"], "近三天": {}, "今天": []},
             {"layer": "待办层"},
             {"layer": "工具层", "gate": _gate(), "targets": [],
              "callable_index": {"goods": [], "online_goods": [], "prefer_apps": []}},
@@ -420,6 +420,7 @@ async def test_in_day_compaction_tail_splitting_and_wakeup_hook(monkeypatch):
     assert direct.messages[0]["content"] == prev_session.system_prompt
     rebuilt_layers = json.loads(direct.messages[1]["content"])
     mem_layer = next(layer for layer in rebuilt_layers if layer["layer"] == "记忆层")
+    assert mem_layer["既往事实"] == ["测试前置事实"]
     assert mem_layer["折叠摘要"]["folded_through_seq"] == 42
     assert "咖啡馆" in mem_layer["折叠摘要"]["places_visited"]
     validate_layer(mem_layer)

@@ -38,7 +38,7 @@ flowchart LR
 | JSONL 结构 | 每行恰是一个完整 JSON 对象；禁止空行、纯空白行、跨行 JSON 或 `NaN`、`Infinity` |
 | 主键与引用数组 | 行与行按主键升序无重复；`app_ids`、`city_ids`、`location_kinds`、`store_kinds`、`travel_method_ids`、`reset_on_goods`、`gain_on_goods` 等数组按 ASCII 字符串升序无重复 |
 | 省略优于 `null` | 除了 `Location.branch_label`、`Content.series`、`SummarySource.url`、`SummarySource.notice` 四个明确允许 `null` 的字段外，不声明某项可选功能就直接省略该键（或按字段要求填布尔值或空数组）；写 `null` 会触发 `ENVIRONMENT_KIND_INVALID` |
-| 规则与格式版本 | `manifest.json` 的 `format_version` 写 `9`，`rules_version` 写 `11` |
+| 规则与格式版本 | `manifest.json` 的 `format_version` 写 `9`，`rules_version` 写 `12` |
 
 字段完整定义与加载校验顺序见[资源引擎](../design/03-resource-engine.md)。
 
@@ -48,11 +48,11 @@ flowchart LR
 写数据集时最容易混淆“机器绑定”和“人读名称”。WorldMock 把它们分成两层：
 
 - **目录内部靠精确身份与地点类型对接**：文件之间跨表引用全靠主键身份（`location_id`、`app_id`、`goods_id`、`travel_method_id`、`state`）或逐字相等的地点类型 `kind`（比如 `"cafe"`、`"餐厅"`）。这里大小写和空格必须一字不差。
-- **人物与外部配置靠显示名对话**：`personas/*.toml` 里的住处 `home_location`、起点 `initial_location` 和班次地点 `work_schedule.workplace` 写地点的完整显示名；模拟中人物调用工具填写目的地、出行方式、地点活动、商品名或 `prefer` 时，也只看面向人物的名称。引擎做名称匹配时会去掉全部空白并忽略英文大小写（即 `channel_key`），但不做近义词猜测。
+- **人物与外部配置靠显示名对话**：`personas/*.toml` 里的住处 `[sociology].home_location`、起点 `[initial_state].location` 和班次地点 `[sociology.work_schedule].workplace` 写地点的完整显示名；模拟中人物调用工具填写目的地、出行方式、地点活动、商品名或 `prefer` 时，也只看面向人物的名称。引擎做名称匹配时会去掉全部空白并忽略英文大小写（即 `channel_key`），但不做近义词猜测。
 
 ```mermaid
 flowchart TD
-    Persona["personas/*.toml：住处、起点、班次地点按显示名解析；习惯 app 名按名称匹配"] -->|"display_name"| Loc["location.jsonl：location_id, city_id, kind, display_name"]
+    Persona["personas/*.toml：加载时按显示名解析住处、起点、班次地点；apps 与 coping 为自由文本（仅无内容告警参考），工具调用按 app 名称匹配"] -->|"display_name"| Loc["location.jsonl：location_id, city_id, kind, display_name"]
     Loc -->|"app_ids → app_id"| App["app-catalog.jsonl：app_id, name, role"]
     Map["map.jsonl：a, b → location_id"] -->|"直达米数、opens、consumes_state"| Loc
     Map -->|"travel_method_ids → travel_method_id"| Travel["travel-method.jsonl：travel_method_id, name, city_wide"]
@@ -127,7 +127,7 @@ flowchart LR
 
 - **单城与多城都必填 `city_id`**：缺失、空白或写成 `null` 均报 `ENVIRONMENT_KIND_INVALID`。每个城市内部地点共享同城街区网络、同城天气与同城商业视野；外地酒店不要标 `is_home: true`，否则会变成免费自有住处。
 - 只要有商品的 `store_kinds` 包含该地点的 `kind`，就给这家分店填写评分。只代收件的驿站省略评分，同时售货的驿站填写评分。
-- **`is_home` 和 `sleepable` 互不推导**：每份 `personas/*.toml` 里 `home_location` 指代的地点不仅要标 `is_home: true`，还必须显式标 `sleepable: true`，否则直接报 `HOME_NOT_SLEEPABLE`。目录仍允许在多个城市分别声明 `is_home: true` 且 `sleepable: true` 的自有免费住处（例如学校宿舍与老家住宅）。
+- **`is_home` 和 `sleepable` 互不推导**：每份 `personas/*.toml` 里 `[sociology].home_location` 指代的地点不仅要标 `is_home: true`，还必须显式标 `sleepable: true`，否则直接报 `HOME_NOT_SLEEPABLE`。目录仍允许在多个城市分别声明 `is_home: true` 且 `sleepable: true` 的自有免费住处（例如学校宿舍与老家住宅）。
 - **商业酒店与房晚退房日切**：`sleep_consumes_state` 只能写在 `sleepable: true` 且 `is_home: false` 的地点上，写成 `null` 或写在不可睡/自有住处上报 `ENVIRONMENT_KIND_INVALID`。入睡时若尚在 `lodging_stays` 有效入住期内（当前时刻早于退房纪元秒），不重复扣状态，同房晚的午休与夜宿共享有效期；过期或未入住时扣减 `1` 点状态（状态不足时按与受理一致的 `ACTIVITY_PRECONDITION_UNMET` 提示购买对应房晚商品），并按本地 `06:00` 日切算退房界——`00:00` 至 `05:59` 入睡设当日 `12:00:00` 退房，`06:00` 及以后入睡设次日 `12:00:00` 退房。睡着后时钟越过 `12:00` 不打断当前这一觉，醒后下一次新开睡眠才重新核销状态。在不可睡地点被拒时，引导会优先查找**当前城市**的在期酒店、自有住处或持券可住酒店，不再把外地人物指回所属住处。
 - **人物自己的家通常省略 `opens`**：一旦给家声明了 `opens`，打烊时段内人物就不能开始睡觉；想让人物回家后随时能睡，就省略 `opens`（不要写成 `null`）。
 - **营业时段使用半开区间**：`weekly` 的键只能是 `mon` 到 `sun`，缺席的星期整天休息；时段按升序、不重叠排列（如 `["08:00","10:00"]` 含 08:00 不含 10:00，`24:00` 只作当天结束时刻，跨午夜拆成相邻两日）。`exceptions` 按规范 `YYYY-MM-DD` 整日替换当天安排，写 `[]` 表示当天停业。
@@ -252,7 +252,7 @@ flowchart TD
 | --- | --- | --- | --- |
 | 即时电子履约 | 商品写 `app_ids` 且 `instant: true` | `0` 运费；下单并付款完成当秒于同次事务直接收货，触发 `gain_on_goods` 或 `reset_on_goods`，只写 `ORDER_PLACED` 与 `payment_notification` | 店铺商品（`store_kinds` 非空）声明 `instant` 或写成 `null` 会直接报 `ENVIRONMENT_KIND_INVALID` |
 | 到店购买 | 商品写 `store_kinds`，人停在对应门店 | 付款完成当秒收货，无运费 | 人在店门口却刚好打烊时不会降级成外卖，直接报 `LOCATION_CLOSED` |
-| 外卖送达 | 商品写 `store_kinds`，人在别处且**当前城市**有门店营业并绑定了内容 app | 下单起算，备货时长固定，路程受天气影响。实际送达须已付款，每配送组运费 `500` 分 | 候选门店、缺货提示、`lookup_targets` 与 `search_world` 搜索只看当前城市（已移除常驻商品轮转窗口）；若人物习惯写了“用美团外卖点午餐”，要确保本城卖午餐的店把 `meituan` 放进 `app_ids` |
+| 外卖送达 | 商品写 `store_kinds`，人在别处且**当前城市**有门店营业并绑定了内容 app | 下单起算，备货时长固定，路程受天气影响。实际送达须已付款，每配送组运费 `500` 分 | 候选门店、缺货提示、`lookup_targets` 与 `search_world` 搜索只看当前城市（已移除常驻商品轮转窗口）；若人物偏好或价值观写了“用美团外卖点午餐”，要确保本城卖午餐的店把 `meituan` 放进 `app_ids` |
 | 快递到驿站 | 商品写 `app_ids` 且 `instant: false` | `2` 至 `5` 天到达**每位人物住处所属城市**里离各自住处最近的 `accepts_parcels: true` 驿站；运费 `0` 或 `500` 分 | 只有目录存在非即时的 `app_ids` 商品时，才要求每位人物住处城市内至少有一个驿站；但凡声明出来的驿站，**其地点类型都必须有至少一条地点内容**，否则报 `PARCEL_STATION_REQUIRED` |
 
 关于驿站取件的联动规则：引擎没有单独的“取快递动作”，人物必须亲自来到驿站、点名开始任意一条属于该驿站类型的地点内容时，才会把站内全部已到站包裹一并领走；如果本人没有已到站的包裹，在驿站开始任何内容都会被 `PARCEL_NOT_READY` 拒绝。
@@ -267,7 +267,7 @@ flowchart TD
 | `title` | 是 | 非空白字符串 | 独立地点内容的可点名名称；app 内容则作为记录标题 |
 | `duration_seconds` | 是 | 不小于 `60` 的严格整数 | 完整做完或放完这一条所需的实际秒数 |
 | `exertion` | 是 | `idle`、`light`、`moderate`、`heavy` 之一 | 体力消耗档位 |
-| `pushable` | 是 | 严格布尔 | 控制 app 内容能否被推送、以及能否接在同 app 别的内容后面自动播放 |
+| `pushable` | 是 | 严格布尔 | 控制 app 内容是否进入到期 `app_push` 的确定性粗召回候选池（是否真推仍经 `content_filter` 语义过滤）；人物主动打开 `interact` 粗召回不限 `pushable` |
 | `relaxation_relief` / `social_relief` | 是 | `none`、`low`、`medium`、`high` 之一 | 分别对应每小时减少 `0`、`0.10`、`0.30`、`0.50` 需要 |
 | `summary` | 是 | 不超过 `200` 字符的文本 | 内容摘要，给人物和推送预览读 |
 | `summary_source` | 是 | `{kind, url, notice}`；`kind` 为 `real` 时 `url` 必填非空 | 注明真实网页来源或作者合成来源 |
@@ -278,9 +278,9 @@ flowchart TD
 
 | 对比维度 | 地点内容（写 `location_kinds`） | app 内容（写 `app_ids`） |
 | --- | --- | --- |
-| 人物怎么开始 | 停在地点时，按 `title`（系列按 `series.title`）精确点名 | 只需要点开 app 名，具体放哪一条由引擎按规则挑 |
+| 人物怎么开始 | 停在地点时，按 `title`（系列按 `series.title`）精确点名 | 点开 app 名并可选填写 `detail` 意图（随便浏览写 `null`）；命中钉住推送直通播放，其余由 `Recall-K` 与 `content_filter` 实时筛选 |
 | 系列与进度规则 | 点名总是从集号最小的集开始；用 `conclude_activity` 结束即算做完一轮，下次重头起；想留着进度要用暂停（需剩余不少于 `3` 分钟）；`repeatable: false` 做完一轮后即从地点清单隐藏 | 会记住每一条和每一集的播放进度，按全集求当前待播代表集 `target_episode` 并核验其前提；`repeatable: false` 的单元全集读完一轮后移出候选 |
-| 放完后怎么接 | 只有同系列内未耗尽且满足推进约束的下一集；没有跨条目自动连播 | 放完一条按同集号接下一集（须未读完且满足该集前提），否则挑另一未耗尽且 `target_episode` 满足前提与 `pushable` 的单元 |
+| 放完后怎么接 | 只有同系列内未耗尽且满足前提约束的下一集（`next_episode`）；没有跨条目自动连播 | 目的性单条或钉住推送（`autoplay_enabled = false`）放完即停；休闲浏览（`autoplay_enabled = true`）顺序消费已审短队列 `approved_queue`（零模型调用），队列播完即停、绝不盲抽新内容 |
 | 专属扩展字段 | 可写 `consumes_state` 与 `completion_effects` | 可写 `prerequisite`（支持 `city_ids`、`location_kinds`、`opens`） |
 
 ```json
@@ -288,24 +288,26 @@ flowchart TD
 {"content_id":"parcel-pickup","duration_seconds":180,"exertion":"idle","location_kinds":["parcel_station"],"pushable":false,"relaxation_relief":"none","social_relief":"none","summary":"报出取件码核对包裹并取走。","summary_source":{"kind":"synthetic","notice":"数据集作者编写","url":null},"title":"驿站取件"}
 ```
 
-#### 手机自动连播与 `pushable` 的黄金法则
+#### 按需内容过滤、已审短队列与 `pushable` 的使用法则
 
-打开内容 app 后，引擎会一条接一条自动播放，期间不会让人物停下来重新点名，直到人物在决策点（如推送、外卖到、身体体感变化、定时重估等）主动结束使用，或者没有满足条件的下一条才停下：
+WorldMock 现已废除盲抽与无限盲连播，改由**确定性粗召回（`Recall-K`）+ 隔离轻量过滤模型（`content_filter`）+ `Reroll` + 主线程 `Fact Guard`** 在推送与主动打开的瞬间按需筛选：
 
 ```mermaid
 flowchart LR
-    Open["人物打开内容 app"] --> Play["放完当前条目"]
-    Play --> NextEp{"同系列有集号更大且未读完、此刻满足前提的下一集吗"}
-    NextEp -->|"是"| PlayNext["接下一集：不看 pushable，须满足下集自身前提与未耗尽"]
-    NextEp -->|"否"| FindOther["挑同 app 里未耗尽且待播代表集此刻满足前提、pushable 为 true 的另一单元"]
-    FindOther -->|"找得到"| Play
-    FindOther -->|"找不到"| Done["本次 app 使用自动完成"]
+    Trigger["到期 app_push 或 主动打开内容 app（带可选 detail）"] --> Pinned{"是 interact 且 detail 为 null 且命中钉住推送?"}
+    Pinned -->|"是"| Direct["零模型调用直通播放该推送，autoplay_enabled = false，播完即停"]
+    Pinned -->|"否"| Recall["确定性粗召回 1 至 4 批（每批至多 12 条）：app_push 仅扫 pushable true；interact 不限 pushable 且做词面提升"]
+    Recall --> Filter["ContentFilterRunner 按日期时刻、通道语义、画像与近期记忆过滤并 Reroll"]
+    Filter --> Guard["主线程 Fact Guard 二次核验闭集 ID"]
+    Guard --> PushOut["app_push：落单条推送，或全空静默不推"]
+    Guard --> SingleOut["interact(single)：autoplay_enabled = false，放完一条即停等收尾"]
+    Guard --> BrowseOut["interact(browse)：selected_ids 含 1 至 5 条（首条即刻播放，其余 0 至 4 条写 approved_queue，零模型调用顺播至队列耗尽）"]
 ```
 
-因此，**`pushable` 绝不能随便全写 `true`**：
+因此，目录保持 `format_version = 9` 零改动，不必为海量内容库人工补标复杂规则，但 **`pushable` 仍应按语义如实标注**：
 
-- 刷视频、看新闻、听播客、看图文动态这类消费型内容，写 `pushable: true`，让它既能整点推送也能连播。
-- **考勤打卡、打电话、私人聊天、查收邮件、查天气这类功能性交互，必须写 `pushable: false`**——否则人物“看一条视频看完后自动拨通一通电话”，或“刷着微博自动滑进一段工作打卡”，时间线就会直接失真。
+- 刷视频、看新闻、听播客、看图文动态这类平台会主动推送的消费型内容，写 `pushable: true`，让它进入整点 `app_push` 的粗召回候选池。
+- **考勤打卡、删动态、查日历、查车票、打电话、私人聊天这类用户主动操作或功能性交互，写 `pushable: false`**——这样它们不会占用 `app_push` 粗召回名额；人物带着 `detail` 意图主动打开 app 时，`interact` 粗召回不限制 `pushable`，照常通过词面提升精准召回并返回单条（`autoplay_enabled = false`），做完即停、绝不乱连播。即便历史语料里把主动操作误标成了 `pushable: true`，`content_filter` 也会在 `app_push` 通道中将其识别并 Reroll 拦截。
 
 ### 串联常见生活场景与动态回调
 
@@ -440,7 +442,7 @@ uv run python -m tools.analysis.memory_categories --package <包目录> [--agent
 
 | 输出字段 | 含义 |
 | --- | --- |
-| `workplace_kind` | 人设 `work_schedule.workplace` 对应的地点 `kind`；没有工作安排时为 `null` |
+| `workplace_kind` | 人设 `[sociology.work_schedule].workplace` 对应的地点 `kind`；没有工作安排时为 `null` |
 | `rows` | 逐行列出全部内容行（`row: "content"`）和 app 行（`row: "app"`），附名称、`location_kinds` 与 `app_ids` |
 | `category` | 该行最终推导出的记忆类别（`饮食`、`工作`、`生活`） |
 | `rule` | 命中的推导编号；JSON 输出为 `0` 表示目录行显式写了 `memory_category` 覆盖，其余非零编号的详细定义见[人物设计](../design/06-agent.md#agent-记忆的类别) |
@@ -474,7 +476,7 @@ flowchart LR
     {"path": "travel-method.jsonl", "sha256": "ef3ed0fd547b63c2a668f04a513dd8c4c734266384aca3063413e05e49ce397c", "size_bytes": 415}
   ],
   "format_version": 9,
-  "rules_version": 11
+  "rules_version": 12
 }
 ```
 
@@ -496,7 +498,7 @@ worldmock validate --environment D:/datasets/my-world
 
 | 报错或警告码 | 说明哪里出了问题 | 怎么改 |
 | --- | --- | --- |
-| `RULES_VERSION_MISMATCH` | 清单的 `rules_version` 不是 `11` | 把 `manifest.json` 的 `rules_version` 改成 `11`（`format_version` 写 `9`），按当前格式修正目录并刷新清单 |
+| `RULES_VERSION_MISMATCH` | 清单的 `rules_version` 不是 `12` | 把 `manifest.json` 的 `rules_version` 改成 `12`（`format_version` 写 `9`），按当前格式修正目录并刷新清单 |
 | `ENVIRONMENT_STALE_FILE` | 环境根目录（如残留旧式 `persona.toml`）、`personas/` 子目录或 `catalog/` 里出现了约定以外的文件、目录或链接 | 删除详情路径里指出的多余文件、`persona.toml` 或非 `.toml` 杂项 |
 | `ENVIRONMENT_FILE_UNLISTED` | `manifest.json` 漏记了必需文件，或目录里多放了可选文件却没进清单 | 运行 `refresh_manifest_identity` 重新写入清单文件表 |
 | `ENVIRONMENT_IDENTITY_MISMATCH` | 实际文件字节大小或 SHA-256 与清单不一致，或存在符号链接 | 确认没有链接后重新运行 `refresh_manifest_identity` |
@@ -506,7 +508,7 @@ worldmock validate --environment D:/datasets/my-world
 | `ENVIRONMENT_ID_DUPLICATE` | 身份、显示名、出行方式名、或同 `location_kind` 下地点内容单元名重复 | 按详情给的两行行号改掉重复的身份或名字（同名店补上不同的 `branch_label`） |
 | `ENVIRONMENT_REF_UNKNOWN` | 引用了未登记的 `app_id`、`location_id`、`goods_id`（含 `gain_on_goods`）、`travel_method_id`（含边 `travel_method_ids`）、`state`（含 `sleep_consumes_state` 与边 `consumes_state`）或人设地点显示名 | 核对目标对象是否在对应文件登记并拼写完全一致 |
 | `HOME_LOCATION_REQUIRED` / `HOME_NOT_SLEEPABLE` | 没有标记 `is_home: true` 的地点，或某位人物 `personas/*.toml` 的住处没标 `sleepable: true` | 给对应住处的地点同时加上 `"is_home": true` 与 `"sleepable": true` |
-| `PARCEL_STATION_REQUIRED` | 存在非即时的 app 侧商品（`app_ids` 非空且 `instant: false`）但某位人物住处所属城市内没有驿站，或任一已声明 `accepts_parcels: true` 的驿站类型没有绑定任何地点内容 | 在每位人物 `home_location` 所属城市声明至少一个 `"accepts_parcels": true` 地点，并为所有已声明驿站的 `kind` 写至少一条地点内容 |
+| `PARCEL_STATION_REQUIRED` | 存在非即时的 app 侧商品（`app_ids` 非空且 `instant: false`）但某位人物住处所属城市内没有驿站，或任一已声明 `accepts_parcels: true` 的驿站类型没有绑定任何地点内容 | 在每位人物 `[sociology].home_location` 所属城市声明至少一个 `"accepts_parcels": true` 地点，并为所有已声明驿站的 `kind` 写至少一条地点内容 |
 | `APP_ROLE_BINDING_INVALID` / `APP_UNBOUND` | 内容 app 或个人助手 app 写了 `actions` 或 `travel_method_ids`，地点、商品、内容、状态提醒引用了功能 app 或个人助手 app，回调 `footprint_chain.steps[].app_pool` 引用了个人助手 app，或功能/内容 app 没有任何绑定来源 | 划清功能 app、内容 app 与个人助手 app 的边界：删掉内容 app 和个人助手 app 上的功能字段，移除任何容器或回调对个人助手 app 的引用，并确保每个功能/内容 app 至少有一条有效绑定（个人助手 app 无需静态绑定） |
 | `APP_NAME_COLLIDES_LOCATION` | 某个 app 的 `name` 与某个地点的显示名重名 | 修改 app 或地点的显示名使其区分开 |
 | `GOODS_BINDING_MISSING` / `GOODS_BINDING_SIDE_EXCLUSIVE` / `GOODS_BINDING_DANGLING` | 商品容器缺失、同时绑定地点与 app，或 `store_kinds` 指向不存在的地点类型 | 只保留 `store_kinds` 或 `app_ids` 其中一侧非空，并确保类型有实际地点 |
@@ -515,7 +517,7 @@ worldmock validate --environment D:/datasets/my-world
 | `CALLBACK_STATE_UNREGISTERED` / `CALLBACK_FOOTPRINT_EMPTY` / `CALLBACK_NOTIFY_MISMATCH` | 回调引用了未登记状态、足迹链步骤或 app 池为空，或 `notify` 与效果类型不配对 | 状态行放前部先声明，足迹池非空升序，并让 `StateReminder` 配 `state_delta`、`VisibleHint` 配 `footprint_chain` |
 | `MAP_DISTANCE_CONTRADICTED` / `MAP_ROUTE_TOO_LONG` / `MAP_DISCONNECTED` | 某条直达边长于绕行总长、同城自由图或跨城受限边在雪天单程超过一天，或跨城声明边未将全部城市连成连通全图 | 缩短矛盾边长或调整绕行边、缩小同城过长距离、为跨城边配齐高速方式，并在 `map.jsonl` 补齐跨城连通边 |
 | `WEATHER_COVERAGE_INVALID` / `WEATHER_TEMPERATURE_CONFLICT` | 非空 `weather.jsonl` 未覆盖全部城市、存在日期断档、未包含运行活跃日前后各扩一天，或降雪日 `min_temp_c > 2.0 ℃` | 补齐全城同一连续区间且覆盖扩窗日期的气象记录，并修正物理矛盾的雪天低温，或整表删去改走合成模式 |
-| `CONTENT_EMPTY_WITH_MEDIA_TASTES`（警告） | 没有任何内容 app 绑定内容，但某份 `personas/*.toml` 写了媒体口味或带“看、刷、听”的习惯 | 警告不阻断运行；按需要为媒体 app 补内容，或精简对应人设媒体习惯 |
+| `CONTENT_EMPTY_WITH_MEDIA_TASTES`（警告） | 没有任何内容 app 绑定内容，但某份 `personas/*.toml` 在 `[psychology.preferences].apps` 写了常用应用或在 `[psychology.adaptations].coping` 写了带“看、刷、听”等媒体动词的表述（不读 `preferences.content`） | 警告不阻断运行；按需要为媒体 app 补内容，或精简对应人设的 `apps` 与 `coping` 描述 |
 | `LOCATION_NAME_SUSPICIOUS`（警告） | 地点显示名包含经纬度或 `sim-01` 类标识符 | 警告不阻断运行；改成自然的真实地名以防人物对话生硬 |
 
 <a name="resources-固定规则怎样落到手机时间线"></a>
@@ -527,10 +529,10 @@ worldmock validate --environment D:/datasets/my-world
 | --- | --- | --- |
 | 外卖报价计入天气总延长的一半，实际送达计入全部延长，最早在付款时送达 | 商铺到公司的路程为 4.2 公里时，晴天中午 12:00 下单预计 12:24 到。大雨时下单预计 12:27 到，按时付款则在 12:30 送达。可在 `map.jsonl` 中声明实际距离 | [交换引擎](../design/02-exchange-engine.md)「收货与费用」、[模拟引擎](../design/04-simulation-engine.md)「购买、付款与收货」 |
 | 「订单已发货」通知在付款之后、送达之前发出，时刻取付款到送达这段时间的十分之一处 | 只针对外卖与快递；到店与即时电子商品（`instant: true`）没有发货与送达通知。付款后 `22` 分钟送达的一单，付款后 `2` 分 `12` 秒就显示已发货 | [模拟引擎](../design/04-simulation-engine.md)「购买、付款与收货」的通知表 |
-| 人物购买时可以在 `prefer` 里写想用的 app。当前所在城市营业、卖这件商品的店里有登记了这个 app 的，就在这些店里选一家、经它下单，可以因此换到更远的同城店；没有时照原规则在当前城市选店，下单 app 按店铺和当地日期抽取。只在 app 里卖的线上商品（快递与即时电子商品），`prefer` 在商品登记的 app 之内就用它，否则按商品和当地日期抽取 | 人设里写「用美团外卖点午餐」时，要让本城卖午餐的店在 `app_ids` 里登记美团外卖，否则订单会落到这家店登记的别的 app 上；票务与酒店房晚标 `instant: true` 后在任意城市下单均可付款即收货。习惯里 app 名的写法见[编写 personas/*.toml](personas.md)「关系、习惯与口味」 | [模拟引擎](../design/04-simulation-engine.md)「购买、付款与收货」；[配置](../design/08-configuration.md)「唯一种子与随机键」 |
+| 人物购买时可以在 `prefer` 里写想用的 app。当前所在城市营业、卖这件商品的店里有登记了这个 app 的，就在这些店里选一家、经它下单，可以因此换到更远的同城店；没有时照原规则在当前城市选店，下单 app 按店铺和当地日期抽取。只在 app 里卖的线上商品（快递与即时电子商品），`prefer` 在商品登记的 app 之内就用它，否则按商品和当地日期抽取 | 人设里写「用美团外卖点午餐」时，要让本城卖午餐的店在 `app_ids` 里登记美团外卖，否则订单会落到这家店登记的别的 app 上；票务与酒店房晚标 `instant: true` 后在任意城市下单均可付款即收货。人设里 app 名的写法见[编写 personas/*.toml](personas.md)「偏好、关系与口味」 | [模拟引擎](../design/04-simulation-engine.md)「购买、付款与收货」；[配置](../design/08-configuration.md)「唯一种子与随机键」 |
 | 人停在卖这件商品的地点时一律到店购买，不看 `prefer`；这个地点已打烊时这次购买被拒，不会改成外卖 | 这时手机上没有下单 app，至多最后 `10` 到 `20` 秒是支付 app；抽到直付时一个 app 都没有 | [模拟引擎](../design/04-simulation-engine.md)「购买、付款与收货」 |
 | 出发时没有别的 app 在用、也没有正在下的单或咨询中的个人助手，导航就从出发那一秒起在前台，不会晚于出发才打开；路上用别的 app、线上购买或调用 `ask_assistant` 咨询个人助手时让出，那项活动停下后有一半机会回到前台。带着正在用的 app、正在下的单或正在咨询的个人助手出发时（与出发同一次回复里开始的也算），导航要等它停下才可能出现。到达那一秒导航关闭 | 「出门五分钟后才打开导航」这类行为数据集安排不出来。出行方式没有绑定任何导航 app 时，这一趟没有导航记录 | [模拟引擎](../design/04-simulation-engine.md)「出行、内容与搜索」 |
-| 没有登记任何内容的内容 app 不能单独打开，只在下单和通过 `search_world` 搜索时出现；`role: "assistant"` 的个人助手 app 没有预置内容，只在人物调用 `ask_assistant` 咨询时打开 | 纯下单 app 在手机上只有下单的那几分钟和搜索的 `3` 到 `7` 分钟（`180` 至 `420` 秒）；个人助手 app 每次咨询按真实执行区间产生 `1` 到 `4` 分钟（`60` 至 `240` 秒）的 `app_use` 前台记录，并按应用跨唤醒与跨零点保留最近 `12` 轮对话历史。人设里的写法见[编写 personas/*.toml](personas.md)「关系、习惯与口味」 | [资源引擎](../design/03-resource-engine.md)「app、内容与候选呈现」；[模拟引擎](../design/04-simulation-engine.md#simulation-engine-个人助手) |
-| 用内容 app 时放完一条自动接下一条：接同系列下一集须未耗尽且满足该集前提；接另一部系列或独立内容只在未耗尽且待播代表集满足前提、`pushable` 为 `true` 的单元里挑；一次使用到人物结束它、或没有可接的内容才停 | 时间线上一次使用是一整段，里面一条接一条，每条照自己的时长；一个 app 里没看过的可推送内容越多，一段越长。打卡、电话、聊天、邮件、天气这类内容写成 `pushable` 为 `true`，就可能被接在同一个 app 的别的内容后面 | [模拟引擎](../design/04-simulation-engine.md)「出行、内容与搜索」 |
+| 没有登记任何内容的内容 app 不能单独打开，只在下单和通过 `search_world` 搜索时出现；`role: "assistant"` 的个人助手 app 没有预置内容，只在人物调用 `ask_assistant` 咨询时打开 | 纯下单 app 在手机上只有下单的那几分钟和搜索的 `3` 到 `7` 分钟（`180` 至 `420` 秒）；个人助手 app 每次咨询按真实执行区间产生 `1` 到 `4` 分钟（`60` 至 `240` 秒）的 `app_use` 前台记录，并按应用跨唤醒与跨零点保留最近 `12` 轮对话历史。人设里的写法见[编写 personas/*.toml](personas.md)「偏好、关系与口味」 | [资源引擎](../design/03-resource-engine.md)「app、内容与候选呈现」；[模拟引擎](../design/04-simulation-engine.md#simulation-engine-个人助手) |
+| 用内容 app 时由按需内容过滤决定首条与顺播队列：命中未结推送且 `detail` 为 `null` 时零调用直通播放单条；带 `detail` 意图打开时返回匹配单条（`mode = "single"`，`autoplay_enabled = false`，`approved_queue = ()`），播完即停；随便浏览（`detail` 为 `null`）时可返回单条 `single`（不顺播）或 `browse`（`selected_ids` 含 `1` 至 `5` 条，首条即刻播放、其余 `0` 至 `4` 条写入 `approved_queue` 且 `autoplay_enabled = true`），播完队列或被人物结束即停，播放中途零额外模型调用 | 时间线上目的性打开是一条即停的短操作，休闲浏览按单条或已审短队列顺播（每条照自己时长，不再无限连播未到期内容）；打卡、删动态、查日历等功能性交互标为 `pushable: false` 即可避免占用到期推送名额 | [模拟引擎](../design/04-simulation-engine.md)「出行、内容与搜索」 |
 | 用 `app_ids` 绑定的内容，`title` 要写成这个 app 里会出现的一条内容的标题。引擎不检查标题 | 时间线上这一行写成 app 名加书名号里的标题，例如「使用哔哩哔哩《散步装备准备》」。标题写成一个动作，读的人会以为人物在做这件事；推送的标题和简介同理 | [记录引擎](../design/05-recording-engine.md)「显示写法与检查工具」 |
 | 食品和零食在收到的那一刻吃掉，饮料和商品在收到的那一刻用掉，没有库存 | 「买明天的食材」不能靠库存表达：食材写成食品或零食，一送到就被当成一顿吃掉。想让人物在家吃一顿不花钱的饭，用上文写了 `completion_effects.food` 的地点内容；想让做饭要先买食材，用上文的 `consumes_state`，食材的类别写 `goods` | [交换引擎](../design/02-exchange-engine.md)「收货与费用」 |

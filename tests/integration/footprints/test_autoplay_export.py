@@ -25,7 +25,10 @@ def test_app_use_running_at_the_cutoff_exports_its_played_count(engine_factory, 
     照抄 08:30 进度事件的快照，状态进行中，只有条数 4、没有放过列表。收尾、跑到截止后再导出并认证：这项活动的行带
     完整的放过列表（第一至第四集，按放的次序），没有条数。"""
     engine = engine_factory(five_episode_environment(tmp_path / "five"))
-    _, opened = act(engine, "watch", use_app("哔哩哔哩"))
+    _, opened = act(
+        engine, "watch", use_app("哔哩哔哩"),
+        filter_selector=lambda _p: ("browse", [f"c-drama-{n}" for n in range(1, 6)], "顺播五集"),
+    )
     assert opened.status == "in_progress", opened.error_code
     report_at = int(datetime(2026, 1, 5, 8, 30, tzinfo=ZONE).timestamp())
     while not (engine.context.state.current_time == report_at and engine.scheduling_state().ready_agent_ids):

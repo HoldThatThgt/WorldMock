@@ -10,13 +10,13 @@ from typing import Any
 from pydantic import ValidationError
 
 from worldmock.configuration.inputs.models import resolve_assistant_profile_id
-from worldmock.configuration.persona.persona_card import persona_card
-from worldmock.configuration.persona.persona_text import render_card
+from worldmock.configuration.persona.role import compile_persona_role
 from worldmock.configuration.persona.work_schedule import duty, tomorrow
 from worldmock.exchange_engine.definitions.constants import WEATHER_LABELS
 from worldmock.exchange_engine.definitions.types import GOODS_CATEGORY_LABELS
 from worldmock.foundation.errors import ProtocolError
 from worldmock.foundation.randomness import random_stream
+from worldmock.foundation.time.calendar import clock_window_hours
 from worldmock.foundation.time.readable import duration_phrase, iso_time, local_date, money_phrase
 from worldmock.recording_engine.events.models import EventDraft
 from worldmock.resource_engine.catalog.travel_methods import travel_method
@@ -261,7 +261,7 @@ def build_assistant_task(
         new_chat=bool(activity.data["new_chat"]),
         turn_budget=turn_budget,
         prior_turns=_prior_turn_rows(context, state.agents[activity.agent_id], app_id, bool(activity.data["new_chat"])),
-        persona_summary=render_card(persona_card(context.persona_by_id[activity.agent_id])),
+        persona_role=compile_persona_role(context.persona_by_id[activity.agent_id]),
         environment_snapshot=_environment_snapshot(context, activity.agent_id, anchor_id, in_transit),
         todo_snapshot=_todo_snapshot(context, activity),
         open_apps=tuple(catalog.apps[aid].name for aid in order_app_ids(catalog)),
@@ -308,7 +308,11 @@ def _environment_snapshot(
     agent = state.agents[agent_id]
     persona = context.persona_by_id[agent_id]
     places = place_names(catalog)
-    windows = felt.MealWindows(lunch=persona.lunch_window, dinner=persona.dinner_window)
+    schedule = persona.sociology.work_schedule
+    windows = felt.MealWindows(
+        lunch=clock_window_hours(persona.physiology.lunch_window),
+        dinner=clock_window_hours(persona.physiology.dinner_window),
+    )
     levels = projection.body_projection(
         agent, projection.hour_of_day(state.current_time, tz), context.bodies[agent_id], windows,
     )["levels"]
@@ -319,8 +323,8 @@ def _environment_snapshot(
         "weather": WEATHER_LABELS[current_weather(catalog, state, city_id)],
         "temperature_c": current_temperature_c(catalog, state, city_id),
         "position": _position_snapshot(state, catalog, agent_id, anchor_id, in_transit),
-        "duty": None if persona.work_schedule is None else duty(persona.work_schedule, state.current_time, tz, places),
-        "tomorrow": tomorrow(persona.work_schedule, state.current_time, tz, places),
+        "duty": None if schedule is None else duty(schedule, state.current_time, tz, places),
+        "tomorrow": tomorrow(schedule, state.current_time, tz, places),
         "body": {key: levels[key] for key in _BODY_KEYS},
         "balance": money_phrase(state.accounts[agent.balance_account_id]),
     }

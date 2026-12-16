@@ -15,23 +15,25 @@ from worldmock.configuration.persona.work_schedule import (
     shift_on,
     tomorrow,
 )
+from worldmock.foundation.time.calendar import ISO_WEEKDAYS
 
 #: 上海时区（算例与样例环境的运行配置时区）。
 _ZONE = "Asia/Shanghai"
-#: 09:00–18:00、12:00–13:00 休息的班次（自当地零点起的分钟）。
-_SHIFT = {"starts": 540, "ends": 1080, "breaks": [[720, 780]]}
+#: 09:00–18:00、12:00–13:00 休息的班次（HH:MM 钟点字符串）。
+_SHIFT = {"starts": "09:00", "ends": "18:00", "breaks": [["12:00", "13:00"]]}
 
 
 def schedule():
     return WorkSchedule.model_validate({"workplace": "公司", "weekly": {
-        "0": {"starts": 540, "ends": 1080, "breaks": [[720, 780]]}},
-        "exceptions": {"2026-01-05": [], "2026-01-06": {"starts": 540, "ends": 1080, "breaks": [[720, 780]]}}})
+        "mon": _SHIFT},
+        "exceptions": {"2026-01-05": [], "2026-01-06": _SHIFT}})
 
 
 def test_dates_override_weekly_shift_and_absent_declaration_has_no_duty():
     declared = schedule()
     assert shift_on(declared, date(2026, 1, 5)) is None
-    assert shift_on(declared, date(2026, 1, 6)).starts == 540
+    assert shift_on(declared, date(2026, 1, 6)).start_minutes == 540
+    assert shift_on(declared, date(2026, 1, 6)).starts == "09:00"
     assert day_arrangement(declared, date(2026, 1, 5), {}) == {
         "day": "休息日", "hours": None, "place": None, "breaks": [], "note": "平常星期一上班，今天按工作安排休息"}
     assert day_arrangement(None, date(2026, 1, 5), {}) is None
@@ -52,8 +54,8 @@ def test_shift_and_break_intervals_are_half_open(hour, minute, status):
 
 def _note_schedule():
     """说明判定用的工作安排：每周只声明星期一、星期三；例外覆盖六种情形。"""
-    return WorkSchedule.model_validate({"workplace": "公司", "weekly": {"0": _SHIFT, "2": _SHIFT}, "exceptions": {
-        "2026-01-05": [], "2026-01-06": _SHIFT, "2026-01-07": {"starts": 600, "ends": 1020, "breaks": []},
+    return WorkSchedule.model_validate({"workplace": "公司", "weekly": {"mon": _SHIFT, "wed": _SHIFT}, "exceptions": {
+        "2026-01-05": [], "2026-01-06": _SHIFT, "2026-01-07": {"starts": "10:00", "ends": "17:00", "breaks": []},
         "2026-01-08": [], "2026-01-11": _SHIFT, "2026-01-14": _SHIFT}})
 
 
@@ -85,7 +87,7 @@ def test_arrangement_keys_end_with_the_note_and_duty_appends_status():
 
 def _holiday_schedule():
     """国庆算例的工作安排：工作地点「公司」，星期一到星期五上班；10 月 1 日（星期四）休息，10 月 10 日（星期六）上班。"""
-    return WorkSchedule.model_validate({"workplace": "公司", "weekly": {str(day): _SHIFT for day in range(5)},
+    return WorkSchedule.model_validate({"workplace": "公司", "weekly": {day: _SHIFT for day in ISO_WEEKDAYS[:5]},
                                         "exceptions": {"2026-10-01": [], "2026-10-10": _SHIFT}})
 
 
@@ -150,7 +152,7 @@ def test_no_work_schedule_has_no_current_or_future_duty_edges():
     from types import SimpleNamespace
     from worldmock.simulation_engine.scheduling.clock.duty_edges import duty_edges, edges_at, edge_times_after
 
-    inputs = SimpleNamespace(persona_by_id={1: SimpleNamespace(work_schedule=None)},
+    inputs = SimpleNamespace(persona_by_id={1: SimpleNamespace(sociology=SimpleNamespace(work_schedule=None))},
                            config=SimpleNamespace(timezone=_ZONE))
     now = int(datetime(2026, 1, 5, 9, tzinfo=ZoneInfo(_ZONE)).timestamp())
     assert list(duty_edges(inputs, 1, now)) == []

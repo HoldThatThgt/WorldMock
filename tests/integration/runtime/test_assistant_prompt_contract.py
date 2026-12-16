@@ -101,12 +101,18 @@ async def test_hidden_mode_preserves_zero_intrusion_across_prompt_tools_identity
     assert len(rules) == 23
     assert ASSISTANT_SYSTEM_RULE not in rules
     assert ASSISTANT_TOOL not in sys_msg["content"]
-    assert life_prompt_sha256(False) == "7cac0b2a0136ec761a63738abe24352aac540f5fd4246358cd8d441d778864ec"
+    import hashlib
 
-    # 模型身份只含 action 与 search 两个阶段指纹，不含 assistant。
+    assert life_prompt_sha256(False) == "d17284d9bc34cc98eb3eff03332bad9e1ca7292513bcdd69d462937c44148233"
+    assert hashlib.sha256(sys_msg["content"].encode("utf-8")).hexdigest() == (
+        "8134d675faf5d794d2fe1df6896f413df351eda340bae9a08ba77ef820d6e6b6"
+    )
+    assert life_prompt_sha256(False) != life_prompt_sha256(True)
+
+    # 模型身份含 action、search 与 content_filter 三个阶段指纹，不含 assistant。
     mi = model_identity(frozen.config, frozen.model_metadata)
-    assert set(mi.prompt_sha256s) == {"action", "search"}
-    assert set(mi.tool_schema_sha256s) == {"action", "search"}
+    assert set(mi.prompt_sha256s) == {"action", "search", "content_filter"}
+    assert set(mi.tool_schema_sha256s) == {"action", "search", "content_filter"}
     assert mi.prompt_sha256s["action"] == life_prompt_sha256(False)
     assert mi.tool_schema_sha256s["action"] == life_tool_schema_sha256(False)
 
@@ -142,7 +148,7 @@ async def test_hidden_mode_preserves_zero_intrusion_across_prompt_tools_identity
             ]
             await decide(engine, f"hidden-step-{engine.context.state.current_time}", steps)
         else:
-            engine.advance(int(state.next_event_at.timestamp()) - engine.context.state.current_time, state.next_event_at)
+            advance_next(engine, settle_midnight=False)
     [digest_in] = memory_digest.pending_inputs(engine.context, engine.observations, 1, "day")
     assert digest_in.has_assistant is False
     digest_cli = StubMemoryDigestClient()
@@ -174,8 +180,8 @@ def test_enabled_mode_model_identity_and_three_tier_assistant_routing(tmp_path: 
     assert loaded.catalog.assistant_app_ids == ("chatgpt", "claude")
 
     mi = model_identity(loaded.config, loaded.model_metadata)
-    assert set(mi.prompt_sha256s) == {"action", "search", "assistant"}
-    assert set(mi.tool_schema_sha256s) == {"action", "search", "assistant"}
+    assert set(mi.prompt_sha256s) == {"action", "search", "content_filter", "assistant"}
+    assert set(mi.tool_schema_sha256s) == {"action", "search", "content_filter", "assistant"}
     assert mi.prompt_sha256s["action"] == life_prompt_sha256(True) != life_prompt_sha256(False)
     assert mi.tool_schema_sha256s["action"] == life_tool_schema_sha256(True) != life_tool_schema_sha256(False)
     assert mi.prompt_sha256s["assistant"] == assistant_prompt_sha256()
@@ -470,8 +476,7 @@ async def test_enabled_mode_callable_index_subsession_resume_progress_carryover_
                 ))
             engine.commit_barrier(outs_mid)
         else:
-            st = engine.scheduling_state()
-            engine.advance(int(st.next_event_at.timestamp()) - engine.context.state.current_time, st.next_event_at)
+            advance_next(engine, settle_midnight=False)
 
     [d_in_1] = memory_digest.pending_inputs(engine.context, engine.observations, 1, "day")
     assert d_in_1.has_assistant is True

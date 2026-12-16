@@ -108,12 +108,12 @@ def _declared(tmp_path, cafe_m, noodle_m):
 
 def _at_store(persona, config):
     """人物从四季便利开始。"""
-    persona["initial_location"] = "四季便利"
+    persona["initial_state"]["location"] = "四季便利"
 
 
 def _at_office(persona, config):
     """人物从公司开始：一心面馆 1,617 米、三杯咖啡 2,000 米。"""
-    persona["initial_location"] = "公司"
+    persona["initial_state"]["location"] = "公司"
 
 
 def _attentive(persona, config):
@@ -142,8 +142,9 @@ def _validate_side(arguments: dict):
 
 
 @pytest.mark.parametrize("arguments,why", [
-    ({"action": "purchase", "target": ["柠檬茶"]}, "This required field was omitted: prefer."),
-    ({"action": "interact", "target": ["哔哩哔哩"], "prefer": "饿了么"}, "prefer must be null when action is interact"),
+    ({"action": "purchase", "target": ["柠檬茶"], "detail": None}, "This required field was omitted: prefer."),
+    ({"action": "interact", "target": ["哔哩哔哩"], "detail": None, "prefer": "饿了么"},
+     "prefer must be null when action is interact"),
 ])
 def test_host_and_environment_refuse_the_same_prefer_shapes(engine_factory, arguments, why):
     """缺 prefer 与打开 app 带 prefer：宿主报 ARGUMENTS_INVALID，绕过宿主直接登记得 ACTION_REQUEST_INVALID；
@@ -166,7 +167,7 @@ def test_host_and_environment_refuse_the_same_prefer_shapes(engine_factory, argu
 @pytest.mark.parametrize("prefer", ["饿了么", "美团外卖", "随便写的名字"])
 def test_any_non_blank_prefer_the_host_lets_through_is_accepted(engine_factory, prefer):
     """宿主放行的任何非空 prefer，认得出认不出，环境都受理。"""
-    arguments = {"action": "purchase", "target": ["柠檬茶"], "prefer": prefer}
+    arguments = {"action": "purchase", "target": ["柠檬茶"], "detail": None, "prefer": prefer}
     assert _validate_side(arguments) is None
     _bought(engine_factory(), "tea", "柠檬茶", prefer=prefer)
 
@@ -183,7 +184,7 @@ def test_prefer_that_names_no_order_app_is_silently_ignored(engine_factory, writ
     assert not {"items", "resolved", "notes"} & set(result.data)
     assert [row for row in events(engine, "action_result") if row.data["status"] == "rejected"] == []
     record = _side_record(engine, "after")
-    assert record["arguments"] == {"action": "purchase", "target": ["柠檬茶"], "prefer": written}
+    assert record["arguments"] == {"action": "purchase", "target": ["柠檬茶"], "detail": None, "prefer": written}
     assert [row["channel"] for row in record["result"]["details"]["purchases"]] == ["饿了么"]
     assert not {"items", "resolved", "notes"} & set(record["result"]["details"])
 
@@ -386,8 +387,8 @@ def test_balance_is_checked_against_the_preferred_routes(engine_factory):
     """人在公司、余额 47 元买牛肉面和柠檬茶：不写意向一份运费 45 元受理；写饿了么多出一份运费共 50 元，
     整组以余额不足拒绝，不为余额放弃意向，一件也不买。"""
     def poor(persona, config):
-        persona["initial_location"] = "公司"
-        persona["initial_balance_fen"] = 4700
+        persona["initial_state"]["location"] = "公司"
+        persona["initial_state"]["balance_fen"] = 4700
 
     _bought(engine_factory(mutate=poor), "plain", "牛肉面", "柠檬茶")
     engine = engine_factory(mutate=poor)
@@ -514,7 +515,7 @@ def test_copied_candidate_is_accepted_as_written(engine_factory):
     assert item["error_code"] == "ACTION_NOT_OFFERED"
     [candidate] = item["candidates"]
     assert candidate["tool"] == SIDE_TOOL
-    assert candidate["arguments"] == {"action": "interact", "target": ["哔哩哔哩"], "prefer": None}
+    assert candidate["arguments"] == {"action": "interact", "target": ["哔哩哔哩"], "detail": None, "prefer": None}
     _, started = act(engine, "copied", StartSideActivityRequest.model_validate(candidate["arguments"]))
     assert started.status == "in_progress", started.error_code
     activity = engine.context.state.activities[started.activity_id]

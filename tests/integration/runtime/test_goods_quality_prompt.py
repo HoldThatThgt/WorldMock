@@ -18,7 +18,7 @@ from tests.life.environment_runtime import events, until_ended
 
 
 def _at_store(persona, config):
-    persona["initial_location"] = "四季便利"
+    persona["initial_state"]["location"] = "四季便利"
 
 
 async def _receipt_request(create, sample, quality):

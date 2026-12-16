@@ -28,8 +28,7 @@ from pydantic import ValidationError, WithJsonSchema
 
 from worldmock.agents.prompt.prompt_capacity import CONTEXT_THRESHOLD, model_context_length, request_token_count
 from worldmock.configuration.inputs.models import ModelMetadata, effective_max_tokens
-from worldmock.configuration.persona.persona_card import persona_card
-from worldmock.configuration.persona.persona_text import render_card
+from worldmock.configuration.persona.role import compile_persona_role
 from worldmock.foundation.errors import ProtocolError
 from worldmock.foundation.model_feedback import correction_message, schema_feedback, tool_arguments
 from worldmock.foundation.time.readable import local_date
@@ -269,12 +268,12 @@ def _day_entries(scope: _Scope, day: str) -> tuple[TodayEntry, ...]:
 
 
 def _day_inputs(scope: _Scope, period: DigestPeriod) -> DigestInputs | None:
-    """@brief 日回顾的输入：人物卡片与三类各行（D 的全部条目按类切分、三类之间连续编号）；那天没有条目时为 None。"""
+    """@brief 日回顾的输入：统一静态人设层与三类各行（D 的全部条目按类切分、三类之间连续编号）；那天没有条目时为 None。"""
     entries = _day_entries(scope, period.period)
     if not entries:
         return None
     rows = _day_rows(entries)
-    payload = {"人物卡片": render_card(persona_card(scope.layer.persona)),
+    payload = {"人设层": compile_persona_role(scope.layer.persona),
                **{name: [row.payload for row in rows[key]] for key, name in _CATEGORY_NAMES.items()}}
     return DigestInputs(period, payload, MappingProxyType(rows), bool(scope.layer.catalog.assistant_app_ids))
 
@@ -309,7 +308,7 @@ def _year_periods(scope: _Scope) -> list[DigestPeriod]:
 def _summary_inputs(scope: _Scope, period: DigestPeriod) -> DigestInputs | None:
     """@brief 月、年回顾的输入：那个月每条已登记的日回顾（年回顾为那一年每条已登记的月回顾）按期次先后，三类之间连续
     编号，各类另附这一期的次数统计（只让模型知道哪些事常有，正文不照抄、也不检查）；三类都没有行时为 None（「不需要」）。
-    行为空的类不给次数统计，也不给人物卡片与期次键。"""
+    行为空的类不给次数统计，也不给人设层与期次键。"""
     lower, key_name, block, prefix = _SUMMARIES[period.tier]
     layer = scope.layer
     events = sorted((key[1], event) for key, event in registered_digests(layer.engine.store, layer.agent_id).items()
@@ -400,6 +399,7 @@ def check_attempt(inputs: DigestInputs, raw: dict[str, Any],
     try:
         request = _parse(raw)
     except MemoryDigestOutputError as error:
+        _LOGGER.error("Memory digest output failed response-level checks: %s", error)
         return kept, error
     problems: list[str] = []
     for key in MEMORY_DIGEST_KEYS:
@@ -431,7 +431,9 @@ def _parse(raw: dict[str, Any]) -> MemoryDigestRequest:
     try:
         return MemoryDigestRequest.model_validate_json(arguments)
     except ValidationError as error:
-        raise MemoryDigestOutputError(schema_feedback(error, "arguments")) from error
+        feedback = schema_feedback(error, "arguments")
+        _LOGGER.error("Memory digest arguments failed schema validation: %s", feedback)
+        raise MemoryDigestOutputError(feedback) from error
 
 
 def _guards(inputs: DigestInputs, key: str, paragraph: DigestParagraph) -> list[str]:

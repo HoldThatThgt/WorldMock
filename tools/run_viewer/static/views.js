@@ -8,6 +8,7 @@ const CALL_CLASS_LABELS = Object.freeze({
   truncation_retry: '截断重试',
   search_session: '搜索子会话',
   assistant_session: '个人助手子会话',
+  content_filter: '内容过滤重抽',
   consolidation: '记忆巩固',
   reflection: '反思',
   plan_day: '今日计划',

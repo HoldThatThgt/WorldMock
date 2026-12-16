@@ -552,7 +552,7 @@ def test_decision_rhythm_counts_silent_boundaries_and_wake_reasons():
     report = build_quality_report(events, [], _manifest(), sample_display_names())
     rhythm = report["decision_rhythm"]
 
-    assert report["schema_version"] == 13
+    assert report["schema_version"] == 14
     assert "decision_budget_exhausted_events" not in rhythm
     assert rhythm["body_settlement_events"] == 4
     assert rhythm["boundaries_with_decision_field"] == 3
@@ -579,7 +579,7 @@ def test_report_sections_are_the_documented_grouping_without_a_language_count():
     assert documented[plan:plan + 3] == ["day_plan_metrics", "errand_metrics", "conclusion_memories"]
     assert list(report)[3:] == documented
     assert set(report) == {"schema_version", "run_id", "source_group_id", *documented}
-    assert report["schema_version"] == 13
+    assert report["schema_version"] == 14
     assert (report["errand_metrics"], report["conclusion_memories"]) == (None, None)
     assert [key for key in report if any(word in key for word in ("language", "english", "chinese"))] == []
 
@@ -991,13 +991,13 @@ def _class_request(name):
     if name in tools:
         request["tools"] = [{"function": {"name": tools[name]}}]
     data = {"call_id": name, "request": request}
-    if name in {"search_session", "assistant_session", "plan_day", "memory_digest"}:
+    if name in {"search_session", "assistant_session", "content_filter", "plan_day", "memory_digest"}:
         data["purpose"] = name
     return data
 
 
 def test_memory_digest_requests_form_their_own_call_class():
-    """purpose 为 memory_digest / search_session / assistant_session 的请求各归对应一类，不看工具名；报告结构号是 13。"""
+    """purpose 为 memory_digest / search_session / assistant_session / content_filter 的请求各归对应一类；报告结构号是 14。"""
     for tools in ([{"function": {"name": "submit_memory_digest"}}], [{"function": {"name": "start_main_activity"}}],
                   [{"function": {"name": "submit_reflection"}}], []):
         data = {"call_id": "digest", "purpose": "memory_digest",
@@ -1007,14 +1007,45 @@ def test_memory_digest_requests_form_their_own_call_class():
     assert _call_class({**_class_request("plan_day"), "purpose": "plan_day"}) == "plan_day"
     assert _call_class({**_class_request("search_session"), "purpose": "search_session"}) == "search_session"
     assert _call_class({**_class_request("assistant_session"), "purpose": "assistant_session"}) == "assistant_session"
-    assert CALL_CLASSES[-1] == "memory_digest" and {"search_session", "assistant_session"} <= set(CALL_CLASSES)
-    assert len(CALL_CLASSES) == 9
+    assert _call_class({**_class_request("content_filter"), "purpose": "content_filter"}) == "content_filter"
+    assert CALL_CLASSES[-1] == "memory_digest"
+    assert {"search_session", "assistant_session", "content_filter"} <= set(CALL_CLASSES)
+    assert len(CALL_CLASSES) == 10
     events = [_event(1, "model_request", data=_class_request("memory_digest")),
               _event(2, "model_response", data=_tool_response("memory_digest", _usage()))]
     report = build_quality_report(events, [], _manifest(), sample_display_names())
-    assert report["schema_version"] == 13
+    assert report["schema_version"] == 14
     [row] = [row for row in report["model_usage"]["by_call_class"] if row["call_class"] == "memory_digest"]
     assert row["request_events"] == row["provider_responses"] == 1
+
+
+def test_quality_classifies_content_filter_calls():
+    """@brief content_filter 目的调用归入 CALL_CLASSES 的 content_filter 类并计入 quality v14 用量与费用。"""
+    assert CALL_CLASSES.index("content_filter") == CALL_CLASSES.index("assistant_session") + 1
+    req = {
+        "call_id": "push-1:content-filter:b0:attempt:1",
+        "purpose": "content_filter",
+        "request": {
+            "messages": [{"role": "system", "content": "filter"}, {"role": "user", "content": "{}"}],
+            "tools": [{"function": {"name": "submit_content_filter"}}],
+            "extra_body": {"thinking": {"type": "disabled"}},
+        },
+    }
+    assert _call_class(req) == "content_filter"
+    resp = _tool_response("push-1:content-filter:b0:attempt:1", _usage())
+    resp["purpose"] = "content_filter"
+    events = [
+        _event(1, "model_request", agent_id=1, wakeup_id=None, data=req),
+        _event(2, "model_response", agent_id=1, wakeup_id=None, data=resp),
+        _event(3, "run_ended", occurred_at=200),
+    ]
+    report = build_quality_report(events, [], _manifest(end=200), sample_display_names())
+    assert report["schema_version"] == 14
+    rows = {row["call_class"]: row for row in report["model_usage"]["by_call_class"]}
+    assert rows["content_filter"]["request_events"] == 1
+    assert rows["content_filter"]["provider_responses"] == 1
+    assert rows["content_filter"]["known_estimated_cost_usd"] is not None
+    assert rows["fresh_decision_turn"]["request_events"] == 0
 
 
 def test_model_usage_lists_every_call_class_from_the_recorded_request_shape():

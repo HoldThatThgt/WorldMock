@@ -45,14 +45,14 @@ flowchart TB
     D --> O["模型训练数据与规则引擎测试数据"]
 ```
 
-图中的引擎表示职责边界。WorldMock 自有的并发唤醒与时钟屏障内核由运行宿主 `RunHost` 承担：它调度离散事件时钟推进、到期搜索子会话、到期个人助手子会话、同刻就绪人物并发沙盒及共同检查点；
-`LifeAgent` 与通用 `AgentLoop` 承载数字人在个人内存沙盒 `AgentSandbox` 内的多回合推理，世界搜索与个人助手咨询请求则分别挂起并在到期时刻交由隔离上下文的 `LLM Search Session` 与多源只读的个人助手子会话（`AssistantSessionRunner`）执行。
-`LifeEngine` 是模拟引擎的唯一同步门面：源码中只有 `RunHost` 导入 `LifeEngine` 并经 `prepare_barrier`、`commit_barrier`、`due_searches`、`complete_searches`、`due_assistants`、`complete_assistants`、`advance` 与 `checkpoint` 等同步接口编排世界；人物模块只通过抽象协议 `SandboxHandle`、`AssistantContextHandle` 与 `state/` 边界数据传输对象交互，绝不反向导入模拟引擎或运行宿主。
+图中的引擎表示职责边界。WorldMock 自有的并发唤醒与时钟屏障内核由运行宿主 `RunHost` 承担：它调度离散事件时钟推进、到期搜索子会话、到期个人助手子会话、同刻就绪人物并发沙盒、按需内容过滤屏障（`ContentFilterRunner`）及共同检查点；
+`LifeAgent` 与通用 `AgentLoop` 承载数字人在个人内存沙盒 `AgentSandbox` 内的多回合推理，世界搜索与个人助手咨询请求则分别挂起并在到期时刻交由隔离上下文的 `LLM Search Session` 与多源只读的个人助手子会话（`AssistantSessionRunner`）执行；主动打开非钉住推送的内容 app 与到期 `app_push` 则在屏障提交与推进前交由隔离无状态轻量运行器 `ContentFilterRunner` 执行 `Recall-K` 批次过滤与重抽。
+`LifeEngine` 是模拟引擎的唯一同步门面：源码中只有 `RunHost` 导入 `LifeEngine` 并经 `prepare_barrier`、`prepare_interact_filters`、`prepare_push_filters`、`stage_content_filters`、`commit_barrier`、`due_searches`、`complete_searches`、`due_assistants`、`complete_assistants`、`advance` 与 `checkpoint` 等同步接口编排世界；人物模块只通过抽象协议 `SandboxHandle`、`AssistantContextHandle` 与 `state/` 边界数据传输对象交互，绝不反向导入模拟引擎或运行宿主。
 源码按 `resource_engine`、`exchange_engine`、`simulation_engine`、`recording_engine` 四个引擎组织，
 引擎内部按登记、计算、活动、调度、沙盒屏障和记录等职责分子目录。
-跨模块共用的状态、请求、个人助手会话历史、挂起恢复载荷与纯字段判定在 `state` 中维护，通用模型、文件和序列化函数在 `foundation` 中维护。
-人物提示与主观记忆、多人物与多维模型档案路由配置、运行装配分别独立；目录调整与职责切分保持规则一致性。
-认证导出包含跟随当前版本的 `quality.json`（结构版本 `13`），统计字段与严格重算要求按当前合同校验。
+跨模块共用的状态、请求、个人助手会话历史、内容过滤任务与结果、挂起恢复载荷与纯字段判定在 `state` 中维护，通用模型、文件和序列化函数在 `foundation` 中维护。
+人物提示与主观记忆、多人物三维本体与多维模型档案路由配置、运行装配分别独立；目录调整与职责切分保持规则一致性。
+认证导出包含跟随当前版本的 `quality.json`（结构版本 `14`），统计字段与严格重算要求按当前合同校验。
 独立候选比较、真人参照、盲评和 `evaluate` 命令退役；保留的独立行为分析在 `tools/analysis` 中运行。
 导出认证实际依赖的约束、事务和质量统计仍由记录引擎提供，工具复用它们，不复制实现。
 
@@ -61,10 +61,10 @@ flowchart TB
 
 | 负责方 | 负责什么 | 向协作方交付什么 |
 | --- | --- | --- |
-| [数字人](06-agent.md) | 画像、七层提示组装、通用 `AgentLoop`、隔离上下文搜索子会话、多源只读个人助手子会话（`AssistantSessionRunner`）与收尾记忆 | 向沙盒提交工具调用与行动请求，退出或挂起后产出 `SandboxOutcome`、`SearchSessionOutcome` 与 `AssistantSessionOutcome` 决策和记忆证据 |
+| [数字人](06-agent.md) | 统一静态 `Role` 装配、七层提示组装、通用 `AgentLoop`、隔离上下文搜索子会话、多源只读个人助手子会话（`AssistantSessionRunner`）、按需内容过滤运行器（`ContentFilterRunner`）与收尾记忆 | 向沙盒提交工具调用与行动请求，退出或挂起后产出 `SandboxOutcome`、`SearchSessionOutcome`、`AssistantSessionOutcome` 与 `ContentFilterOutcome` 决策、过滤和记忆证据 |
 | [资源引擎](03-resource-engine.md) | 资源与对象定义、动作与内容绑定、版本与来源、查询与提供 | 返回指定版本的定义、属性、匹配条目、内容片段与素材引用 |
 | [交换引擎](02-exchange-engine.md) | 维护与查询交换规则，校验条件，计算投入产出，校验资源分录 | 返回条件判定、资源变化明细、履约条件或拒绝原因 |
-| [模拟引擎](04-simulation-engine.md) | 初始化、离散时钟调度、沙盒受理、个人助手会话历史维护、搜索与个人助手 `Fact Guard` 投影、`BarrierMerger` 冲突核验与单事务提交及恢复编排 | `AgentWakeupInput`、沙盒内观察差量、`SearchCatalogView`、`AssistantContextView`、实际事件、世界状态和共同快照 |
+| [模拟引擎](04-simulation-engine.md) | 初始化、离散时钟调度、沙盒受理、个人助手会话历史维护、内容过滤 `Recall-K` 粗召回与暂存、搜索/个人助手/内容过滤 `Fact Guard` 核验与投影、`BarrierMerger` 冲突核验与单事务提交及恢复编排 | `AgentWakeupInput`、沙盒内观察差量、`SearchCatalogView`、`AssistantContextView`、`ContentFilterTaskSpec`、实际事件、世界状态和共同快照 |
 | [记录引擎](05-recording-engine.md) | 保存与关联足迹、素材和状态，校验记录一致性，保存检查点，构建分支存储，认证导出、质量报告与诊断 | 返回保存确认、已核验的恢复材料、认证导出和客观统计 |
 | LabelKit-DataSet 数据加工 | 证据窗口、离线经历回顾与假设推演、LabelKit 加工、样本校验与发布 | 交付可追溯的训练数据与规则测试数据 |
 | [行为评估](07-evaluation.md) | 依据已记录事实计算行为与工作统计 | 带来源与缺失说明的统计 |
@@ -123,7 +123,8 @@ flowchart LR
 同一人物在同一本地日内沿用连续**日会话**（`DaySessionState`）：当日首次唤醒初始化 `[system, init_user]`，后续唤醒以及搜索或个人助手恢复将 `boundary_delta_payload` 或 `resume_result_payload` 作为配对 `role: "tool"` 差量消息追加到原消息前缀之后，全天除 `messages[1]` 外严禁插入第二条 `role: "user"` 消息，跨轮维持 `tools`（由冻结目录是否存在个人助手 app 决定单次运行恒定 `11` 个或 `12` 个原生工具）与 `thinking` 恒定不变，并在达到 `compact_trigger_tokens` 水位时执行确定性**日内 Compaction**、跨越本地午夜 `00:00` 时执行**跨日重置**（置 `day_session = None`，同时保留跨日的个人助手会话历史 `assistant_threads`）。
 `工具层` 通过**顶层门禁**（`工具层.gate`）统一宣告槽位、睡眠、在途与待收尾全局约束，行级只评估目标固有条件并精简为**核心常驻工具层**（移除商品轮转窗口）。
 只读查询（`search_memory`、`recall_task_summary` 与零耗时按需目标检索 `lookup_targets`）以及零耗时世界控制工具、业务规则拒绝均在沙盒内存即时结算，随状态差量 `layer_changes` 直接写回当前 `messages` 的 `tool` 消息；发起 `search_world` 或 `ask_assistant` 时保存无栈挂起载荷 `SuspendedLoopState`（按 `kind` 区分 `"search"` 与 `"assistant"`）；持续开始动作、开始组或 `continue_activity`（取代已废除的纯文本空闲退出）受理后退出循环，由 `BarrierMerger` 按 `agent_id` 升序核验冲突并原子提交 `WorldState.agents[id].day_session` 与事件草稿。
-模型的叙述只作为主观文字保存，不能代替实际进度、支付或收货；搜索子会话与个人助手子会话均受 `Fact Guard` 严格约束，禁止虚构商品或地点标识及内部十六进制串。
+模型的叙述只作为主观文字保存，不能代替实际进度、支付或收货；搜索子会话、个人助手子会话与按需内容过滤运行器（`ContentFilterRunner`）均受 `Fact Guard` 严格约束，禁止虚构商品、地点或越界内容标识及内部十六进制串。
+对主动打开非钉住推送的内容 app 与到期 `app_push`，运行宿主在 `commit_barrier` 或 `advance` 之前经 `prepare_interact_filters` / `prepare_push_filters`、`ContentFilterRunner` 并发过滤与 `stage_content_filters` 完成暂存，再由主线程二次核验并单事务落盘。
 
 请求和受理规则见[模拟引擎](04-simulation-engine.md)，
 提示、通用循环、搜索子会话与个人助手子会话见[人物](06-agent.md)，时钟屏障与并发调度见[运行装配与决策循环](10-runtime.md)。
@@ -131,7 +132,7 @@ flowchart LR
 <a name="architecture-事件驱动的时间推进"></a>
 ### 事件驱动的时间推进
 
-共享时钟不按固定步长走，直接推进到下一个真实边界，例如活动的计划结束、搜索到期边界、个人助手到期边界、身体体感分级变化、商品送达、提醒、班次起止、整点推送、进度播报和重估间隔。每个边界都结算并提交；只有命中唤醒原因的边界才请对应人物唤醒决策，结算边界和唤醒机会分别判断。在地点做的系列一集做完自动接下一集，一次 app 使用放完一条自动接下一条，都不增加唤醒；在地点做的非系列内容或系列最后一集做完、一次 app 使用没有可接的内容时活动结束，接哪一条见[模拟引擎](04-simulation-engine.md)「出行、内容与搜索」。`search_world` 搜索活动与 `ask_assistant` 个人助手活动在计划结束时刻分别自动执行 `LLM Search Session` 或 `AssistantSessionRunner`，完成 `Fact Guard` 投影与副槽位释放，无需人物手动收尾即恢复人物唤醒。长时间活动的固定唤醒机会是进度播报：这个机会一提出，不论人物用哪个工具、请求被受理还是被拒绝，当时到期的播报锚点都移到当前秒。睡眠只在自己的计划结束时结束，提醒、推送、送达和班次起止都不叫醒睡着的人。唤醒原因有哪些、各属哪一类、能否叫醒睡着的人，只写在[模拟引擎](04-simulation-engine.md#simulation-engine-唤醒-日计划与个人事务)的唤醒表里，本节不重复名称和个数。
+共享时钟不按固定步长走，直接推进到下一个真实边界，例如活动的计划结束、搜索到期边界、个人助手到期边界、身体体感分级变化、商品送达、提醒、班次起止、整点推送、进度播报和重估间隔。每个边界都结算并提交；只有命中唤醒原因的边界才请对应人物唤醒决策，结算边界和唤醒机会分别判断。在地点做的系列一集做完自动接下一集，休闲浏览开启顺播（`autoplay_enabled = true`）的内容 app 活动放完一条自动消费已审短队列 `approved_queue` 中的下一条，都不增加唤醒也不触发额外模型调用；在地点做的非系列内容或系列最后一集做完、目的性单条或钉住推送（`autoplay_enabled = false`）放完当前条，或 `approved_queue` 耗尽时活动进入待收尾状态，规则见[模拟引擎](04-simulation-engine.md)「出行、内容与搜索」。`search_world` 搜索活动与 `ask_assistant` 个人助手活动在计划结束时刻分别自动执行 `LLM Search Session` 或 `AssistantSessionRunner`，完成 `Fact Guard` 投影与副槽位释放，无需人物手动收尾即恢复人物唤醒。长时间活动的固定唤醒机会是进度播报：这个机会一提出，不论人物用哪个工具、请求被受理还是被拒绝，当时到期的播报锚点都移到当前秒。睡眠只在自己的计划结束时结束，提醒、推送、送达和班次起止都不叫醒睡着的人。唤醒原因有哪些、各属哪一类、能否叫醒睡着的人，只写在[模拟引擎](04-simulation-engine.md#simulation-engine-唤醒-日计划与个人事务)的唤醒表里，本节不重复名称和个数。
 
 <a name="architecture-检查点-恢复与反事实分支"></a>
 ### 检查点、恢复与反事实分支
@@ -145,7 +146,7 @@ flowchart LR
     R --> F["记录引擎保存新分支的实际足迹"]
 ```
 
-检查点包含共同边界上的世界状态（含个人助手会话历史 `AgentState.assistant_threads`、无栈挂起载荷 `AgentState.suspended_loop` 与日会话状态 `AgentState.day_session`，结构版本 `WORLD_SCHEMA_VERSION = 21`）、全体数字人工作区及恢复所需材料。
+检查点包含共同边界上的世界状态（含个人助手会话历史 `AgentState.assistant_threads`、无栈挂起载荷 `AgentState.suspended_loop`、日会话状态 `AgentState.day_session` 与内容活动已审队列 `ActivityState.approved_queue` / `autoplay_enabled`，结构版本 `WORLD_SCHEMA_VERSION = 22`）、全体数字人工作区及恢复所需材料。
 记录引擎负责核验和提供这些材料，模拟引擎负责恢复外部运行实例、施加已声明的干预（反事实干预会清空全员 `suspended_loop` 与 `day_session`，保留检查点前已提交的 `assistant_threads`）并继续执行。
 假设文本和实际重新模拟得到的结果分别标明来源，新分支结果不改写原分支经历。
 完整规则见[记录引擎](05-recording-engine.md)与[模拟引擎](04-simulation-engine.md)。
@@ -168,16 +169,16 @@ flowchart LR
 ## 现有代码与职责的对应关系
 
 下表对应实际源码包的职责分工。共用的状态、请求、结果、挂起恢复 DTO 与纯字段判定在 `state` 下按世界、决策边界、交互、规划和模型数据分组；基础模型、时间与序列化在 `foundation` 中维护；多人物输入解析、模型档案路由注册表（`ModelRegistry`）与模型客户端（`ModelClient`）在 `configuration` 中维护。
-`LifeEngine` 保留 `create`、`open`、`prepare_barrier`、`open_sandbox`、`commit_barrier`、`due_searches`、`complete_searches`、`due_assistants`、`complete_assistants`、`advance`、`scheduling_state`、`checkpoint` 等同步门面接口；内部属性收口为 `context`、`observations`、`actions`、`barriers`、`clock`、`counterfactual`；启动身份核验在运行装配边界执行。
+`LifeEngine` 保留 `create`、`open`、`prepare_barrier`、`open_sandbox`、`prepare_interact_filters`、`prepare_push_filters`、`stage_content_filters`、`commit_barrier`、`due_searches`、`complete_searches`、`due_assistants`、`complete_assistants`、`advance`、`scheduling_state`、`checkpoint` 等同步门面接口；内部属性收口为 `context`、`observations`、`actions`、`barriers`、`clock`、`counterfactual`；启动身份核验在运行装配边界执行。
 
 | 职责包 | 现有承载位置 | 详细设计 |
 | --- | --- | --- |
-| 数字人 | [LifeAgent](../../src/worldmock/agents/life_agent.py)、[通用循环与协议](../../src/worldmock/agents/protocol)（`agent_loop.py`、`engine_handle.py` 含 `SandboxHandle` 与 `AssistantContextHandle`）、`agents/search/` 搜索子会话、`agents/assistant/` 个人助手子会话、`agents/prompt/` 七层提示与日内 Compaction（`prompt_capacity.py`）、[人物工作区与记忆存储](../../src/worldmock/agents/memory) | [人物](06-agent.md) |
-| 配置与模型 | `configuration/inputs/`（`personas/*.toml` 与 `config.toml`）、[人物画像](../../src/worldmock/configuration/persona)、[模型客户端与元数据](../../src/worldmock/configuration/model)（含 `ModelRegistry`） | [配置](08-configuration.md) |
-| 共享状态与基础 | `state/`（含 `state/decisions/day_session.py`、`state/decisions/assistant_thread.py`、`state/decisions/barrier.py`、`state/interaction/search_requests.py` 与 `state/interaction/assistant_requests.py`）、`foundation/` | [状态与序列化](09-io-formats.md) |
-| 资源引擎 | [目录登记、加载与图查询](../../src/worldmock/resource_engine)及只读反向索引；内容选择与进度由模拟引擎负责 | [资源引擎](03-resource-engine.md) |
+| 数字人 | [LifeAgent](../../src/worldmock/agents/life_agent.py)、[通用循环与协议](../../src/worldmock/agents/protocol)（`agent_loop.py`、`engine_handle.py` 含 `SandboxHandle` 与 `AssistantContextHandle`）、`agents/search/` 搜索子会话、`agents/assistant/` 个人助手子会话、`agents/content_filter/` 按需内容过滤与重抽运行器、`agents/prompt/` 七层提示与日内 Compaction（`prompt_capacity.py`）、[人物工作区与记忆存储](../../src/worldmock/agents/memory) | [人物](06-agent.md) |
+| 配置与模型 | `configuration/inputs/`（`personas/*.toml` 与 `config.toml`）、[人物画像](../../src/worldmock/configuration/persona)（`role.py` 统一静态 `Role` 编译与 `800` 汉字预算校验、`work_schedule.py`）、[模型客户端与元数据](../../src/worldmock/configuration/model)（含 `ModelRegistry`） | [配置](08-configuration.md) |
+| 共享状态与基础 | `state/`（含 `state/decisions/day_session.py`、`state/decisions/assistant_thread.py`、`state/decisions/barrier.py`、`state/decisions/content_filter.py`、`state/interaction/search_requests.py`、`state/interaction/assistant_requests.py` 与 `state/interaction/content_filter_requests.py`）、`foundation/` | [状态与序列化](09-io-formats.md) |
+| 资源引擎 | [目录登记、加载与图查询](../../src/worldmock/resource_engine)及只读反向索引；内容粗召回与进度由模拟引擎负责 | [资源引擎](03-resource-engine.md) |
 | 交换引擎 | [固定类型、常数与算子](../../src/worldmock/exchange_engine)、[具体动作声明](../../src/worldmock/exchange_engine/conditions/activity_rules.py)、[资源分录计算与校验](../../src/worldmock/exchange_engine/ledger)及生活模型中的条件、费用和报酬规则 | [交换引擎](02-exchange-engine.md) |
-| 模拟引擎 | [模拟职责](../../src/worldmock/simulation_engine)、[LifeEngine](../../src/worldmock/simulation_engine/engine.py)、[沙盒与屏障提交](../../src/worldmock/simulation_engine/decisions)（`sandbox.py`、`merger.py`）、[观察与核心常驻工具层](../../src/worldmock/simulation_engine/observation)（含 `observation/layers/assistant_projection.py`）、`activities/search/` 搜索投影、`activities/assistant/` 个人助手活动与多源只读上下文视图、[日、月、年回顾](../../src/worldmock/simulation_engine/evidence/memory_digest.py) | [模拟引擎](04-simulation-engine.md) |
+| 模拟引擎 | [模拟职责](../../src/worldmock/simulation_engine)、[LifeEngine](../../src/worldmock/simulation_engine/engine.py)、[沙盒与屏障提交](../../src/worldmock/simulation_engine/decisions)（`sandbox.py`、`merger.py`）、[观察与核心常驻工具层](../../src/worldmock/simulation_engine/observation)（含 `observation/layers/assistant_projection.py`）、`activities/content/content_filter_recall.py` 确定性 `Recall-K` 粗召回、`activities/search/` 搜索投影、`activities/assistant/` 个人助手活动与多源只读上下文视图、[日、月、年回顾](../../src/worldmock/simulation_engine/evidence/memory_digest.py) | [模拟引擎](04-simulation-engine.md) |
 | 运行装配 | [运行宿主与零点任务](../../src/worldmock/runtime)（[运行宿主](../../src/worldmock/runtime/lifecycle/run_host.py)、[零点任务](../../src/worldmock/runtime/lifecycle/midnight.py)） | [运行装配与决策循环](10-runtime.md) |
 | 记录引擎 | [足迹存储](../../src/worldmock/recording_engine)、[素材存储](../../src/worldmock/recording_engine/storage/assets.py)、[导出模块](../../src/worldmock/recording_engine/export/export.py) | [记录引擎](05-recording-engine.md) |
 | 行为分析 | [分析工具](../../tools/analysis) | [行为评估](07-evaluation.md) |
@@ -239,10 +240,10 @@ flowchart LR
 | 设计决定 | 原因 |
 | --- | --- |
 | 复用 litellm、Pydantic、JSON Schema 与 SQLite | 使用现有的模型调用、校验、结构与事务能力；时钟屏障与唤醒调度由 WorldMock 自己的运行宿主承担，WorldMock 集中实现生活规则 |
-| 模型负责选择与语义检索，环境负责事实 | 主观计划、叙述、搜索子会话与个人助手子会话均不能直接更改余额、身体、价格、活动进度或完成状态（`Fact Guard`） |
+| 模型负责选择与语义检索，环境负责事实 | 主观计划、叙述、搜索子会话、个人助手子会话与按需内容过滤运行器均不能直接更改余额、身体、价格、活动进度或完成状态，且全部受 `Fact Guard` 闭集与真实实体核验约束 |
 | 全局确定性时钟屏障与并发沙盒有序提交 | 多人物在同一共享时钟下经 `asyncio.gather` 并发运行只读输入与私有沙盒，`BarrierMerger` 按 `agent_id` 升序单事务合入，事件序号与随机流完全可复现 |
-| 只提供实际可见与职责匹配的上下文 | 主循环观察与记忆可追溯到明确的世界版本和事件；`LLM Search Session` 与人物隐私记忆和余额隔离，`AssistantSessionRunner` 仅通过只读脱敏视图调阅本人记忆、客观足迹与实时目录 |
-| 结构化事件与原始素材分离保存 | 支持查询和对账，同时按阶段用途分别留存主循环、`search_session` 与 `assistant_session` 的模型请求和响应原貌 |
+| 只提供实际可见与职责匹配的上下文 | 主循环观察与记忆可追溯到明确的世界版本和事件；`LLM Search Session` 与人物隐私记忆和余额隔离，`AssistantSessionRunner` 仅通过只读脱敏视图调阅本人记忆、客观足迹与实时目录，`ContentFilterRunner` 仅接收单批 `O(1)` 紧凑候选、精简画像、近期记忆摘要与可选 `world_context`（数字人不可见），不污染主 `日会话` 前缀缓存 |
+| 结构化事件与原始素材分离保存 | 支持查询和对账，同时按阶段用途分别留存主循环、`search_session`、`assistant_session` 与 `content_filter` 的模型请求和响应原貌 |
 | 从共同检查点建立新分支 | 恢复保存父子关系、个人助手会话历史 `assistant_threads`、无栈挂起恢复状态 `suspended_loop` 与日会话状态 `day_session`；反事实分支清空全员 `suspended_loop` 与 `day_session`，保留检查点前已提交的 `assistant_threads` 与原运行事实 |
 | 日会话连续前缀与双触发上下文控制 | 同日唤醒复用 `[system, init_user, assistant, tool, ...]` 恒定前缀并通过配对 `role: "tool"` 交付 `layer_changes`（禁止第二条 `user`），配合 `工具层.gate` 解耦、`lookup_targets` 按需检索、`continue_activity` 显式续行以及水位 Compaction 与午夜重置控制上下文成本 |
 | 现行设计按模块维护 | 规则只有一个归属，历史开发记录不参与当前行为判定 |
@@ -283,7 +284,7 @@ python -m pytest tests
 | 证明 | 做什么 | 证明不了什么 |
 | --- | --- | --- |
 | 掩码完整日比较 `scripts/compare_complete_days.py` | 在基与头两个检出里各录活动日与回调日两份完整日：每一侧用自己根目录引导出来的虚拟环境录制，子进程只从这一侧的 `src` 与根目录导入，两侧依赖锁可以不同；比较行为签名：与绑定代码身份的签名相同，只把运行清单与导出清单的 `code_sha256`、`git_commit`、`git_dirty` 换成占位、检查点里的 `manifest_sha256` 按屏蔽后的清单重算、质量报告里以代码摘要为键的那一项改用占位键 | 引擎被直接驱动，不经 LifeAgent：看不见动态提示渲染，系统文本、层结构和工具定义只经清单里的两个指纹看到；只有一天、人工环境，没有模型证据和重启 |
-| 录音应答运行 `scripts/recorded_response_run.py` | 用一次真实运行自己录下的模型应答，在 127.0.0.1 上重跑新代码：每次请求的模型可见字段（含主决策循环、`search_session` 与 `assistant_session` 子会话请求）必须与录音逐值相等，任何偏差以 HTTP 400 拒绝并写偏差报告；在录音的检查点位置重现重启；各段沿用来源的运行身份，因为动作随机流以带运行身份的动作身份为键（[配置](08-configuration.md)「唯一种子与随机键」）；子进程用运行工具的解释器，只从被测检出的 `src` 与根目录导入，同一份工具可重放任一检出，重放基线时用基线工作树自己的解释器运行它 | 只覆盖有录音的提示谱系与操作系统；录音没走过的路径（传输失败、停驻、整次截止）不被检验；工具定义的键序只在两次重放之间比较 |
+| 录音应答运行 `scripts/recorded_response_run.py` | 用一次真实运行自己录下的模型应答，在 127.0.0.1 上重跑新代码：每次请求的模型可见字段（含主决策循环、`search_session`、`assistant_session` 与 `content_filter` 请求）必须与录音逐值相等，任何偏差以 HTTP 400 拒绝并写偏差报告；在录音的检查点位置重现重启；各段沿用来源的运行身份，因为动作随机流以带运行身份的动作身份为键（[配置](08-configuration.md)「唯一种子与随机键」）；子进程用运行工具的解释器，只从被测检出的 `src` 与根目录导入，同一份工具可重放任一检出，重放基线时用基线工作树自己的解释器运行它 | 只覆盖有录音的提示谱系与操作系统；录音没走过的路径（传输失败、停驻、整次截止）不被检验；工具定义的键序只在两次重放之间比较 |
 | 运行比对 `scripts/compare_runs.py` | 按[记录引擎](05-recording-engine.md)「运行比对」的字段分类比较两次运行的事件、清单、重启点与日终世界、检查点和每个导出工件 | 比的是存下的值，键序看不见 |
 
 掩码完整日比较在本地运行，不进 CI：声明不改变人物经历的变更不带规则比较，结论须为「相等」；改了记录形式的变更带声明的重建规则运行，结论为「在规则下相等」；报告附在 PR 里。

@@ -8,6 +8,7 @@ from typing import Any
 
 from worldmock.agents.prompt.tool_groups import compact
 from worldmock.exchange_engine.conditions.activity_rules import ACTIVITY_ACTIONS
+from worldmock.foundation.time.calendar import clock_window_hours
 from worldmock.foundation.time.readable import local_date
 from worldmock.recording_engine.projections.activities.experiences import recent_verified_experiences
 from worldmock.recording_engine.storage.observation_parts import split_observation
@@ -210,7 +211,10 @@ class ObservationBuilder:
         """@brief 观察和决策参照都用对应人物的四体感投影。"""
         state = self.context.state if state is None else state
         persona = self.context.persona_by_id[agent.agent_id]
-        windows = felt.MealWindows(lunch=persona.lunch_window, dinner=persona.dinner_window)
+        windows = felt.MealWindows(
+            lunch=clock_window_hours(persona.physiology.lunch_window),
+            dinner=clock_window_hours(persona.physiology.dinner_window),
+        )
         hour = projection.hour_of_day(state.current_time, self.context.config.timezone)
         return projection.body_projection(agent, hour, self.context.bodies[agent.agent_id], windows)
 
@@ -266,7 +270,7 @@ def _environment_changes(before: Mapping[str, Any], after: Mapping[str, Any]) ->
 def _memory_changes(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
     """@brief 计算记忆层子键差量：今天优先输出严格前缀追加或同日尾部覆写。"""
     delta: dict[str, Any] = {}
-    for key in ("可查", "近三天"):
+    for key in ("可查", "既往事实", "近三天"):
         if key in after and before.get(key) != after[key]:
             delta[key] = deepcopy(after[key])
     if "今天" in after and before.get("今天") != after["今天"]:

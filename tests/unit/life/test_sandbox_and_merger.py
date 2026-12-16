@@ -8,7 +8,14 @@ import pytest
 import tomlkit
 
 from tests.data_paths import ENVIRONMENT_ROOT
-from tests.life.conftest import action_identity, advance_until_ready, do_at, search_world, stage_day_plan
+from tests.life.conftest import (
+    action_identity,
+    advance_next,
+    advance_until_ready,
+    do_at,
+    search_world,
+    stage_day_plan,
+)
 from tests.life.environment_runtime import events
 from worldmock.agents.life_agent import life_tool_schema_sha256
 from worldmock.foundation.errors import IntegrityError, PreconditionError, ProtocolError
@@ -58,7 +65,7 @@ def _two_agent_env_dir(tmp_path):
     doc = tomlkit.parse(first_path.read_text(encoding="utf-8"))
     doc["agent_id"] = 2
     doc["name"] = "顾言"
-    doc["initial_location"] = doc["home_location"]
+    doc["initial_state"]["location"] = doc["sociology"]["home_location"]
     (root / "personas" / "persona_2.toml").write_text(tomlkit.dumps(doc), encoding="utf-8", newline="\n")
     return root
 
@@ -311,13 +318,11 @@ def test_continue_activity_accepts_without_mutating_slots_and_midnight_clears_da
     assert s1.dispatch_world_tool("start_main_activity", do_at("家", "测试休息"), action_identity("m1", 1, 1)).accepted
     engine.commit_barrier([s1.finish_wakeup(None, _day_session_stub(w1))])
     # 推进到下一次清醒/播报边界，测试 continue_activity 受理
-    state = engine.scheduling_state()
-    engine.advance(int((state.next_event_at - state.current_time).total_seconds()), state.next_event_at)
+    advance_next(engine)
     while not engine.scheduling_state().ready_agent_ids:
         if engine.midnight_rhythm_pending:
             break
-        state = engine.scheduling_state()
-        engine.advance(int((state.next_event_at - state.current_time).total_seconds()), state.next_event_at)
+        advance_next(engine)
     if engine.scheduling_state().ready_agent_ids:
         [w2] = engine.prepare_barrier((1,))
         s2 = engine.open_sandbox(w2)
@@ -327,6 +332,8 @@ def test_continue_activity_accepts_without_mutating_slots_and_midnight_clears_da
         engine.commit_barrier([s2.finish_wakeup(None, _day_session_stub(w2))])
     assert engine.context.state.agents[1].day_session is not None
     # 推进跨过本地午夜并执行 decide_midnight_rhythm，验证 day_session 置为 None
+    from tests.life.conftest import stage_default_content_filters
+
     while not engine.midnight_rhythm_pending:
         st = engine.scheduling_state()
         if st.ready_agent_ids:
@@ -334,6 +341,10 @@ def test_continue_activity_accepts_without_mutating_slots_and_midnight_clears_da
             sb = engine.open_sandbox(w_loop)
             engine.commit_barrier([sb.finish_wakeup(None, _day_session_stub(w_loop))])
             continue
-        engine.advance(int((st.next_event_at - st.current_time).total_seconds()), st.next_event_at)
+        assert st.next_event_at is not None
+        push_tasks = engine.prepare_push_filters(st.next_event_at)
+        if push_tasks:
+            stage_default_content_filters(engine, push_tasks)
+        engine.advance(int(st.next_event_at.timestamp()) - engine.context.state.current_time, st.next_event_at)
     engine.decide_midnight_rhythm()
     assert engine.context.state.agents[1].day_session is None

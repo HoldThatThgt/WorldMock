@@ -55,31 +55,19 @@ MUTATIONS = (
     SourceMutation("basal_rate_ignores_body_mass", 'worldmock.simulation_engine.body.body::hourly_burn',
         "basal_rate = config.mass_kg", "basal_rate = 65.0",
         ("tests/unit/life/test_environment_numerics.py::test_hourly_basal_cost_is_the_body_mass_and_extra_cost_is_only_the_excess",)),
-    SourceMutation("missing_card_field_gets_a_default", 'worldmock.configuration.inputs.models::PersonaConfig',
-        "coping: str = Field(min_length=1, max_length=60)",
-        'coping: str = Field(default="unknown", min_length=1, max_length=60)',
+    SourceMutation("missing_card_field_gets_a_default", 'worldmock.configuration.inputs.models::AdaptationsConfig',
+        "coping: NonBlankText",
+        'coping: NonBlankText = "unknown"',
         ("tests/unit/test_environment_inputs.py"
          "::test_each_required_persona_field_is_rejected_when_missing_and_named",)),
-    SourceMutation("window_order_unchecked", 'worldmock.configuration.inputs.models::_hour_window',
-        "or not window[0] < window[1]", "or False",
+    SourceMutation("window_order_unchecked", 'worldmock.configuration.inputs.models::_clock_window',
+        "start >= end", "False",
         ("tests/unit/test_environment_inputs.py"
-         "::test_every_window_needs_two_finite_hours_with_start_before_end",)),
-    SourceMutation("card_text_budget_unchecked_at_load", 'worldmock.configuration.inputs.environment::_require_card_text_within_budget',
-        "render_card(persona_card(persona))", "persona_card(persona)",
+         "::test_every_window_needs_two_clock_times_with_start_before_end",)),
+    SourceMutation("card_text_budget_unchecked_at_load", 'worldmock.configuration.inputs.environment::_load_persona_file',
+        "require_persona_role_within_budget(persona)", "pass",
         ("tests/unit/test_environment_inputs.py"
-         "::test_card_text_over_600_hanzi_is_rejected_at_load_although_every_field_is_within_its_limit",)),
-    SourceMutation("evaluation_window_read_off_the_clock", 'tools.analysis.behavior.workday::_occurrence_seconds',
-        "whole_days = 24 * (window[0] // 24)", "whole_days = 0.0",
-        ("tests/integration/evaluation/test_workload_metrics.py"
-         "::test_windows_are_read_on_the_clock_against_the_nearest_occurrence",)),
-    SourceMutation("evaluation_window_only_on_the_event_day", 'tools.analysis.behavior.workday::_window_minutes',
-        "for offset in (-1, 0, 1)", "for offset in (0,)",
-        ("tests/integration/evaluation/test_workload_metrics.py"
-         "::test_windows_are_read_on_the_clock_against_the_nearest_occurrence",)),
-    SourceMutation("card_window_rounded_to_half_hour", 'worldmock.configuration.persona.persona_card::_window',
-        "TimeWindow(start_hour=window[0], end_hour=window[1])",
-        "TimeWindow(start_hour=round(window[0] * 2) / 2, end_hour=round(window[1] * 2) / 2)",
-        ("tests/unit/profile/test_models.py::test_windows_enter_the_card_exactly_as_written",)),
+         "::test_role_over_800_hanzi_is_rejected_at_load",)),
     SourceMutation("meal_window_read_off_the_clock", 'worldmock.simulation_engine.body.felt::in_clock_window',
         "start, end = start % 24, end % 24", "start, end = start, end",
         ("tests/unit/life/test_body_felt_sleep_boundaries.py"
@@ -91,20 +79,17 @@ MUTATIONS = (
         "channels: Array[NonBlankText]", "channels: Array[str]",
         ("tests/unit/test_environment_inputs.py"
          "::test_table_format_and_formula_ranges_are_rejected_with_the_field_named",)),
-    SourceMutation("age_plausibility_range_restored", 'worldmock.configuration.inputs.models::Identity',
+    SourceMutation("age_plausibility_range_restored", 'worldmock.configuration.inputs.models::PhysiologyConfig',
         "age: int", "age: int = Field(ge=16, le=100)",
         ("tests/unit/test_environment_inputs.py::test_age_takes_any_integer_the_dataset_writes",)),
     SourceMutation("previous_run_config_version_accepted", 'worldmock.configuration.inputs.models::RunConfig',
-        "schema_version: Literal[5]", "schema_version: Literal[4, 5]",
+        "schema_version: Literal[6]", "schema_version: Literal[5, 6]",
         ("tests/unit/test_environment_inputs.py"
-         "::test_config_schema_version_other_than_four_is_rejected_without_an_old_format_reader",)),
+         "::test_config_schema_version_other_than_current_is_rejected_without_an_old_format_reader",)),
     SourceMutation("previous_run_manifest_version_accepted", 'worldmock.simulation_engine.world.run_identity::require_environment_identity',
-        'manifest.get("schema_version") == RUN_MANIFEST_SCHEMA_VERSION', 'manifest.get("schema_version") in (9, 10)',
+        'manifest.get("schema_version") == RUN_MANIFEST_SCHEMA_VERSION', 'manifest.get("schema_version") in (10, 11)',
         ("tests/integration/runtime/test_environment_identity.py"
          "::test_run_whose_stored_manifest_carries_the_previous_structure_number_cannot_be_opened",)),
-    SourceMutation("clock_text_without_day_wrap", 'worldmock.configuration.persona.persona_text::hour_text',
-        "round(hour * 60) % MINUTES_PER_DAY", "round(hour * 60)",
-        ("tests/unit/profile/test_textgen.py::test_hour_text_rounds_to_the_minute_then_wraps_around_the_day",)),
     SourceMutation("content_relaxation_ignored", 'worldmock.simulation_engine.body.body::_need_changes',
         "config.relaxation_need_per_awake_hour - relaxation", "config.relaxation_need_per_awake_hour",
         ("tests/unit/life/test_environment_body.py::test_two_content_effects_are_independent_actual_time",)),
@@ -259,14 +244,14 @@ MUTATIONS = (
         ("tests/integration/footprints/test_acs_export.py"
          "::test_location_stays_artifact_is_compared_with_the_projection_of_the_events",)),
     SourceMutation("rules_version_still_five", 'worldmock.exchange_engine.definitions.constants::RULES_VERSION',
-        "RULES_VERSION = 11", "RULES_VERSION = 10",
+        "RULES_VERSION = 12", "RULES_VERSION = 11",
         ("tests/unit/exchange/test_constants.py::test_fixed_travel_delivery_map_and_push_constants",)),
     SourceMutation("catalog_format_version_still_five", 'worldmock.resource_engine.catalog.models::CatalogManifest',
         "format_version: Literal[9]", "format_version: Literal[8]",
         ("tests/unit/catalog/test_manifest_version.py"
          "::test_otherwise_complete_package_with_an_old_version_number_is_refused",)),
     SourceMutation("world_schema_version_still_fifteen", 'worldmock.state.world.world::WORLD_SCHEMA_VERSION',
-        "WORLD_SCHEMA_VERSION = 21", "WORLD_SCHEMA_VERSION = 20",
+        "WORLD_SCHEMA_VERSION = 22", "WORLD_SCHEMA_VERSION = 21",
         ("tests/unit/test_environment_engine_admission.py"
          "::test_assistant_call_claims_second_slot_and_allows_in_transit_or_departure",)),
     SourceMutation("export_schema_version_still_seven", 'worldmock.recording_engine.export.export::EXPORT_SCHEMA_VERSION',
@@ -344,7 +329,7 @@ MUTATIONS = (
          "tests/unit/life/test_memory_progress_contract.py"
          "::test_purchase_fact_names_the_ordering_app_but_not_the_payment_app_or_account")),
     SourceMutation("side_candidate_without_prefer", 'worldmock.simulation_engine.actions.name_resolution::call_candidate',
-        '"target": names, "prefer": prefer}', '"target": names}',
+        '"detail": detail, "prefer": prefer}', '"detail": detail}',
         ("tests/unit/start_interfaces/test_name_resolution.py::test_side_tool_candidates_always_carry_prefer",
          "tests/integration/start_interfaces/test_purchase_prefer.py::test_copied_candidate_is_accepted_as_written")),
     SourceMutation("concluded_location_activity_keeps_its_position",
@@ -455,7 +440,7 @@ MUTATIONS = (
         ("tests/integration/life/test_constant_table_runtime.py"
          "::test_food_receipt_applied_is_the_registered_flow_amount",)),
     SourceMutation("work_shift_breaks_declared_as_a_list", 'worldmock.configuration.inputs.models::WorkShift',
-        "breaks: Array[Array[int]]", "breaks: list[list[int]]",
+        "breaks: Array[ClockWindow] = ()", "breaks: list[ClockWindow] = []",
         ("tests/unit/test_environment_inputs.py"
          "::test_persona_and_config_serialize_without_warnings_and_keep_arrays_as_written",)),
     SourceMutation("action_output_budget_back_to_eight_thousand",
@@ -674,43 +659,9 @@ MUTATIONS = (
          "tests/integration/life/test_progress_bounds.py"
          "::test_a_search_is_carried_while_running_and_its_answer_until_departure")),
     # ---- 自动接续轨道（A）：「内容 app 自动接续」「自动接续的显示与记录」 ----
-    SourceMutation("standalone_item_ends_the_use", 'worldmock.simulation_engine.activities.content.content_select::autoplay_content',
-        "unseen = [item for unit, item in pairs if item.series is None and item.content_id not in agent.content_progress]",
-        "unseen = []",
-        ("tests/integration/life/test_autoplay.py"
-         "::test_a_feed_chains_unseen_items_by_keyed_draws_and_stops_when_none_is_left",
-         "tests/integration/life/test_autoplay.py::test_only_pushable_standalone_items_chain_after_a_standalone_item")),
-    SourceMutation("autoplay_draws_unpushable_content", 'worldmock.simulation_engine.activities.content.content_select::autoplay_content',
-        "pairs = [(unit, item) for unit, item in pairs if item.pushable]",
-        "pairs = [(unit, item) for unit, item in pairs]",
-        ("tests/integration/life/test_autoplay.py::test_only_pushable_standalone_items_chain_after_a_standalone_item",
-         "tests/unit/life/test_autoplay_order.py::test_autoplay_content_picks_by_the_rows_on_real_catalog_rows")),
-    SourceMutation("last_episode_ends_the_use", 'worldmock.simulation_engine.activities.content.content_select::autoplay_content',
-        "return _started_series(pairs, agent, reserved)", "return None",
-        ("tests/integration/life/test_autoplay.py::test_the_last_episode_continues_with_another_started_series",
-         "tests/integration/life/test_autoplay.py::test_the_most_recently_watched_started_series_comes_first")),
-    SourceMutation("reserved_item_autoplays_when_nothing_else_is_left", 'worldmock.simulation_engine.activities.content.content_select::autoplay_content',
-        "unseen = sorted((item for item in unseen if item.content_id not in reserved), key=lambda item: item.content_id)",
-        "unseen = sorted((item for item in unseen if item.content_id not in reserved), key=lambda item: item.content_id)"
-        " or sorted(unseen, key=lambda item: item.content_id)",
-        ("tests/integration/life/test_autoplay.py"
-         "::test_a_feed_chains_unseen_items_by_keyed_draws_and_stops_when_none_is_left",
-         "tests/unit/life/test_autoplay_order.py::test_autoplay_content_picks_by_the_rows_on_real_catalog_rows")),
-    SourceMutation("autoplay_draw_keyed_like_the_opening", 'worldmock.simulation_engine.activities.content.interact::InteractivityRuntime._autoplay',
-        'stream = random_stream(state.random_state, f"{activity.activity_id}:{index}")',
-        'stream = random_stream(state.random_state, f"{activity.activity_id}:0")',
-        ("tests/integration/life/test_autoplay.py"
-         "::test_a_feed_chains_unseen_items_by_keyed_draws_and_stops_when_none_is_left",)),
-    SourceMutation("replay_inside_a_use", 'worldmock.simulation_engine.activities.content.content_select::autoplay_content',
-        "return unseen[stream.randrange(len(unseen))] if unseen else None",
-        "return unseen[stream.randrange(len(unseen))] if unseen else next((item for unit, item in pairs"
-        " if item.series is None), None)",
-        ("tests/integration/life/test_autoplay.py"
-         "::test_a_feed_chains_unseen_items_by_keyed_draws_and_stops_when_none_is_left",
-         "tests/integration/life/test_autoplay.py::test_only_pushable_standalone_items_chain_after_a_standalone_item")),
     SourceMutation("autoplay_draw_reads_the_start_location", 'worldmock.simulation_engine.activities.content.interact::InteractivityRuntime._autoplay',
         "stay = present_location(state, activity.agent_id)", "stay = activity.location_id",
-        ("tests/integration/life/test_autoplay.py::test_a_draw_sees_the_stay_of_its_own_second[drive]",)),
+        ("tests/integration/life/test_autoplay.py::test_approved_queue_continuation_checks_present_location",)),
     SourceMutation("app_use_paused_only_with_three_minutes_left", 'worldmock.simulation_engine.activities.lifecycle.activity_control::pausable',
         'and (activity.data["app_id"] is not None', "and (False",
         ("tests/integration/life/test_autoplay.py::test_an_app_use_can_be_paused_at_any_time",
@@ -1834,22 +1785,22 @@ MUTATIONS = (
         'return text.replace("吃", "喝") if category == "drink" else text', "return text",
         ("tests/unit/life/test_palate_wording.py::test_drink_wording_replaces_eat_with_drink",)),
     SourceMutation("persona_fatigue_sentence_swapped",
-        'worldmock.configuration.persona.persona_text::REPEAT_FATIGUE_TEXTS',
+        'worldmock.configuration.persona.role::REPEAT_FATIGUE_TEXTS',
         '"medium": "吃完当天晚上不想再吃同款；连吃两天，第三天还腻，歇一天就好",',
         '"medium": "天天吃也不腻",',
         ("tests/unit/profile/test_textgen.py::test_every_tier_pair_renders_its_two_sentences",)),
     SourceMutation("previous_persona_version_accepted", 'worldmock.configuration.inputs.models::PersonaConfig',
-        "schema_version: Literal[5]", "schema_version: Literal[4, 5]",
+        "schema_version: Literal[6]", "schema_version: Literal[5, 6]",
         ("tests/unit/test_environment_inputs.py"
-         "::test_old_schema_versions_are_rejected_without_an_old_format_reader[4]",)),
-    SourceMutation("taste_level_gets_a_default", 'worldmock.configuration.inputs.models::Tastes',
+         "::test_old_schema_versions_are_rejected_without_an_old_format_reader",)),
+    SourceMutation("taste_level_gets_a_default", 'worldmock.configuration.inputs.models::PsychologyDrivesConfig',
         "repeat_fatigue: ReliefLevel", 'repeat_fatigue: ReliefLevel = "none"',
         ("tests/unit/test_environment_inputs.py"
-         "::test_each_required_persona_field_is_rejected_when_missing_and_named[tastes.repeat_fatigue]",)),
-    SourceMutation("taste_level_accepts_any_word", 'worldmock.configuration.inputs.models::Tastes',
+         "::test_each_required_persona_field_is_rejected_when_missing_and_named",)),
+    SourceMutation("taste_level_accepts_any_word", 'worldmock.configuration.inputs.models::PsychologyDrivesConfig',
         "familiar_attachment: ReliefLevel", "familiar_attachment: str",
         ("tests/unit/test_environment_inputs.py"
-         "::test_taste_levels_outside_the_four_are_rejected_with_the_field_named[familiar_attachment-mid]",)),
+         "::test_taste_levels_outside_the_four_are_rejected_with_the_field_named",)),
     SourceMutation("search_order_sorts_by_unit_price",
         'worldmock.simulation_engine.activities.search.search_catalog::_matching_goods_rows',
         "draw = _search_order_draw(state.random_state, task.action_id, goods_id)", 'draw = row["price_fen"]',
@@ -1926,14 +1877,7 @@ MUTATIONS = (
         ("tests/integration/life/test_weather_temperature_runtime.py"
          "::test_midnight_weather_events_and_weather_jsonl_export_roundtrip[True]",)),
     # ---- 分城气象与昼夜温度结束 ----
-    # ---- 人设习惯、线上商品索引与跨城连续路网/地点内容前提开始 ----
-    SourceMutation("midnight_plan_drops_persona_habits",
-        'worldmock.simulation_engine.scheduling.plans.day_plan_inputs::_persona',
-        '"日常习惯": habits or None,',
-        '"日常习惯": None,',
-        ("tests/integration/runtime/test_persona_profile.py::test_midnight_plan_input_reads_the_persona_table",
-         "tests/integration/life/test_persona_situation_and_online_goods.py"
-         "::test_midnight_plan_carries_situation_habits_and_media_while_persona_layer_stays_static")),
+    # ---- 线上商品索引与跨城连续路网/地点内容前提开始 ----
     SourceMutation("callable_index_hides_online_goods",
         'worldmock.simulation_engine.observation.targets.callable_index::_online_goods_rows',
         "if not goods_ids:", "if True:",
@@ -1985,5 +1929,42 @@ MUTATIONS = (
         "and False)",
         ("tests/integration/life/test_series_prerequisites_and_repeatable.py"
          "::test_location_content_city_ids_hides_in_other_city_and_refuses_direct_invocation",)),
-    # ---- 人设习惯、线上商品索引与跨城连续路网/地点内容前提结束 ----
+    # ---- 线上商品索引与跨城连续路网/地点内容前提结束 ----
+    # ---- Persona Harness v6 与按需内容过滤重抽（规则版本 12）开始 ----
+    SourceMutation("constitution_clock_guard_skipped",
+        'worldmock.configuration.inputs.models::PhysiologyConfig.validate_constitution',
+        "for pattern in _CONSTITUTION_CLOCK_PATTERNS)", "for pattern in ())",
+        ("tests/unit/profile/test_persona_role_v6.py::test_constitution_rejects_clock_times_and_sleep_anchors",)),
+    SourceMutation("side_interact_detail_limit_unchecked",
+        'worldmock.state.interaction.requests::StartSideActivityRequest.validate_action_arguments',
+        'if self.action == "interact" and self.detail is not None and len(self.detail.strip()) > 200:', "if False:",
+        ("tests/unit/agent_protocol/test_activity_schema.py::test_side_interact_detail_limits_and_purchase_null",)),
+    SourceMutation("recall_lexical_boost_disabled",
+        'worldmock.simulation_engine.activities.content.content_filter_recall::recall_batches',
+        "lex_score = _lexical_score(query_tokens, target) if query_tokens else 0", "lex_score = 0",
+        ("tests/unit/agents/test_content_filter_session.py"
+         "::test_recall_batches_boosts_matching_intent_and_splits_disjoint_batches",)),
+    SourceMutation("recall_push_keeps_reserved_content",
+        'worldmock.simulation_engine.activities.content.content_filter_recall::recall_batches',
+        "and item.content_id not in reserved", "and True",
+        ("tests/unit/agents/test_content_filter_session.py::test_recall_batches_excludes_reserved_for_app_push",)),
+    SourceMutation("content_filter_fact_guard_bypassed",
+        'worldmock.agents.content_filter.filter_session::ContentFilterRunner._validate_decision',
+        "if unknown_ids:", "if False:",
+        ("tests/unit/agents/test_content_filter_session.py::test_runner_retries_out_of_batch_ids_and_fails_closed",)),
+    SourceMutation("single_intent_still_autoplays",
+        'worldmock.simulation_engine.activities.content.interact::InteractivityRuntime._complete_content',
+        "if not activity.autoplay_enabled:", "if False:",
+        ("tests/integration/runtime/test_content_filter_barrier.py::test_single_intent_interact_stops_without_autoplay",)),
+    SourceMutation("empty_filter_rolls_back_control_ops",
+        'worldmock.simulation_engine.actions.start_group::StartGroups.dispatch',
+        "except ContentFilterEmptyError as empty_error:", "except LookupError as empty_error:",
+        ("tests/integration/runtime/test_content_filter_barrier.py"
+         "::test_empty_interact_filter_preserves_control_ops_and_day_session",)),
+    SourceMutation("quality_misclassifies_content_filter",
+        'worldmock.recording_engine.reports.quality::_call_class',
+        'if purpose == CONTENT_FILTER_PURPOSE:\n        return "content_filter"',
+        'if False:\n        return "content_filter"',
+        ("tests/unit/footprints/test_quality.py::test_quality_classifies_content_filter_calls",)),
+    # ---- Persona Harness v6 与按需内容过滤重抽（规则版本 12）结束 ----
 )

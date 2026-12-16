@@ -198,6 +198,19 @@ def _digest_answer_from_payload(payload: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _filter_answer_from_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """@brief 按内容过滤用户消息生成确定性 submit_content_filter 参数。"""
+    candidates = payload.get("candidates") or []
+    if not candidates:
+        return {"selected_ids": [], "mode": "empty", "reason": "No suitable content."}
+    if payload.get("channel") == "app_push":
+        return {"selected_ids": [candidates[0]["content_id"]], "mode": "push", "reason": "Push candidate."}
+    if payload.get("intent") is not None:
+        return {"selected_ids": [candidates[0]["content_id"]], "mode": "single", "reason": "Intent match."}
+    return {"selected_ids": [item["content_id"] for item in candidates[:min(3, len(candidates))]],
+            "mode": "browse", "reason": "Browse selection."}
+
+
 class _MultiAgentAssistantHttpBackend:
     """@brief 驱动双人物真 HTTP 并发路由、停留+在途跨城咨询、跨午夜追问与显式重开对话的状态机后端。"""
 
@@ -215,6 +228,11 @@ class _MultiAgentAssistantHttpBackend:
         with self.lock:
             if "submit_day_plan" in tools:
                 return 200, _tool_completion("submit_day_plan", {"goals": []}, "plan-call", model=model)
+            if "submit_content_filter" in tools:
+                payload = json.loads(body["messages"][1]["content"])
+                return 200, _tool_completion(
+                    "submit_content_filter", _filter_answer_from_payload(payload), "filter-call", model=model,
+                )
             if "submit_memory_digest" in tools:
                 self.digest_prompts.append(body["messages"][0]["content"])
                 user_payload = json.loads(body["messages"][1]["content"])
@@ -450,6 +468,11 @@ async def _run_simultaneous_subsessions(tmp_path: Path, label: str, delays: dict
             tools = [t["function"]["name"] for t in request.get("tools", [])]
             if "submit_day_plan" in tools:
                 return _as_model_response(_tool_completion("submit_day_plan", {"goals": []}, "p", model=self._model))
+            if "submit_content_filter" in tools:
+                payload = json.loads(request["messages"][1]["content"])
+                return _as_model_response(_tool_completion(
+                    "submit_content_filter", _filter_answer_from_payload(payload), "cf", model=self._model,
+                ))
             if "submit_search_results" in tools:
                 await asyncio.sleep(delays["search"])
                 completion_log.append("search")
@@ -497,8 +520,7 @@ async def _run_simultaneous_subsessions(tmp_path: Path, label: str, delays: dict
     agents = {p.agent_id: person_inputs(p, has_assistant=True) for p in loaded.personas}
     run_dir = tmp_path / f"run-{label}"
     host = RunHost(run_dir, loaded, reg, agents, {1: (), 2: ()})
-    await host.start_new(current_run_identity(loaded, "sim-due-run"),
-                         {"input_warnings": [], "persona_habit_responses": {1: [], 2: []}})
+    await host.start_new(current_run_identity(loaded, "sim-due-run"), {"input_warnings": []})
     try:
         await host.run()
         store = host.engine.context.store
@@ -562,6 +584,11 @@ class _ReplayableChainBackend:
         with self.lock:
             if "submit_day_plan" in tools:
                 return 200, _tool_completion("submit_day_plan", {"goals": []}, "plan-1", model=model)
+            if "submit_content_filter" in tools:
+                payload = json.loads(body["messages"][1]["content"])
+                return 200, _tool_completion(
+                    "submit_content_filter", _filter_answer_from_payload(payload), "cf-1", model=model,
+                )
             if "submit_search_results" in tools:
                 return 200, _tool_completion("submit_search_results", {
                     "goods_ids": ["lemon-tea"], "place_ids": ["cafe"], "summary": "三杯咖啡柠檬茶可买。",

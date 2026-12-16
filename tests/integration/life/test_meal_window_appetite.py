@@ -25,7 +25,7 @@ def _rest_engine(engine_factory, tmp_path, hour, energy=None):
     def mutate(persona, config):
         """人设与运行配置：初始能量与开始钟点。"""
         if energy is not None:
-            persona["body"]["initial_energy_kcal"] = energy
+            persona["initial_state"]["energy_kcal"] = energy
         config["start_time"] = config["start_time"].replace(hour=hour)
         config["stop_time"] = config["stop_time"].replace(hour=hour)
 

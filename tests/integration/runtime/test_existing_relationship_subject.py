@@ -26,7 +26,7 @@ async def test_host_accepts_card_or_existing_relationship_and_rejects_unknown_su
     assert result.status == "in_progress"
     assert advance_until_ready(engine)
     agent = person(1, engine.context.inputs)
-    card_names = sorted({item["name_or_appellation"] for item in agent.inputs.persona_card_struct["relationships"]})
+    card_names = sorted({item["person"] for item in agent.inputs.persona_role["sociology"]["relationships"]})
     assert card_names
     name = engine.context.state.activities[result.activity_id].name
     subjects = [*card_names, "旧友", "从未认识的陌生人"]
