@@ -17,6 +17,7 @@ from worldmock.agents.protocol.agent_loop import tool_message
 from worldmock.agents.prompt.life_persona import persona_layer
 from worldmock.foundation.errors import EnvironmentInputError, IntegrityError
 from worldmock.agents.prompt.narration import RenderBudgetExceededError
+from worldmock.configuration.persona.role import PERSONA_ROLE_HANZI_BUDGET
 from worldmock.configuration.model import model_metadata as model_endpoint
 from worldmock.configuration.model.model_metadata import credential_value, load_model_metadata, model_context_length
 from worldmock.runtime.framework.setup import model_identity, stage_profile_identity
@@ -31,7 +32,7 @@ from pydantic import ValidationError
 
 def test_persona_layer_rejects_actual_overlong_role_without_truncation():
     prepared = profile()
-    prepared["persona_role"]["psychology"]["preferences"]["content"] = ["纪" * 801]
+    prepared["persona_role"]["psychology"]["preferences"]["content"] = ["纪" * (PERSONA_ROLE_HANZI_BUDGET + 1)]
     original = copy.deepcopy(prepared)
     with pytest.raises(RenderBudgetExceededError, match="input-side problem, not truncated"):
         persona_layer(prepared["persona_role"])

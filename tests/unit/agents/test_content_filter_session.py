@@ -510,3 +510,11 @@ def test_runner_rerolls_across_batches_enforces_channel_mode_and_records_transpo
     retried = asyncio.run(ContentFilterRunner().run(intent_task, _binding(_RetryingFilterClient())))
     assert len(retried.evidence_drafts[1].data["transport_attempts"]) == 1
     assert retried.evidence_drafts[1].data["transport_attempts"][0]["error_type"] == "TimeoutError"
+
+
+def test_content_filter_prompt_distinguishes_static_constitution_from_dynamic_memory() -> None:
+    """@brief 验证过滤系统提示显式区分静态体质倾向与当次动态前置记忆，禁止静态档案替代动态前提。"""
+    assert "persona_brief" in CONTENT_FILTER_SYSTEM_PROMPT
+    assert "constitution" in CONTENT_FILTER_SYSTEM_PROMPT
+    assert "recent_memory" in CONTENT_FILTER_SYSTEM_PROMPT
+    assert "绝不能替代动态前置事件" in CONTENT_FILTER_SYSTEM_PROMPT

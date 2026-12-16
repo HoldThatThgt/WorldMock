@@ -292,10 +292,14 @@ def _app_duration(duration: OpeningDuration) -> str:
 
 
 def _travel_facts(context: LayerContext, row: dict, action: dict) -> dict:
-    """@brief 出行行的车费、按当前天气算出的用时与所选出行方式的体力说法（轻松或费力）。"""
-    trip = admission.planned_trip(_admission_context(context), {**row, "selected_action": action})
-    return {"price": money_phrase(trip.fare_fen), "duration": duration_phrase(trip.duration_seconds),
-            "note": travel_method(context.catalog, action["travel_method_id"]).effort}
+    """@brief 出行行的车费、按当前天气算出的用时与所选出行方式的体力说法（轻松或费力）；路线超时不成立时车费与用时为空。"""
+    note = travel_method(context.catalog, action["travel_method_id"]).effort
+    try:
+        trip = admission.planned_trip(_admission_context(context), {**row, "selected_action": action})
+    except BusinessRuleError as error:
+        logging.error("Travel preview is unavailable: %s", error)
+        return {"price": None, "duration": None, "note": note}
+    return {"price": money_phrase(trip.fare_fen), "duration": duration_phrase(trip.duration_seconds), "note": note}
 
 
 def _purchase_facts(context: LayerContext, row: dict) -> dict:

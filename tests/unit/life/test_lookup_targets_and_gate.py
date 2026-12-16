@@ -14,6 +14,8 @@ from tests.life.conftest import (
 from tests.life.environment_runtime import act, act_group, events
 from worldmock.agents.life_agent import life_tool_schema_sha256
 from worldmock.agents.prompt.narration import enforce_field_blacklist
+from worldmock.agents.prompt.prompt_schemas import validate_layer
+from worldmock.agents.prompt.tool_groups import compact_tool_layer, expand_tool_layer
 from worldmock.simulation_engine.actions.name_resolution import name_book, resolve_start
 from worldmock.simulation_engine.observation.layers.observe import ObservationBuilder
 from worldmock.state.decisions.day_session import DaySessionState
@@ -247,3 +249,33 @@ def test_layer_changes_write_the_palate_whole_only_when_it_changed():
     gone["environment_layer"]["palate"] = {"fatigued": [], "familiar": ["柠檬茶"]}
     assert ObservationBuilder.layer_changes(later, gone)["环境层"] == {
         "palate": {"fatigued": [], "familiar": ["柠檬茶"]}}
+
+
+def test_lookup_targets_and_tool_layer_handle_overlong_route_duration(engine_factory, monkeypatch, caplog):
+    """@brief 当可达地点的出行路线耗时超出 TRAVEL_MAX_SECONDS 时，lookup_targets 与工具层不崩溃且保留不可用原因。"""
+    engine = engine_factory()
+    stage_day_plan(engine)
+    [wakeup] = engine.prepare_barrier((1,))
+    sandbox = engine.open_sandbox(wakeup)
+    # 调低单程上限使慢速出行（如步行）稳定触发 ROUTE_DURATION_INVALID，模拟多跳公路在恶劣天气下超时
+    monkeypatch.setattr("worldmock.simulation_engine.activities.travel.travel.TRAVEL_MAX_SECONDS", 60)
+
+    res = sandbox.lookup_targets({"kind": "location", "keyword": None, "limit": 30, "offset": 0})
+    assert res["ok"] is True
+    enforce_field_blacklist(res)
+    store = next(item for item in res["result"]["targets"] if item["name"] == "四季便利")
+    walk = next(act_row for act_row in store["actions"] if act_row["detail"] == "步行")
+    assert walk["available"] is False
+    assert walk["reason"] == "The route duration exceeds the maximum travel duration."
+    assert "price" not in walk and "duration" not in walk and walk["note"] == "费力"
+    assert "Travel preview is unavailable: ROUTE_DURATION_INVALID" in caplog.text
+
+    # 将含超时路线的地点载入工具层后，观察构建、紧凑化往返与 Schema 校验均成立
+    obs = engine.observations.build_wakeup_observation(
+        engine.context.state.agents[1],
+        loaded_target_keys=(("location", "store"),),
+    )[0]
+    layer = obs["tool_layer"]
+    compact_layer = compact_tool_layer(layer)
+    assert expand_tool_layer(compact_layer) == layer
+    validate_layer(compact_layer)
