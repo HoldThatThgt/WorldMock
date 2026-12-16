@@ -70,7 +70,10 @@ def _episode(number: int) -> str:
 def _watch(engine_factory, tmp_path, mutate=None):
     """五集副本建引擎（可带运行配置），08:00 打开哔哩哔哩；返回（引擎，打开时的观察，活动身份）。"""
     engine = engine_factory(five_episode_environment(tmp_path / "five"), mutate=mutate)
-    observed, opened = act(engine, "watch", use_app("哔哩哔哩"))
+    observed, opened = act(
+        engine, "watch", use_app("哔哩哔哩"),
+        filter_selector=lambda _p: ("browse", [f"c-drama-{n}" for n in range(1, 6)], "顺播五集"),
+    )
     assert opened.status == "in_progress", opened.error_code
     assert engine.context.state.activities[opened.activity_id].data["content_id"] == "c-drama-1"
     return engine, observed, opened.activity_id
@@ -117,14 +120,17 @@ def test_content_app_rows_label_the_length_per_item(engine_factory):
 
 
 def test_content_app_row_names_the_first_item_when_the_opening_knows_it(engine_factory, tmp_path):
-    """五集副本 08:00 哔哩哔哩一行「每条约 7 分钟」；打开，08:30 收尾之后同一秒的观察里这一行写「先放的一条约 3 分钟」，
-    再打开开始的正是那一条：《测试剧集第五集》从第 200 秒放起，计划时长 200 秒。"""
+    """五集副本 08:00 哔哩哔哩一行「每条约 7 分钟」；打开，08:30 收尾之后同一秒的观察里无钉住推送仍写「每条约 7 分钟」，
+    再打开选中《测试剧集第五集》从第 200 秒放起，计划时长 200 秒。"""
     engine, observed, activity_id = _watch(engine_factory, tmp_path)
     assert target_actions(observed, "哔哩哔哩")["interact"]["duration"] == "每条约 7 分钟"
     _end(engine, activity_id, "concluded")
-    observed, again = act(engine, "again", use_app("哔哩哔哩"))
+    observed, again = act(
+        engine, "again", use_app("哔哩哔哩"),
+        filter_selector=lambda _p: ("browse", ["c-drama-5"], "续播第五集"),
+    )
     row = target_actions(observed, "哔哩哔哩")["interact"]
-    assert (row["available"], row["duration"], row["note"]) == (True, "先放的一条约 3 分钟", None)
+    assert (row["available"], row["duration"], row["note"]) == (True, "每条约 7 分钟", None)
     assert again.status == "in_progress", again.error_code
     reopened = engine.context.state.activities[again.activity_id]
     assert reopened.data["content_id"] == "c-drama-5" and reopened.data["start_position_seconds"] == 200
@@ -135,7 +141,10 @@ def test_content_app_row_skips_the_item_held_by_a_paused_use(engine_factory):
     """样例环境每五分钟重估，打开抖音、08:05 暂停：停在半截的那一条被暂停的使用预留着，此刻打开不会先放它，
     抖音一行仍写「每条约 2 分钟–约 40 分钟」，不写「先放的一条」。"""
     engine = engine_factory(mutate=one_hour_every_five_minutes)
-    _, opened = act(engine, "clips", use_app("抖音"))
+    _, opened = act(
+        engine, "clips", use_app("抖音"),
+        filter_selector=lambda _p: ("browse", ["c-short", "c-short-2", "c-long"], "抖音顺播三条"),
+    )
     assert opened.status == "in_progress", opened.error_code
     assert advance_until_ready(engine) and engine.context.state.current_time == _at(8, 5)
     _, paused = act(engine, "pause", pause_request(activity_name(engine, opened.activity_id)), "pause_activity")
@@ -358,7 +367,10 @@ def _drawn_feed_records(engine_factory, tmp_path) -> None:
     """样例环境运行一小时、每五分钟重估，标签 clips 打开抖音（第一条《测试短视频》），放完两条以上后收尾；导出并认证，
     核对这次使用的三种记录与这项活动的进度事件逐一对应。"""
     engine = engine_factory(mutate=one_hour_every_five_minutes)
-    _, opened = act(engine, "clips", use_app("抖音"))
+    _, opened = act(
+        engine, "clips", use_app("抖音"),
+        filter_selector=lambda _p: ("browse", ["c-short", "c-short-2", "c-long"], "抖音顺播三条"),
+    )
     assert opened.status == "in_progress", opened.error_code
     assert engine.context.state.activities[opened.activity_id].data["content_id"] == "c-short"
     ended = conclude_app_use(engine, opened.activity_id, "clips", items=2)

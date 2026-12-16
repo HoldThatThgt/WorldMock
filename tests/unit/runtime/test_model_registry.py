@@ -99,6 +99,7 @@ def test_model_registry_reuses_pools_resolves_overrides_and_caps_tokens() -> Non
     assert search_default.effective_max_tokens == 4096
 
     assert registry.resolve("search", agent_id=1).profile_id == "fast_search"
+    assert registry.resolve("content_filter", agent_id=1).profile_id == "fast_search"
     search_agent2 = registry.resolve("search", agent_id=2)
     assert search_agent2.profile_id == "search_dedicated"
     assert search_agent2.client is not action_default.client

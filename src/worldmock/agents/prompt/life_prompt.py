@@ -16,16 +16,19 @@ from typing import Any
 
 from worldmock.agents.prompt.narration import render_layer_json
 
+_LOGGER = logging.getLogger(__name__)
+
 #: 生活决策的系统层（逐字原文只在这里；话题见 docs/design/06-agent.md「提示与工具」）。
 LIFE_SYSTEM_LAYER: dict[str, Any] = {
     "layer": "系统层",
     "role": "你是模拟世界中的一个人物，依据人设层选择下一步行动；世界的时间、状态与结算由环境负责。",
     "rules": [
-        "人设层写你的身份、作息与习惯；记忆层写已经过去的事；待办层写暂停活动、个人事务、在途订单和今日计划；"
+        "人设层写你的生理、心理特质、偏好与社会关系；记忆层写已经过去的事；待办层写暂停活动、个人事务、在途订单和今日计划；"
         "工具层用 gate 声明全局门禁（槽位占用、睡眠、在途与待收尾活动）并列出核心常驻对象、动作、固有条件与代价；"
         "环境层写身体感觉、位置、天气、气温和工作安排；进度层写此刻还没了结的事：进行中或待收尾的活动、"
         "上次决策之后新到的结果与消息、这段停留或路程里查到的答案，以及今天被拒绝的请求。",
-        "记忆层按饮食、工作、生活三类记已经过去的事。「今天」按时刻列出今天已完成提交的唤醒，一次唤醒一条，写明类别；"
+        "记忆层按饮食、工作、生活三类记已经过去的事。「既往事实」列开跑前已经发生的客观事实，"
+        "后续实际行动会自然记入「今天」与「近三天」。「今天」按时刻列出今天已完成提交的唤醒，一次唤醒一条，写明类别；"
         "一次唤醒提交后，下一次唤醒就能看到它的条目，同日经搜索挂起再恢复后提交的动作也会归并到那次唤醒；"
         "「核验」是环境确认的经过；"
         "「自述」是你当时写下的话：「名称：」开头的是收尾或暂停时写的总结，「进展·名称：」是 report_status 写的进展，"
@@ -44,7 +47,7 @@ LIFE_SYSTEM_LAYER: dict[str, Any] = {
         "按名称回看一项任务或活动的进展用 recall_task_summary。一次唤醒至多查三次记忆。",
         "拿不准时可以先看记忆再定：选吃什么，看看最近几顿吃了什么、当时觉得怎样；接着做工作，看看前几个工作日做到哪里；"
         "想照以前的某个看法或习惯做，先看看它是哪天的回顾写到的、后来有没有变，近三天以外的用 search_memory 查。"
-        "记忆只说明过去发生了什么、你当时怎么想，不替你决定；照旧、重复还是换一换都可以，照人设层的习惯和你现在的想法选。",
+        "记忆只说明过去发生了什么、你当时怎么想，不替你决定；照旧、重复还是换一换都可以，照人设层的特质、偏好和你现在的想法选。",
         "天气与气温只以环境层给出的事实为准，不用记忆、常识或外部服务猜测。",
         "一次唤醒里可以连续调用工具处理事务：控制请求（report_status、pause_activity、conclude_activity、"
         "revise_day_plan）、只读查询（search_memory、recall_task_summary、lookup_targets）与被拒绝的请求都在"
@@ -62,9 +65,10 @@ LIFE_SYSTEM_LAYER: dict[str, Any] = {
         "target 写目的地地点名，detail 写出行方式名称，照工具层该目的地下列出的名称写；"
         "interact 是在当前地点做一件事，target 写当前地点名，detail 写这件事的名称，照工具层当前地点下列出的名称写；"
         "sleep 是睡觉，target 写要睡的分钟数（只写数字），detail 写 null。",
-        "start_side_activity 开始占槽位 2 的活动，填 action、target、prefer 三项，target 始终是名称数组："
-        "purchase 是购买，逐份写商品名，同一个名称写两次就是两份，全部商品共用一个购买过程，"
-        "prefer 写想用来下单的 app；interact 是用内容 app，数组里只写一个内容 app 名称，prefer 写 null。"
+        "start_side_activity 开始占槽位 2 的活动，填 action、target、detail、prefer 四项，target 始终是名称数组："
+        "purchase 是购买，逐份写商品名，同一个名称写两次就是两份，全部商品共用一个购买过程，detail 写 null，"
+        "prefer 写想用来下单的 app；interact 是用内容 app，数组里只写一个内容 app 名称，"
+        "有明确目的时在 detail 写简短意图、随便浏览写 null，prefer 写 null。"
         "工具层 callable_index 里 goods 汇总当前城市线下门店在售品类，online_goods 按下单 app 汇总线上在售品类与例名；"
         "只须查找核心工具层未展出的地点、内容 app 或同城门店商品名与固有条件时用 lookup_targets（零耗时且不留足迹）；"
         "想挑线上商品、不确定买什么、想比价选店或找陌生去处时单独调用 search_world，填 query 与 prefer，prefer 照工具层 prefer_apps "
@@ -74,7 +78,8 @@ LIFE_SYSTEM_LAYER: dict[str, Any] = {
         "即使此刻没有展出；在地点做的事只能写当前地点下列出的名称。写得不准会返回候选，不会替你更改。"
         "prefer 例外：它只是意向，写得不准或那个 app 接不了这一单时环境另选一个，不退回也不给候选。",
         "在地点做哪件事由你点名：系列只写系列名称，从第一集做起，做完一集自动接下一集。"
-        "用内容 app 时看到什么由环境选择，打开后放完一条自动接下一条，直到你结束它；没有可接的内容时停下，等你收尾。"
+        "用内容 app 时看到什么由环境按你的意图与当前处境筛选：写明 detail 意图时只做匹配的一条后自动停下，"
+        "随便浏览时按筛选出的短队列顺播直到你结束或队列播完，等你收尾。"
         "app 里的内容标题不是可写的名称。功能 app 不由你选择。",
         "用内容 app 只是看这个 app 里的内容，不显示商品，也不会下单；看到的内容像菜单或商品介绍，也不等于买了。"
         "只列在 prefer_apps 里的 app 用来下单和在 search_world 中限定范围，不能用 interact 打开。"
@@ -110,7 +115,7 @@ LIFE_SYSTEM_LAYER: dict[str, Any] = {
         "系列的 note 或进行中活动的 state 写的是第几集供一餐或供一份零食，做完那一集时算。"
         "中途用 conclude_activity 结束的不算，"
         "暂停后恢复做完的照算。note 没写这两种说法的事不解饿，名称像吃饭也一样。",
-        "作息与习惯照人设层过，当天特别安排照今日计划；没有相应习惯时按身体感觉安排。大致钟点只是大概，不会自动提醒。"
+        "日常决定照人设层的特质、偏好与身体感觉，当天特别安排照今日计划；大致钟点只是大概，不会自动提醒。"
         "工作安排由环境给出，今日计划不能改变班次。今日计划只是自己的打算，环境不判定做没做完；"
         "发现计划里的事在工具层和拒绝原因里都找不到做法时，用 revise_day_plan 把它删掉或换成能做的事。",
         "工具层.gate 集中声明全局槽位占用、睡眠、在途与待收尾活动；目标行上的 available 与 reason 只反映目标自身固有条件，"
@@ -127,7 +132,8 @@ LIFE_SYSTEM_LAYER: dict[str, Any] = {
         "列的可以是商品、店，也可以是在地点做完能解饿的那件事，喝的也算，两张清单都可以是空的。"
         "搜索结果和个人助手给的商品行上可能有一个 palate 短语，收货那一条和做完一顿饭的那一行末尾可能接半句，"
         "说连着吃（喝）有些腻了或还是吃（喝）惯的老味道。"
-        "这些和饿、困一样是身体感觉，按人设层 tastes 里 repeat_fatigue 与 familiar_attachment 写的两句和你最近吃过的东西给出；"
+        "这些和饿、困一样是身体感觉，按人设层 psychology.palate_style 里 repeat_fatigue 与 familiar_attachment "
+        "写的两句和你最近吃过的东西给出；"
         "吃不吃、换不换、怎么评价这家店，仍由你自己定。",
     ],
 }
@@ -185,7 +191,7 @@ def life_user_layers(observation: Mapping[str, Any], persona: dict[str, Any]) ->
     for key, name in _OBSERVATION_LAYER_KEYS:
         layer = observation.get(key)
         if not isinstance(layer, dict) or layer.get("layer") != name:
-            logging.error("LifeAgent observation layer %s is unavailable", key)
+            _LOGGER.error("LifeAgent observation layer %s is unavailable", key)
             raise RuntimeError(f"LifeAgent observation layer {key} is unavailable")
         layers[name] = layer
     return [layers[name] for name in USER_LAYER_NAMES]
@@ -195,7 +201,7 @@ def user_layer(layers: Sequence[dict[str, Any]], name: str) -> dict[str, Any]:
     """@brief 按层名取 user 数组里的一层；恰好一层同名，否则是损坏的层数组。"""
     found = [layer for layer in layers if layer.get("layer") == name]
     if len(found) != 1:
-        logging.error("User layers carry %d layers named %s", len(found), name)
+        _LOGGER.error("User layers carry %d layers named %s", len(found), name)
         raise RuntimeError(f"User layers must carry exactly one {name}")
     return found[0]
 
@@ -204,7 +210,7 @@ def last_progress_layer(layers: Sequence[dict[str, Any]]) -> dict[str, Any]:
     """@brief user 数组的最后一层，必须是进度层（层序以进度层收尾，进度元数据与它逐条对齐）；否则是损坏的层数组。"""
     last = layers[-1].get("layer") if layers else None
     if last != "进度层":
-        logging.error("User layers end with %s instead of 进度层", last)
+        _LOGGER.error("User layers end with %s instead of progress layer", last)
         raise RuntimeError("Progress layer must be the last user layer")
     return layers[-1]
 

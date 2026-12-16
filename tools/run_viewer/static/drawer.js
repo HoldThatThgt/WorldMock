@@ -353,7 +353,12 @@ export class InspectorDrawer {
   }
 
   _renderSubSession(sub) {
-    const title = sub.kind === 'assistant_session' ? '个人助手子会话' : '搜索子会话';
+    const titleMap = {
+      assistant_session: '个人助手子会话',
+      search_session: '搜索子会话',
+      content_filter: '内容过滤重抽',
+    };
+    const title = titleMap[sub.kind] || '搜索子会话';
     const turnsHtml = (sub.turns || [])
       .map((st) => {
         const callsHtml = (st.tool_calls || [])

@@ -20,7 +20,14 @@ from tests.frozen_inputs import fixture_metadata  # noqa: E402
 from tests.integration.runtime.current_contract_fixtures import inputs, metadata_service  # noqa: E402
 from tests.integration.runtime.test_life_agent_protocol import _ModelResponse  # noqa: E402
 from tests.integration.runtime_fixtures import current_run_identity  # noqa: E402
-from tests.life.conftest import MAIN_TOOL, StubPlanDayClient, main_arguments, stage_day_plan  # noqa: E402
+from tests.life.conftest import (  # noqa: E402
+    MAIN_TOOL,
+    StubContentFilterClient,
+    StubPlanDayClient,
+    main_arguments,
+    stage_day_plan,
+    stage_routing_registry,
+)
 from worldmock.agents.life_agent import LifeAgent, person_inputs  # noqa: E402
 from worldmock.agents.memory.workspace import agent_workspace  # noqa: E402
 from worldmock.agents.prompt import prompt_capacity  # noqa: E402
@@ -96,6 +103,7 @@ async def _run_with_delays(tmp_path: Path, name: str, delays: dict[str, float],
     loaded = load_environment(env_copy, metadata_loader=fixture_metadata)
     metadata_service(monkeypatch, loaded)
     plan_client = StubPlanDayClient({"requested_model": "test-model"})
+    filter_client = StubContentFilterClient({"requested_model": "test-search-model"})
     counters = {"test-model": 0, "test-search-model": 0, "search_done": False}
 
     def client_for(profile):
@@ -104,6 +112,8 @@ async def _run_with_delays(tmp_path: Path, name: str, delays: dict[str, float],
                 tools = [t["function"]["name"] for t in request.get("tools") or []]
                 if "submit_day_plan" in tools:
                     return await plan_client.call(request)
+                if "submit_content_filter" in tools:
+                    return await filter_client.call(request)
                 if "submit_search_results" in tools:
                     await asyncio.sleep(delays["search"])
                     counters["search_done"] = True
@@ -131,7 +141,7 @@ async def _run_with_delays(tmp_path: Path, name: str, delays: dict[str, float],
     agents = {p.agent_id: person_inputs(p, has_assistant=has_assistant) for p in loaded.personas}
     host = RunHost(run_dir, loaded, reg, agents, {1: (), 2: ()})
     ident = current_run_identity(loaded, "det")
-    await host.start_new(ident, {"input_warnings": warnings, "persona_habit_responses": {}})
+    await host.start_new(ident, {"input_warnings": warnings})
     await host.run()
     assert counters["search_done"]
     engine = host.engine
@@ -198,8 +208,12 @@ async def test_cross_agent_conflict_rolls_back_agent_2_without_corrupting_memory
             return self.routes[req["model"]].pop(0)
 
     router = _RouterModel({"test-model": [conclude_1], "test-search-model": [sleep_2_initial, sleep_2_retry]})
-    reg = ModelRegistry(engine.context.inputs.config, engine.context.inputs.model_metadata,
-                        client_factory=lambda _prof: router)
+    reg = stage_routing_registry(
+        engine.context.inputs.config,
+        engine.context.inputs.model_metadata,
+        router,
+        stage_clients={"content_filter": StubContentFilterClient()},
+    )
     host = host_factory(engine, reg)
     t_now = engine.context.state.current_time
     await host.step()

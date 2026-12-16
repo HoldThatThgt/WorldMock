@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Annotated, Literal, Mapping
 from pydantic import Field, StrictBool, StrictInt, field_validator
 
 from worldmock.foundation.models import DeepFrozenModel, require_finite_number
+from worldmock.foundation.time.calendar import ISO_WEEKDAYS as WEEKDAYS
 from worldmock.resource_engine.map.graph import Graph
 from worldmock.foundation.errors import reject_value
 from worldmock.exchange_engine.definitions.constants import (
@@ -41,7 +42,6 @@ FoodTier = Literal["snack", "meal"]
 #: 完成效果一次缓解的档位，与内容行顶层同名的缓解档位同一套，不收 none。
 ReliefTier = Literal["low", "medium", "high"]
 OpeningIntervals = tuple[tuple[NonEmptyString, NonEmptyString], ...]
-WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 
 def channel_key(name: str) -> str:

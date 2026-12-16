@@ -2,18 +2,18 @@
 
 七层请求的每一层都是 JSON 对象（docs/design/06-agent.md「提示与工具」）；宿主用
 render_layer_json 做唯一的紧凑序列化（键序即构建顺序，不排序，中文不转义），序列化前执行字段黑名单：
-内部身份、哈希、账户、数值身体状态、合同全表与私有绑定、进度层私有证据都不得进入提示。本模块是纯函数库，
-只依赖标准库。
+内部身份、哈希、账户、数值身体状态、合同全表与私有绑定、进度层私有证据都不得进入提示。
+统一静态 Role 的 RenderBudgetExceededError 与 count_hanzi 唯一归属
+worldmock.configuration.persona.role，本模块仅直接导入并复导出。
 """
 
 from __future__ import annotations
-from worldmock.agents.prompt.tool_groups import compact_render
 
 import json
 import logging
 
-#: persona_card 人物卡片汉字上限（「观察投影与提示合同」，合同常数）。
-PERSONA_CARD_HANZI_BUDGET = 600
+from worldmock.agents.prompt.tool_groups import compact_render
+from worldmock.configuration.persona.role import RenderBudgetExceededError, count_hanzi
 
 #: 不得进入提示的字面键（「不进入提示的字段」）。activity_snapshot 与 activities 对应"完整活动快照"；
 #: *_bindings 是名称到内部身份的私有绑定。
@@ -90,21 +90,8 @@ FORBIDDEN_PROFILE_FIELDS = frozenset({
     ("profile", "entertainment_preferences"),
 })
 
-class RenderBudgetExceededError(ValueError):
-    """@brief 人物卡片超出身份段的汉字上限。"""
-
-
 class ForbiddenObservationFieldError(ValueError):
     """@brief 渲染输入含黑名单字段（观察投影合同「不进入提示的字段」）。"""
-
-
-def count_hanzi(text: str) -> int:
-    """@brief 统一汉字计数口径：只计 CJK 基本区字符。
-
-    @param text 待统计文本
-    @return 汉字个数（标点、数字、拉丁字母不计）
-    """
-    return sum(1 for ch in text if "\u4e00" <= ch <= "\u9fff")
 
 
 def _raise_if_forbidden(key: str, path: str, parent_key: str | None) -> None:

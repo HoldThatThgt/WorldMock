@@ -107,12 +107,12 @@ def _assert_started_cleanly(result, output):
     return json.loads((output / "result.json").read_text(encoding="utf-8"))
 
 
-async def _parent_with_checkpoint(environment_root, run_dir, monkeypatch):
+async def _parent_with_checkpoint(environment_root, run_dir, monkeypatch, run_id: str = "clean-parent"):
     """在 pytest 进程里用同一份环境经运行宿主建好父运行并存一个共同检查点，返回检查点身份；初始检查点之后补的零点计划
     由确定性空清单桩作答，离线客户端因此收不到请求。"""
     monkeypatch.setenv(*API_KEY)
     monkeypatch.setattr(midnight, "PlanDayClient", lambda client, identity: StubPlanDayClient(identity))
-    prepared = _prepare_new_run(RunRequest(environment_root, run_dir, "clean-parent", "clean-parent"))
+    prepared = _prepare_new_run(RunRequest(environment_root, run_dir, run_id, run_id))
     host = await new_run(prepared, OfflineClient())
     try:
         snapshots = snapshot_workspaces(prepared.run_dir, (1,), host.engine.context.store.assets)
@@ -154,11 +154,11 @@ def test_validate_is_unaffected_in_a_clean_process(published_environment, tmp_pa
 async def test_status_reads_a_run_directory_with_a_chinese_manifest_without_the_default_encoding(
         published_environment, tmp_path, monkeypatch):
     parent = tmp_path / "parent"
-    await _parent_with_checkpoint(published_environment, parent, monkeypatch)
+    await _parent_with_checkpoint(published_environment, parent, monkeypatch, run_id="clean-parent-中文")
     assert any(byte > 127 for byte in (parent / "manifest.json").read_bytes())
     result = _clean(_PLAIN_ENTRY, "status", "--run-dir", parent, cwd=tmp_path, flags=_ENCODING_FLAGS)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert json.loads(result.stdout)["run_id"] == "clean-parent"
+    assert json.loads(result.stdout)["run_id"] == "clean-parent-中文"
 
 
 @pytest.mark.asyncio
@@ -166,13 +166,13 @@ async def test_inspect_run_summary_reads_a_run_directory_without_the_default_enc
         published_environment, tmp_path, monkeypatch):
     """同一开关下 scripts/inspect_run.py <运行目录> summary 退出码 0：清单与状态两份 JSON 都按 UTF-8 读。"""
     parent = tmp_path / "parent"
-    await _parent_with_checkpoint(published_environment, parent, monkeypatch)
+    await _parent_with_checkpoint(published_environment, parent, monkeypatch, run_id="clean-parent-中文")
     write_status(parent, "running", "deciding")
     assert any(byte > 127 for byte in (parent / "manifest.json").read_bytes())
     result = _clean(_SCRIPT_ENTRY, ROOT / "scripts" / "inspect_run.py", parent, "summary", cwd=tmp_path,
                     flags=_ENCODING_FLAGS)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert result.stdout.splitlines()[:2] == ["run_id     : clean-parent", "状态       : running (deciding)"]
+    assert result.stdout.splitlines()[:2] == ["run_id     : clean-parent-中文", "状态       : running (deciding)"]
 
 
 def test_replay_reads_its_intervention_file_without_the_default_encoding(published_environment, tmp_path):

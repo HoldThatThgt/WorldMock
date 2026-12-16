@@ -101,7 +101,8 @@ class _Engine:
                 action_id=f"asst-act:{agent_id}", agent_id=agent_id, activity_id=f"asst:{agent_id}",
                 origin_wakeup_id=f"wake:{agent_id}", app_id=app_id, app_name=app_id.upper(),
                 thread_id=f"t:{agent_id}", thread_turn=1, new_chat=False, prompt="吃什么",
-                anchor_location_id="loc-1", in_transit=False, persona_summary=f"Card {agent_id}",
+                anchor_location_id="loc-1", in_transit=False,
+                persona_role={"layer": "人设层", "name": f"Agent{agent_id}"},
                 environment_snapshot={}, todo_snapshot={}, open_apps=(), category_overview={}, turn_budget=4,
             )
             tasks.append((spec, SimpleNamespace(kind="assistant_view", agent_id=agent_id)))
@@ -138,6 +139,17 @@ class _Engine:
         draft = SimpleNamespace(event_id=f"draft-{wakeup.agent_id}", event_type="observation")
         return SimpleNamespace(agent_id=wakeup.agent_id, drain_evidence=lambda: (draft,))
 
+    def prepare_interact_filters(self, outcomes) -> tuple:
+        self.log.append(("prepare_interact_filters", len(outcomes)))
+        return ()
+
+    def prepare_push_filters(self, target: datetime) -> tuple:
+        self.log.append(("prepare_push_filters", target))
+        return ()
+
+    def stage_content_filters(self, outcomes) -> None:
+        self.log.append(("stage_content_filters", len(outcomes)))
+
     def commit_barrier(self, outcomes) -> BarrierCommitReceipt:
         self.log.append(("commit_barrier", [(item.agent_id, item.status) for item in outcomes]))
         return BarrierCommitReceipt(
@@ -146,7 +158,7 @@ class _Engine:
             world_state_version=6, event_seq_last=12,
         )
 
-    def record_failed_evidence(self, agent_id: int, wakeup_id: str, drafts) -> None:
+    def record_failed_evidence(self, agent_id: int, wakeup_id: str | None, drafts) -> None:
         self.log.append(("record_failed_evidence", agent_id, wakeup_id, len(drafts)))
 
     def advance(self, tick: int, target: datetime) -> list:
@@ -166,8 +178,12 @@ def _fake_inputs():
 
 def _fake_agents():
     return {
-        agent_id: SimpleNamespace(agent_id=agent_id, name=f"Agent{agent_id}",
-                                  persona_card=f"Card {agent_id}", persona_card_struct={})
+        agent_id: SimpleNamespace(
+            agent_id=agent_id,
+            name=f"Agent{agent_id}",
+            persona_role={"layer": "人设层", "name": f"Agent{agent_id}"},
+            role_markdown=f"Agent{agent_id}",
+        )
         for agent_id in (1, 2)
     }
 

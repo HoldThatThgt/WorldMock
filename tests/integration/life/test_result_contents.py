@@ -86,6 +86,8 @@ def drama_only_bilibili(tmp_path):
     rows = [row for row in catalog_rows(root, "content-catalog.jsonl")
             if row["content_id"] not in {"c-article", "c-course", "c-image"}]
     for row in rows:
+        if row["content_id"].startswith("c-drama-"):
+            row.pop("series", None)
         if row["content_id"] == "c-long":
             row["app_ids"] = ["douyin"]
     write_catalog_rows(root, "content-catalog.jsonl", rows)
@@ -95,7 +97,10 @@ def drama_only_bilibili(tmp_path):
 def test_finished_app_series_lists_every_episode_in_order(engine_factory, drama_only_bilibili):
     """哔哩哔哩连播「测试剧集」三集做完：contents 三行，次序是集号，duration 是各集全长，都做到了头。"""
     engine = engine_factory(drama_only_bilibili)
-    _, used = act(engine, "drama", use_app("哔哩哔哩"))
+    _, used = act(
+        engine, "drama", use_app("哔哩哔哩"),
+        filter_selector=lambda _p: ("browse", ["c-drama-1", "c-drama-2", "c-drama-3"], "顺播三集"),
+    )
     assert used.status == "in_progress", used.error_code
     until_ended(engine, used.activity_id)
     done = engine.context.state.activities[used.activity_id]

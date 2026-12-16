@@ -2,12 +2,12 @@
 
 ## 世界与请求
 
-一个运行承载一名或多名数字人（由 `personas/*.toml` 声明）、一个全局离散时钟和一份唯一已提交世界 `WorldState`（结构版本 `WORLD_SCHEMA_VERSION = 21`）。加载完整环境并验证全部被 `[model_routing]` 引用的模型档案实际服务元数据后才创建运行资产。
-公开引擎创建入口 `LifeEngine.create` 与恢复入口 `LifeEngine.open` 逐项核对环境身份 `environment_identity`、配置摘要 `config_sha256`、多人物 `persona_sha256s` 以及运行清单 `RUN_MANIFEST_SCHEMA_VERSION = 10` 中冻结的模型档案与路由表（`ModelIdentity.profiles` 与 `routing`，含 `compact_trigger_tokens`、`prompt_cache_key` 及可选 `assistant`、`assistant_apps` 路由）；派生及核对完整 `ModelIdentity`（含按个人助手启用状态条件冻结的提示指纹 `prompt_sha256s`、工具指纹 `tool_schema_sha256s`）与代码指纹 `code_sha256` 则在运行装配边界（`setup.py` 与 `runner.py`）执行，确保 `simulation_engine` 不反向导入 `agents`。
+一个运行承载一名或多名数字人（由 `personas/*.toml` 声明）、一个全局离散时钟和一份唯一已提交世界 `WorldState`（结构版本 `WORLD_SCHEMA_VERSION = 22`）。加载完整环境并验证全部被 `[model_routing]` 引用的模型档案实际服务元数据后才创建运行资产。
+公开引擎创建入口 `LifeEngine.create` 与恢复入口 `LifeEngine.open` 逐项核对环境身份 `environment_identity`、配置摘要 `config_sha256`、多人物 `persona_sha256s` 以及运行清单 `RUN_MANIFEST_SCHEMA_VERSION = 11` 中冻结的模型档案与路由表（`ModelIdentity.profiles` 与 `routing`，含 `compact_trigger_tokens`、`content_filter_validation_max_retries`、`prompt_cache_key`、常驻五阶段中的 `content_filter` 及可选 `assistant`、`assistant_apps` 路由）；派生及核对完整 `ModelIdentity`（含恒定纳入 `"content_filter"` 且按个人助手启用状态条件冻结的提示指纹 `prompt_sha256s`、工具指纹 `tool_schema_sha256s`）与代码指纹 `code_sha256` 则在运行装配边界（`setup.py` 与 `runner.py`）执行，确保 `simulation_engine` 不反向导入 `agents`。
 结构合法但与实际输入不同的模型、端点、容量、预算、人物集合或提示工具身份同样拒绝；拒绝发生在创建任何运行文件之前。
 运行开始时的初始 `session_open` 唤醒仅提供正常决策：那一刻没有一段睡眠结束，不触发唤醒类别回调；`run_start` 回调只执行一次。
 
-`LifeEngine` 所有公共门面方法均为同步 `def`，绝不原地修改已提交 `self.context.state`（`CommittedWorldGuard`）。在时钟屏障循环中，运行宿主 `RunHost` 对到期搜索、到期个人助手与同刻就绪人物采用并发网络 I/O + 确定性单事务提交模式：
+`LifeEngine` 所有公共门面方法均为同步 `def`（新增 `prepare_interact_filters`、`prepare_push_filters` 与 `stage_content_filters` 三个按需内容过滤门面方法，并放宽 `record_failed_evidence` 支持 `wakeup_id: str | None`），绝不原地修改已提交 `self.context.state`（`CommittedWorldGuard`）。在时钟屏障循环中，运行宿主 `RunHost` 对到期搜索、到期个人助手、同刻就绪人物与按需内容过滤采用并发网络 I/O + 确定性单事务提交模式：
 
 ```mermaid
 flowchart LR
@@ -22,9 +22,13 @@ flowchart LR
     AssistGuard --> ReadyCheck
     ReadyCheck -->|"是"| Prepare["LifeEngine.prepare_barrier 生成只读 AgentWakeupInput"]
     Prepare --> SandboxLoop["asyncio.gather 并发运行人物 AgentLoop 与 AgentSandbox"]
-    SandboxLoop --> Merge["LifeEngine.commit_barrier 经 BarrierMerger 按 agent_id 升序原子提交"]
+    SandboxLoop --> PrepInteract["LifeEngine.prepare_interact_filters 提取非钉住内容 app 过滤任务"]
+    PrepInteract --> RunInteract["asyncio.gather 并发运行 ContentFilterRunner 并经 stage_content_filters 暂存"]
+    RunInteract --> Merge["LifeEngine.commit_barrier 经 BarrierMerger 按 agent_id 升序原子提交"]
     Merge --> Clock
-    ReadyCheck -->|"否"| Advance["LifeEngine.advance 推进共享时钟至下一边界"]
+    ReadyCheck -->|"否"| PrepPush["LifeEngine.prepare_push_filters 提取到期 app_push 过滤任务"]
+    PrepPush --> RunPush["asyncio.gather 并发运行 ContentFilterRunner 并经 stage_content_filters 暂存"]
+    RunPush --> Advance["LifeEngine.advance 推进共享时钟至下一边界"]
     Advance --> Clock
 ```
 
@@ -32,15 +36,15 @@ flowchart LR
 
 开始主活动、开始副活动、发起世界搜索、咨询个人助手与显式维持当前活动使用边界退出原生工具（`BOUNDARY_TOOLS`）：`start_main_activity` 开始占**主槽位**的活动，`start_side_activity` 开始占**副槽位**的购买或内容 app 活动，`search_world` 在**副槽位**发起 `ActivityKind.SEARCH` 搜索活动并挂起当前唤醒会话，`ask_assistant`（仅在 `catalog.assistant_app_ids` 非空时启用）在**副槽位**发起 `ActivityKind.ASSISTANT` 个人助手活动并挂起当前唤醒会话，`continue_activity` 在已有进行中活动且无待收尾活动时显式结束本次唤醒并保持现有活动继续推进（已彻底废除 `can_finish_idle` 纯文本空闲退出）。
 此外，只读查询工具集（`QUERY_TOOLS`）包含 `recall_task_summary`、`search_memory` 与零耗时按需目标检索工具 `lookup_targets`。
-每个请求工具的每个参数都必须出现，多余字段拒绝；缺少必填字段时，纠错原因写明它在参数里的位置（`items.0.views`、`errands.0.item`），只写位置，不写该写什么。主工具的三个参数是 `action`、`target`、`detail`，副工具的三个参数是 `action`、`target`、`prefer`，`search_world` 的参数是 `query` 与 `prefer`，`ask_assistant` 的参数是 `app`（非空白字符串，要打开的个人助手应用完整名称）、`prompt`（非空白字符串，去除首尾空白后长度 `1..1000`，超限抛 `ValueError("assistant prompt exceeds 1000 characters")`）与 `new_chat`（严格布尔值，开启新话题写 `true`，接着该应用当前对话追问写 `false`），`continue_activity` 的参数是 `reason: str | None`（无默认值；非 `None` 时去除首尾空白后长度须在 `1..200` 之间），`lookup_targets` 的参数是 `kind: Literal["location", "app", "product"] | None`、`keyword: str | None`（非 `None` 时去除首尾空白后长度 `1..100`）、`limit: int`（`1..30`）与 `offset: int`（`>= 0`）（均无默认值，配合工具回复信封携带 `self_note`）。删除 `start_activity`、旧 `start_side_activity` 的 `query` 分支、请求里的四个出行动作以及 `way`、`to`、`pay_app`（旧开始工具参数 `app` 亦已删除，仅 `ask_assistant` 具有个人助手应用名参数 `app`）。
+每个请求工具的每个参数都必须出现，多余字段拒绝；缺少必填字段时，纠错原因写明它在参数里的位置（`items.0.views`、`errands.0.item`），只写位置，不写该写什么。主工具的三个参数是 `action`、`target`、`detail`，副工具的四个参数是 `action`、`target`、`detail`、`prefer`（其中 `detail` 为必填可空字符串、非空时须含非空白字符：`purchase` 必须写 `null`，否则报 `detail must be null when action is purchase`；`interact` 打开内容 app 有明确目的时写去首尾空白 `1..200` 字简短意图，超限报 `detail must be at most 200 characters when action is interact`，随便浏览写 `null`），`search_world` 的参数是 `query` 与 `prefer`，`ask_assistant` 的参数是 `app`（非空白字符串，要打开的个人助手应用完整名称）、`prompt`（非空白字符串，去除首尾空白后长度 `1..1000`，超限抛 `ValueError("assistant prompt exceeds 1000 characters")`）与 `new_chat`（严格布尔值，开启新话题写 `true`，接着该应用当前对话追问写 `false`），`continue_activity` 的参数是 `reason: str | None`（无默认值；非 `None` 时去除首尾空白后长度须在 `1..200` 之间），`lookup_targets` 的参数是 `kind: Literal["location", "app", "product"] | None`、`keyword: str | None`（非 `None` 时去除首尾空白后长度 `1..100`）、`limit: int`（`1..30`）与 `offset: int`（`>= 0`）（均无默认值，配合工具回复信封携带 `self_note`）。删除 `start_activity`、旧 `start_side_activity` 的 `query` 分支、请求里的四个出行动作以及 `way`、`to`、`pay_app`（旧开始工具参数 `app` 亦已删除，仅 `ask_assistant` 具有个人助手应用名参数 `app`）。
 
 | 工具 | `action` | `target` / `query` / `app` | `detail` / `prompt` | `prefer` / `new_chat` |
 | --- | --- | --- | --- | --- |
 | `start_main_activity` | `travel` | `target`：目的地的地点名 | `detail`：出行方式名称 | 没有这个参数 |
 | `start_main_activity` | `interact` | `target`：当前所在地点的地点名 | `detail`：要做的那件事的名称 | 没有这个参数 |
 | `start_main_activity` | `sleep` | `target`：要睡的分钟数，只写数字，例如 `"470"` | `detail`：`null` | 没有这个参数 |
-| `start_side_activity` | `purchase` | `target`：商品名数组，一份一项 | 没有这个参数 | `prefer`：想用来下单的 app 名称，没有想法写 `null` |
-| `start_side_activity` | `interact` | `target`：恰含一个登记了内容的内容 app 名的数组 | 没有这个参数 | `prefer`：必须是 `null` |
+| `start_side_activity` | `purchase` | `target`：商品名数组，一份一项 | `detail`：必须是 `null` | `prefer`：想用来下单的 app 名称，没有想法写 `null` |
+| `start_side_activity` | `interact` | `target`：恰含一个登记了内容的内容 app 名的数组 | `detail`：有明确目的时写简短意图（1 至 200 字），随便浏览写 `null` | `prefer`：必须是 `null` |
 | `search_world` | 没有这个参数 | `query`：非空白自然语言搜索意图，不超过 200 字 | 没有这个参数 | `prefer`：意向使用且合法登记的下单 app 显示名，没有想法写 `null` |
 | `ask_assistant` | 没有这个参数 | `app`：已安装的个人助手应用完整显示名 | `prompt`：提问或追问正文（非空白，`1..1000` 字） | `new_chat`：开启新对话写 `true`，延续当前对话写 `false` |
 | `continue_activity` | 没有这个参数 | 没有这个参数 | `reason`：继续原因或 `null`（非空时 1 至 200 字） | 没有这个参数 |
@@ -54,8 +58,8 @@ flowchart LR
 `action` 由枚举保证，表外值按参数错误拒绝并给出全部允许值。`target` 解析到对象：出行与主工具的 interact 只认地点，
 购买只认商品，副工具的 interact 只认登记了内容的内容 app，睡眠的 `target` 不做名称解析；`search_world` 的 `query` 与 `ask_assistant` 的 `prompt` 均为自然语言正文，不做商品或地点名称解析。
 `ask_assistant` 的 `app` 由 `resolve_assistant_app` 在 `catalog.assistant_app_ids` 对应的个人助手应用显示名列表中执行精确与无损归一匹配（`object_labels.resolve_name`）：环境未安装任何个人助手应用时报定位在 `("app",)` 的 `ACTION_NOT_OFFERED`；唯一命中个人助手应用时返回对应 `app_id`（写法变化记入 `details.resolved`）；匹配多个个人助手应用时报定位在 `("app",)` 的 `NAME_AMBIGUOUS` 并返回各匹配应用的完整 `ask_assistant` 候选调用；未命中个人助手但匹配已知内容 app 或功能 app 时报定位在 `("app",)` 的 `ACTION_NOT_OFFERED` 并返回已安装个人助手候选，其余未知名称报定位在 `("app",)` 的 `NAME_NOT_FOUND` 并返回近名或已安装个人助手候选。反之，`name_book` 将未与可打开内容应用重名的个人助手应用登记为 `ASSISTANT_APP_KIND = "assistant_app"`：若人物误调 `start_side_activity(action="interact", target=["ChatGPT"])`，当场返回 `ACTION_NOT_OFFERED` 引导改调 `ask_assistant`；同时 `business_feedback._affected_fields` 按 `("task_name", "goals", "query", "app", "target")` 次序将 `ask_assistant` 的领域拒绝定位至 `("app",)`。
-`detail` 在该对象该动作列出的名称里解析：先精确匹配，再按无损归一（全半角、括号、空白）逐级放宽，唯一才受理，写法实际变化时记入 `details.resolved`。引擎不默认步行，不替人物换成相近的方式，也不替人物补一件事；
-出行的 `detail` 缺失、找不到或有歧义时这次出行不开始，候选是 `action` 为 `travel`、`target` 为目的地显示名、`detail` 为出行方式名称的完整调用。
+`detail` 的名称解析仅用于 `start_main_activity`（`travel` 的出行方式名称与地点 `interact` 的内容单元名称），在该对象该动作列出的名称里先精确匹配，再按无损归一（全半角、括号、空白）逐级放宽，唯一才受理，写法实际变化时记入 `details.resolved`。引擎不默认步行，不替人物换成相近的方式，也不替人物补一件事；
+出行的 `detail` 缺失、找不到或有歧义时这次出行不开始，候选是 `action` 为 `travel`、`target` 为目的地显示名、`detail` 为出行方式名称的完整调用。`start_side_activity(interact)` 的 `detail` 是自由意图短语，不做对象或内容标题名称解析，由按需内容过滤粗召回与 `ContentFilterRunner` 消费。
 
 `prefer` 不走名称解析。它只在下单 app（定义见[资源引擎](03-resource-engine.md)「app、内容与候选呈现」）的名称里用与 `detail` 相同的规整判断，唯一对上的那个就是意向 app。写的是不存在的名称、功能 app、个人助手 app、不卖东西的内容 app，或规整后对上多个，都按没有意向处理：不退回，不给候选，不记 `details.resolved`，不算名称类拒绝。`prefer` 每次都要写，没有想法写 `null`，空白字符串按参数错误退回；`start_side_activity` 的 `action` 是 `interact` 时必须是 `null`，否则按参数错误退回，原因是 `prefer must be null when action is interact`。意向在购买里怎样用见「购买、付款与收货」，在搜索里怎样用见「出行、内容与搜索」。
 
@@ -68,7 +72,7 @@ flowchart LR
 
 对不是当前地点的地点写 interact、把当前地点写成出行目的地，都只得到 `ACTION_NOT_OFFERED`。
 候选是可以照抄提交的完整调用 `{tool, arguments, note}`，至多三条；购买的候选只替换数组里出错的那一项。
-副工具的候选恒为 `action`、`target`、`prefer` 三个键：候选的动作是 `purchase` 时 `prefer` 照被退回的请求所写原样带上，是 `interact` 时为 `null`。只用于下单的 app 不会成为近名候选。
+副工具的候选恒为 `action`、`target`、`detail`、`prefer` 四个键：仅当原请求来自 `start_side_activity` 且候选动作是 `interact` 时，`detail` 照被退回请求原样保留，其余情况（包括 `purchase` 以及从 `start_main_activity` 改写为副工具的候选）`detail` 一律为 `null`（防止地点动作的 `detail` 泄漏进副工具候选）；候选动作是 `purchase` 时 `prefer` 照被退回请求原样带上，是 `interact` 时为 `null`。只用于下单的 app 不会成为近名候选。
 名称类纠错发生在个人沙盒 `AgentSandbox` 与宿主校验内，结果直接以 `tool` 消息回传同一 `AgentLoop` 进程内纠偏，不耗用模拟时间。
 
 主槽位与副槽位是引擎限制同一时刻最多做两件事的两个位置，一个槽位同一时刻只放一项活动。
@@ -80,7 +84,7 @@ flowchart LR
 
 进行中和刚结束待收尾的活动占槽位，暂停的活动不占。搜索与个人助手分别在计划结束时刻执行完 `LLM Search Session` 或 `AssistantSessionRunner` 后立即结算并写回 `concluded_at = current_time`，不留待收尾阶段，即刻让出副槽位。睡眠占主槽位，并要求副槽位没有进行中或待收尾的活动（也不得存在未结束的挂起搜索或个人助手咨询）；
 睡着时不能开始或恢复副槽位活动。新开始才受开始工具约束，恢复用 `report_status`：点名暂停的活动，它回到原来的槽位，
-该槽位须空着。系列换集和一次 app 使用自动接下一条都留在原活动、原槽位，不经开始工具。
+该槽位须空着。地点系列换集和内容 app 休闲浏览沿已审队列 `approved_queue` 顺播下一条都留在原活动、原槽位，不经开始工具。
 
 | 组合 | 能否同时进行 |
 | --- | --- |
@@ -209,7 +213,7 @@ stateDiagram-v2
 在地点做事和用内容 app 可以暂停，出行、睡眠、购买、搜索、个人助手不能；已结束活动必须由人物收尾，搜索与个人助手除外，二者到期完成时即自动结算并让出副槽位（`activity_control.finished_at` 对 `kind in {SEARCH, ASSISTANT} and status == COMPLETED` 不归入待收尾；未到期前若因外部事件提前唤醒，两者均允许调用 `conclude_activity` 提前取消，立即清空 `suspended_loop = None` 且不触发子会话模型调用）。
 此外，正在进行中的**跨城出行**（`origin.city_id != destination.city_id`）禁止在到达前调用 `conclude_activity` 提前结束跳回出发枢纽：提交时以 `ACTIVITY_PAUSE_UNAVAILABLE` 拒绝，工具层活动目标行同步将该活动的 `conclude_activity` 标为不可用；同城出行（`origin.city_id == destination.city_id`）仍可提前结束回到出发地。
 
-一次 app 使用进行中，在任何一次唤醒里都可以暂停：它放完一条就自动接下一条，没有整段的计划结束。
+一次内容 app 使用进行中，在任何一次唤醒里都可以暂停（无论单次目的查看还是休闲顺播，均不受地点活动 180 秒临近结束限制）。
 在地点做的事快做完时只能结束，不能暂停：进行中的在地点做的事离计划结束不足 180 秒时，`pause_activity` 以 `ACTIVITY_PAUSE_UNAVAILABLE` 拒绝，
 世界不变；恰好还剩 180 秒可以暂停。`conclude_activity` 不受这条限制，任何时候都可以用它结束，也可以什么都不做等它做完。
 计划结束取活动此刻的计划结束：系列按正在做的这一集算，恢复后的活动按恢复时重排的计划结束算。
@@ -286,7 +290,7 @@ stateDiagram-v2
 | 出发时没有进行中的副槽位活动 | 导航从出发那一秒起在前台 |
 | 出发时已有进行中的副槽位活动，或同一开始组一起开始了一项 | 导航一开始不在前台，不记零秒区间；那项活动停止执行时抽一次 |
 | 路上开始副槽位活动（用内容 app、买线上商品或调用 `ask_assistant` 咨询个人助手） | 导航在那一秒关闭 |
-| 路上一项副槽位活动停止执行：做完（含 `complete_assistants` 完结个人助手）、人物提前结束、付款失败、被暂停；一次 app 使用自动接下一条不算停止 | 抽一次（`navigation-return:{travel_activity_id}:{side_activity_id}`），一半概率回到前台；按真实停止的那一秒算，不等人物收尾 |
+| 路上一项副槽位活动停止执行：做完（含 `complete_assistants` 完结个人助手）、人物提前结束、付款失败、被暂停；内容 app 沿 `approved_queue` 顺播下一条不算停止 | 抽一次（`navigation-return:{travel_activity_id}:{side_activity_id}`），一半概率回到前台；按真实停止的那一秒算，不等人物收尾 |
 | 上一次没抽中，之后又有一项副槽位活动停止执行 | 再抽一次，每项活动一个键，每次都是一半概率 |
 | 抽中后同一秒人物又开始一项副槽位活动 | 区间长度为 0，不写事件 |
 | 副槽位活动与出行在同一秒结束 | 不抽，也没有可关闭的区间 |
@@ -376,14 +380,15 @@ stateDiagram-v2
 离计划结束不足 180 秒时只能结束。
 
 能打开的只有登记了内容的内容 app；打开只看内容，不显示商品，也不下单。
-用内容 app 时人物只写 app 名，做哪一条由引擎挑，按**全集组单元、按代表集验前提**统一筛选：
-- **全集单元筛选（`content_select.eligible_contents`）**：先由 `content_prerequisite.content_units` 基于目录完整系列 `catalog.contents_by_series` 与绑定到该 app 的全部独立内容组装完整单元（不再先按集过滤单条再拼单元）。
-- **不可重复耗尽过滤**：若单元声明 `repeatable` 为 `false` 且单元最小完成轮数不小于 `1`（独立内容已完成至少一轮，或系列全集每集均已完成至少一轮），整单元淘汰，不再参与挑选、推送与重播。
-- **代表集定位与前提判定**：在未耗尽的完整单元上经 `unit_target_episode` 与 `representative(unit, agent)` 求唯一待播代表集 `target_episode`（完成轮数最少者中集号最小、集号相同时 `content_id` 最小的一集），再判定 `not prerequisite_unmet(target_episode, stay, local_moment)`；仅当代表集此刻满足前提时，该单元才进入合格单元池（`target_episode` 未解锁时整部系列安全挂起等待：既不跳播后序集，也不重播前序集）。
-- **全入口同源**：`select_content`、`select_from_contents`、`autoplay_content`、`opening_duration`、`pinned_push_content` 与 `app_push._push_candidates` 共用上述全集单元筛选（`autoplay_content` 与 `app_push._push_candidates` 额外要求 `target_episode.pushable` 为真）。打开 app 挑起始条目保持推送钉住、最近未完成、已开始系列、未看单元、轮数最少的先后次序；预留排除也基于合格单元的 `target_episode` 计算。
-随机流的键仍是 `{activity_id}:{draw_index}`，打开时 `draw_index` 为 0，一次挑选至多抽一次，筛选本身不抽取，所以不含分集前提与 `repeatable: false` 的环境包挑选与推送结果不变。
-放完一条之后接哪一条按接续顺序，见下文。
-这个次序只用于内容 app，app 里的内容标题不是可写的名称；活动名为「进行<app 名>（M月D日 HH:MM 起）」。
+用内容 app 时人物写 `target = [app 名称]` 与可选简短意图 `detail`（有明确目的写 `1..200` 字，随便浏览写 `null`），`prefer` 必须为 `null`。具体消费哪一条、是否顺播以及到期推送哪一条，统一建立在**全集组单元、按代表集验前提**的基底候选池之上，并由**确定性粗召回（`Recall-K`）+ 隔离轻量过滤运行器（`ContentFilterRunner`）+ `Reroll` + 主线程 `Fact Guard`** 完成按需筛选与原子提交：
+- **全集单元基底筛选（`content_select.eligible_contents`）**：先由 `content_prerequisite.content_units` 基于目录完整系列 `catalog.contents_by_series` 与绑定到该 app 的全部独立内容组装完整单元；淘汰声明了 `repeatable: false` 且最小完成轮数不小于 `1` 的已耗尽单元；在未耗尽单元上经 `unit_target_episode` 与 `representative(unit, agent)` 求唯一待播代表集 `target_episode`（完成轮数最少者中集号最小、集号相同时 `content_id` 最小的一集），仅保留此刻 `not prerequisite_unmet(target_episode, stay, local_moment)` 的合格代表集。
+- **钉住推送直通（零模型调用）**：打开内容 app 且 `detail is None` 并命中 `pinned_push_content(contents, state, request)`（其中 `contents` 为 `eligible_contents(catalog, state, request)` 返回的合格内容元组）时，不经 `content_filter` 模型直接播放该已审推送条目，设置 `approved_queue = ()`、`autoplay_enabled = False`，播完该条即停等待收尾。
+- **确定性粗召回与分批（`content_filter_recall.recall_batches`）**：其余非钉住 `interact` 打开与到期 `app_push` 由 `LifeEngine.prepare_interact_filters` / `prepare_push_filters` 调用 `recall_batches(catalog, state, request, query)` 生成 `ContentFilterTaskSpec`：
+  - 预留排除经 `content_select.reserved_content_ids(state, request)` 统一计算（含本人其他进行中或暂停的 `interact` 活动当前内容，以及当前会话内任意 app 未释放推送）；`app_push` 通道硬排除全部预留且硬要求 `target_episode.pushable is True`；`interact` 通道在存在非预留代表集时排除预留且**不限制 `pushable`**（保证删除动态、查日历等 `pushable: false` 功能操作可被召回）。
+  - 词面相关性提升（仅 `interact` 通道且 `query_text = (intent or "").strip() or (self_note or "").strip()` 非空时）：提取 CJK 双字切片与小写 ASCII 词元计算命中分（命中 `title`/`series.title` 权重 `2`，命中 `summary` 权重 `1`，长度不少于 `2` 的词元精确命中 `title` 额外加 `3`）。
+  - 确定性随机打散与互不相交切批：按稳定键 `f"{seed_key}:{target.content_id}"` 取 `random_stream(state.random_state, key).random()`（`interact` 的 `seed_key` 为 `f"content-filter:{action_id}"`，`app_push` 的 `seed_key` 为 `f"content-filter:{scheduled_id}:{app_id}"`），按 `(-lex_score, 0 if position > 0 else 1, 0 if completed_rounds == 0 else 1, rng_score, target.content_id)` 升序截取前 `(1 + CONTENT_FILTER_MAX_REROLLS) * CONTENT_FILTER_BATCH_SIZE = 48` 条，每批 `CONTENT_FILTER_BATCH_SIZE = 12` 条切为 `1..4` 个互不相交候选批次，并附 `build_persona_brief(persona)`、`initial_state.prior_facts`、`build_recent_memory(context, agent_id, moment, max_chars=1200)` 与可选 `config.world_context` 交给 `RunHost` 并发运行 `ContentFilterRunner`。
+- **主线程 `Fact Guard` 二次核验与模式落盘**：`RunHost` 经 `LifeEngine.stage_content_filters` 将过滤结果暂存至 `EngineContext.staged_content_filters`（瞬态暂存，绝不序列化进 `WorldState`，并在 `commit_barrier` 与 `advance` 的 `finally` 中清空）。主线程权威重放 `InteractivityRuntime.start`（`ToolInvocation.sandbox_preview = False`）时弹出 `staged_content_filters["interact:{action_id}"]`：缺失暂存先记英文错误日志再抛 `ProtocolError`（零静默回退）；`mode == "empty"` 时抛 `ContentFilterEmptyError(app.name)` 交 `BarrierMerger` 走干净业务拒绝（见下文）；`mode in ("single", "browse")` 时二次核验 `staged.app_id == app_id` 且全部 `selected_ids` 属于当刻合法代表集，`single` 置 `approved_queue = ()`、`autoplay_enabled = False`，`browse` 置 `approved_queue = tuple(selected_ids[1:])`（至多 `CONTENT_FILTER_QUEUE_MAX_ITEMS = 5` 条含首条）、`autoplay_enabled = True`。
+内容 app 的打开与顺播完全由上述按需过滤与已审队列驱动，不采用无语义盲抽或无限连播；活动名为「进行<app 名>（M月D日 HH:MM 起）」。
 
 内容前提 `prerequisite` 的登记见[资源引擎](03-resource-engine.md)。判定只有一处，`content_prerequisite.prerequisite_unmet`：输入是内容行、停留地点和本地时刻，输出不满足的成员名，空即满足；它不读随机流，不改世界。
 停留地点是人物当前停留会话所在的地点；人在路上时没有停留地点，既不算在出发地也不算在目的地。
@@ -397,21 +402,26 @@ stateDiagram-v2
 
 ```mermaid
 flowchart TD
-    A["start_side_activity：action 为 interact，target 为内容 app"] --> B{"这个 app 登记了内容吗"}
+    A["start_side_activity：action 为 interact，target 为内容 app，带可选 detail"] --> B{"这个 app 登记了内容吗"}
     B -- "没有" --> Refuse["名称解析退回 ACTION_NOT_OFFERED（只用于购买 prefer 与 search_world 引导）"]
-    B -- "有" --> C["按目录全集组装单元，筛去 repeatable false 已读完单元，求各自代表集 target_episode"]
+    B -- "有" --> C["沙盒准入：按目录全集筛去 repeatable false 已读完单元并求 target_episode 验前提"]
     C --> D{"有代表集满足此刻前提的单元吗"}
-    D -- "没有" --> X["CONTENT_PREREQUISITE_UNMET（未耗尽单元列地点时段，全部已读完报无未读内容）"]
-    D -- "有" --> E["在合格单元代表集里按打开顺序挑一条"]
-    E --> F["开始并放完这一条，中途不再看前提"]
-    F --> G["调 next_episode 校验下一集前提与 repeatable 轮数，否则按接续顺序接其他合格代表集"]
+    D -- "没有" --> X["沙盒内直接退回 CONTENT_PREREQUISITE_UNMET（列地点时段或无未读内容）"]
+    D -- "有" --> P{"detail 为 null 且命中 pinned_push_content?"}
+    P -- "是" --> Fast["钉住推送直通：零模型调用，autoplay_enabled = false，播完即停"]
+    P -- "否" --> Recall["prepare_interact_filters 粗召回 1 至 4 批 + ContentFilterRunner 过滤与 Reroll"]
+    Recall --> Stage["stage_content_filters 暂存，BarrierMerger 主线程 Fact Guard 二次核验"]
+    Stage --> Mode{"过滤结论 mode"}
+    Mode -- "empty" --> EmptyRej["ContentFilterEmptyError 原子提交 CONTENT_PREREQUISITE_UNMET 业务拒绝并同刻交付"]
+    Mode -- "single" --> SingleRun["播放单条，autoplay_enabled = false，approved_queue = ()，播完即停"]
+    Mode -- "browse" --> BrowseRun["播放首条并写 approved_queue，autoplay_enabled = true，零调用顺播至队列耗尽"]
 ```
 
-登记了内容的 app 此刻没有任何合格单元时，对它的 interact 以 `CONTENT_PREREQUISITE_UNMET` 拒绝。
+登记了内容的 app 此刻没有任何合格单元时，沙盒对它的 interact 直接以 `CONTENT_PREREQUISITE_UNMET` 拒绝；此外，沙盒准入通过但非钉住推送经 `content_filter` 重抽耗尽返回 `mode == "empty"` 时，权威重放阶段由 `InteractivityRuntime.start` 抛出 `ContentFilterEmptyError(app.name)`（`BusinessRuleError` 子类，`error_code = "CONTENT_PREREQUISITE_UNMET"`、`public_reason = "No suitable new content is currently available in <app 名称>."`、`next_step = "Choose another action."`），由 `StartGroups.dispatch` 原样透传给 `BarrierMerger` 原子提交业务拒绝（见「原子性与恢复」）。
 它是副调用的对象条件，与 `LOCATION_CLOSED`、`PARCEL_NOT_READY` 同一层，判定发生在派发任何活动、开路上会话、收车费之前。
-工具层这个 app 一行的 `reason` 与受理的拒绝由同一个函数 `content_prerequisite.app_prerequisite_refusal` 产生，一字不差。
-恢复暂停的活动、自动接续和推送都不产生这个拒绝：自动接续找不到合格的下一条时，这次 app 使用停下等收尾；没有登记内容的 app 在名称解析时已被退回，到不了这一步。
-它是普通业务拒绝：不开始活动、不扣款、不消耗随机流、不改内容进度和推送状态，不产生 app 使用记录，直接在当前 `AgentLoop` 返回纠偏 `tool` 消息，不属于名称类拒绝。
+工具层这个 app 一行的 `reason` 与沙盒准入拒绝由同一个函数 `content_prerequisite.app_prerequisite_refusal` 产生，一字不差。
+恢复暂停的活动、已审顺播和静默推送都不产生这个拒绝：顺播队列耗尽或余项不再合格时，这次 app 使用停下等收尾；没有登记内容的 app 在名称解析时已被退回，到不了这一步。
+它是普通业务拒绝：不开始活动、不扣款、不改内容进度和推送状态，不产生 app 使用记录，不属于名称类拒绝（沙盒内拒绝即时回传当前 `AgentLoop`，`ContentFilterEmptyError` 经同刻 `rejection_feedback` 唤醒的配对 `role: "tool"` 回传主模型）。
 
 `app_prerequisite_refusal` 与 `app_time_state` 只读取该 app 中**剩余未耗尽单元各自当前的代表集 `target_episode`**（按 `target_episode.content_id` 升序）：
 - 若所有单元均因 `repeatable: false` 完整读完（剩余未耗尽单元为空）：`app_prerequisite_refusal` 返回 `CONTENT_PREREQUISITE_UNMET`，其 `reason` 为 `All content in <app 名称> has already been finished.`（`fix` 为 `null`）；`app_time_state` 返回 `无未读内容`。
@@ -453,48 +463,37 @@ flowchart TD
 `Nothing in 钉钉 can start now: it is not available today (next available Mon 10-19 08:00–10:00, 17:00–20:00).`。
 
 前提只卡一条内容的开始。打开 app 时判定一次，开始之后到这条放完，时段结束、人离开那类地点、到达别处、播报边界都不再判定，照常结算到内容末端；
-系列自动接下一集时须再次核验下一集此刻的内容前提与 `repeatable` 轮数，见下文接续顺序。一次 app 使用接另一部系列或另一条独立内容时只在那一秒合格的未耗尽单元代表集里挑，见下文的接续顺序。
-恢复不判定前提，接着做同一条内容。人物提前结束而留下进度的内容，下次被挑中属于再次开始：不合格时它不在合格单元代表集里，不挡住同一个 app 的其他合格单元；合格时仍按最近未完成优先，从保存的位置接着做。
-从检查点恢复运行时，对持久活动和会话推送的核对不加前提这一项：进行中的内容和已送达的推送此刻不满足前提都是合法状态。
+地点系列自动接下一集以及内容 app 休闲浏览从 `approved_queue` 弹出下一条时，均会按当前时刻与当前停留地点再次核验前提与 `repeatable` 轮数，见下文接续与顺播规则。
+恢复不判定前提，接着做同一条内容。人物提前结束而留下进度的内容，下次打开属于再次开始：不合格时它不在合格单元代表集里；合格时在 `recall_batches` 排序中享未完成优先权，被 `content_filter` 选中后从保存的位置接着做。
+从检查点恢复运行时，对持久活动和会话推送的核对不加前提这一项：进行中的内容、已审队列和已送达的推送此刻不满足前提都是合法状态（检查点仍经 `activity_validation.py` 校验 `approved_queue` 中每项 `cid` 均存在于目录且归属该 `app_id`，且非内容 app 活动恒满足 `approved_queue == ()` 与 `autoplay_enabled is True`，`autoplay_enabled is False` 时 `approved_queue == ()`）。
 
-同一次开始组里出行和用内容 app 一起提交时，前提的停留地点取本组请求生效之前的停留地点，也就是出发地，目的地不参与判断；整组核验和工具层读的都是出发前的世界，结论相同。
-核验成立后派发在开路上会话之前取一次停留地点，经 `ContentRequest.stay_location_id` 传给挑选，不因为人物此时已经算在路上而把刚核验通过的内容筛掉。
+同一次开始组里出行和用内容 app 一起提交时，前提的停留地点取本组请求生效之前的停留地点，也就是出发地，目的地不参与判断；整组核验、粗召回和工具层读的都是出发前的世界，结论相同。
+核验成立后派发在开路上会话之前取一次停留地点，经 `ContentRequest.stay_location_id` 传给启动与核验，不因为人物此时已经算在路上而把刚核验通过的内容筛掉。
 已经在路上的人物没有停留地点，带 `city_ids` 或 `location_kinds` 地点前提的内容不能开始，只带时段前提的内容照常按时刻判定。
-推送钉住仍读挑选当时的会话，即路上会话：出发前工具层显示的「有推送」和余量在同一次开始组出发后不兑现，按没有这条推送来挑。
+推送钉住仍读启动当时的会话，即路上会话：出发前工具层显示的「有推送」和余量在同一次开始组出发后不兑现，按非钉住推送路径经 `content_filter` 过滤启动。
 
-整点推送处理时，一个内容 app 的候选内容是：当前会话里这个 app 还没有推送，且该 app 经全集单元筛选（`content_select.eligible_contents`）合格的未耗尽单元代表集 `target_episode` 中标了 `pushable` 的条目（`app_push._push_candidates`）。
-「此刻」取推送事件到期的那一秒，停留地点取该秒活动结算之后的停留会话，恰在整点到达算已经到了；人在路上时带 `city_ids` 或 `location_kinds` 前提的内容都不是候选。因此同一系列的首集可以标 `pushable: false`，待次日或抵达对应城市后由标 `pushable: true` 的后续代表集进入推送候选。
-候选为空的 app 不参加抽取，全部 app 都没有候选时写 `{kind: "app_push", pushed: false, session_id}`；抽取、载荷、每段会话每个 app 至多一条、完成释放都不变。
-推送送达之后前提可能不再满足（或单元已消费完）。打开 app 时先筛后挑，被推送的那条不在合格单元代表集里就不钉住，活动的 `pinned_by_push_id` 为 `null`，推送保持 `pending`，不记打开；筛后没有任何合格单元时照上面的拒绝处理。
-推送不撤回，仍占着这段会话里该 app 的名额，停留结束时照旧过期；同一段停留里时段再次到来而它仍未释放时恢复优先。
-是否会钉住由 `content_select.pinned_push_content` 一处判定：当前会话里这个 app 有未释放的推送，并且它指向的内容在合格单元代表集里。
+整点推送处理分为推进前过滤与到期提交两步：
+- **推进前粗召回与过滤（`LifeEngine.prepare_push_filters(target)`）**：在时钟推进至 `target` 之前，按 `(sequence, scheduled_id)` 升序扫描到期的 `ScheduledKind.APP_PUSH`（对恰在 `target` 到达的出行预先投影到达后的目标停留点与空推送会话），调用 `app_push._push_candidates` 选出当前会话尚无推送、经 `eligible_contents` 合格且标有 `pushable: true` 且**已排除 `reserved_content_ids`** 的候选内容 app；若候选非空，沿固定随机键 `scheduled_id` 确定性选定候选 `app_id`，再按 `RecallQuery(channel="app_push", seed_key=f"content-filter:{scheduled_id}:{app_id}")` 调用 `recall_batches` 构造 `ContentFilterTaskSpec`（`wakeup_id = None`、`action_id = None`、`scheduled_id = event.scheduled_id`），交由 `RunHost` 并发运行 `ContentFilterRunner` 并经 `stage_content_filters` 暂存。
+- **到期核验与落盘（`app_push.issue_app_push`）**：时钟到达 `target` 执行 `apply_scheduled_effect` 时，无候选应用直接写静默不推 `{kind: "app_push", pushed: false, session_id}`；存在候选应用但缺失暂存结果时记英文错误日志并抛 `ProtocolError`（零静默回退）；暂存结果为 `mode == "empty"` 时同样写静默不推 `{kind: "app_push", pushed: false, session_id}` 且 `wake = None`，同时经 `ScheduledOutcome.filter_drafts` 在 `process_scheduled_events` 中将占位 `occurred_at == 0` 覆写为 `state.current_time` 后同事务落盘全部 `content_filter` 模型证据；暂存结果为 `mode == "push"` 时，主线程二次执行 `Fact Guard` 核验 `staged.app_id in candidates` 且 `staged.selected_ids[0]` 属于当刻合法未预留 `pushable` 代表集（违规记英文错误日志并抛 `ProtocolError`），通过后写入 `AppPush` 与 `app_push` 事件（每段会话每个 app 至多一条、完成释放不变）。
+推送送达之后前提可能不再满足（或单元已消费完）。打开 app 时先筛后判，被推送的那条不在合格单元代表集里就不钉住，活动的 `pinned_by_push_id` 为 `null`，推送保持 `pending`，不记打开；筛后没有任何合格单元时照上面的拒绝处理。
+推送不撤回，仍占着这段会话里该 app 的名额，停留结束时照旧过期；同一段停留里时段再次到来而它仍未释放时恢复直通优先。
+是否会钉住由 `content_select.pinned_push_content` 一处判定：当前会话里这个 app 有未释放的推送，并且它指向的内容在合格单元代表集里（仅当 `detail is None` 时触发零模型调用直通）。
 
-一条内容做到末端、进度保存之后，按接续顺序判定接不接、接哪一条。在地点做的事只用「下一集」一行；
-一次 app 使用（活动私有数据 `app_id` 非空的 interact 活动）全部规则都用。打开 app 时挑起始条目的打开顺序不受影响。
+一条内容做到末端、进度保存之后，按活动容器类别分别决定接续与顺播：
 
-| 行 | 何时适用 | 接哪一条 | 抽取 |
+| 活动类型 | 适用条件 | 下一条来源与校验 | 模型与随机调用 |
 | --- | --- | --- | --- |
-| 下一集 | 刚放完的是系列的一集，并且有集号更大、完成轮数低于这一集刚放完后的轮数的集；且该紧邻候选集同时满足：未因 `repeatable` 为 `false` 达到或超过单轮（候选集已完成轮数须为 `0`），以及此刻 `prerequisite_unmet(candidate, stay_location, local_moment)` 为空 | 满足条件的集里集号最小的一集，从它保存的位置接着放；不看 `pushable` 与预留（一旦前提不满足或不可重复耗尽则返回 `None`，正常停下不跳播） | 不抽 |
-| 另一部系列 | 只用于一次 app 使用：刚放完的是系列的一集，而下一集一行没有找到 | 这个 app 里另一部开始过、没放完且未耗尽的系列，取最近放过的一部（各集最近一次消费时刻的最大值从晚到早，相同时代表集的 `content_id` 小的在前），放它的代表集，从保存的位置接着放 | 不抽 |
-| 没看过的独立内容 | 只用于一次 app 使用：刚放完的是独立内容 | 这个 app 里一条没有任何进度记录、且此刻合格的独立内容 | 候选按 `content_id` 升序，抽一次 `randrange` |
-| 没有 | 适用的那一行没有候选 | 活动照旧做完：状态 `completed`，边界 `planned_end`，等人物收尾 | — |
+| 地点内容（`app_id is None`） | 刚做完的是系列的一集，且经 `content_select.next_episode(catalog, agent, content, rounds, (stay_location, local_moment))` 存在集号更大、完成轮数低于刚做完后轮数、未因 `repeatable: false` 耗尽且此刻 `prerequisite_unmet` 为空的紧邻集 | 取集号最小的一集从保存位置接着做；前提不满足或已耗尽则返回 `None` 停下不跳播 | 不抽、零模型调用 |
+| 内容 app 单条或钉住推送（`autoplay_enabled is False`） | 本次打开由 `detail` 目的性过滤或随便浏览（`detail is None`）返回 `single`，或由钉住推送直通启动（`approved_queue = ()`） | 不顺播，直接返回当前活动进入 `completed`（边界 `planned_end`）等待人物收尾 | 不抽、零模型调用 |
+| 内容 app 休闲浏览队列（`autoplay_enabled is True`） | 本次打开由 `detail is None` 经 `content_filter` 返回 `browse`（`selected_ids` 含 `1` 至 `5` 条，首条即刻播放，其余 `0` 至 `4` 条 `selected_ids[1:]` 写入 `ActivityState.approved_queue`） | 沿 `approved_queue` 顺序弹出下一条此刻仍满足 `present_location` 前提、未因 `repeatable: false` 耗尽且未被 `reserved_content_ids` 预留的 `content_id`，经 `_continue` 接续播放并写回剩余 `approved_queue`；队列耗尽或余项均不合格即返回进入 `completed` 等待收尾 | 不抽、零模型调用（绝不盲抽新内容） |
+| 其余情形（非系列地点内容、系列末集或无后续条目） | 无后续条目 | 活动照旧做完：状态 `completed`，边界 `planned_end`，等人物收尾 | — |
 
-开始过、没放完的系列，指有一集的完成轮数多于各集的最小轮数，或有一集保存的位置大于零；各集轮数相同、位置都为零的系列不算，放完一整轮的也不算（`repeatable` 为 `false` 且最小轮数不小于 `1` 的已耗尽系列同样不计入）。
-代表集是轮数最少的各集里集号最小的一集。「另一部系列」与「没看过的独立内容」两行的候选都通过全集单元筛选并同时满足三条，`pushable` 看的是将要放的那一条（代表集）：
-`pushable` 为真；此刻代表集满足前提；不是预留。
-预留是人物别的进行中或暂停的 interact 活动正在放的内容，以及当前会话（一段停留，或一段路）里任何 app 未释放的推送；刚放完的那一条所在的单元（系列按标题，独立内容按身份）同样排除。
-这些排除都是硬的，排空了就是没有，不像打开顺序那样排空时退回不排除；接续顺序也没有打开顺序那样退回轮数最少、重放看过的内容。
-停留地点取 `admission.present_location` 在这一秒结算活动时的值。到达的那一秒先结算全部活动、后切换会话，所以那一秒的挑选仍按路上算：没有停留地点，带地点前提的内容不合格。
-
-接上的一条留在原活动、原槽位：状态回到 `active`，活动私有数据换成这一条（带上 `played` 与 `accepted_event_id`，`pinned_by_push_id` 为空），
+顺播或系列接上的一条留在原活动、原槽位：状态回到 `active`，活动私有数据换成这一条（带上 `played` 与 `accepted_event_id`，`pinned_by_push_id` 为空，`draw_index` 递增仅作计数），
 计划结束取上一次结算时刻加这一条的余量，计划时长取已做时长加余量，活动反馈重新排，进度播报的锚点不动。
-`draw_index` 每接一条加一，上述各条接续路径都加；抽「没看过的独立内容」时用加一后的值作随机键 `{activity_id}:{draw_index}`，挑选请求的 `previous_content_id` 是刚放完的那一条。
-接上的一条不打开也不释放推送；放完一条照旧释放指向它的推送。所以接另一部系列或另一条独立内容时，未释放的推送指向的内容一直算预留，留到人物下次打开那个 app 时按打开顺序钉住；下一集一行不看预留，接到推送指向的那一集时，放完照旧释放那条推送。
-各条之间的边界照常是结算边界：每条有自己的 `activity_progress`（`data.content` 是这一条）、自己的内容消费与已核验经历，按自己的缓解档位结算；
-这些边界不是唤醒原因，不增加决策。一次 app 使用因此在人物收尾、或接续顺序找不到下一条时才结束，人物只能在别的唤醒原因带来的决策里结束它。
-下一集一行是 `content_select.next_episode(catalog, agent, content, rounds, (stay_location, local_moment))`，后两项是 `content_select.autoplay_content`，都只读、至多抽一次，由 `interact._complete_content` 组合。
-
-`next_episode` 与 `activity_control._continues_with_next_episode` 均按当前 `(stay_location, local_moment)` 判定：若紧邻后序集受 `repeatable: false` 单轮约束或此刻 `prerequisite_unmet` 非空，立即返回 `None` 正常结束当次条目，不再击穿未来日期或异地前提。内容进度按人物与内容共享，跨 app 和地点不重新从零计算。
+停留地点取 `admission.present_location` 在这一秒结算活动时的值。到达的那一秒先结算全部活动、后切换会话，所以那一秒的顺播前提校验仍按路上算：没有停留地点，带地点前提的内容跳过。
+接上的一条不打开也不释放推送；放完一条照旧释放指向它的推送。
+各条之间的边界照常是结算边界：每条有自己的 `activity_progress`（`data.content` 是这一条）、自己的内容消费与已核验经历，按自己的缓解档位结算；这些边界不是唤醒原因，不增加决策。
+地点系列的 `next_episode` 与 `activity_control._continues_with_next_episode` 均按当前 `(stay_location, local_moment)` 判定：若紧邻后序集受 `repeatable: false` 单轮约束或此刻 `prerequisite_unmet` 非空，立即返回 `None` 正常结束当次条目，不再击穿未来日期或异地前提。内容进度按人物与内容共享，跨 app 和地点不重新从零计算。
 暂停不推进内容；通过 `report_status` 按活动名恢复时，要求当前人在实际开始地点，并读取最新共享进度，
 不重新选内容，也不重新检查营业、包裹、单元被占和是否开放。暂停的活动没有进行中的结算区间，之后任何时刻、在原地或别处
 都可以用 `conclude_activity` 结束。
@@ -506,8 +505,8 @@ flowchart TD
 活动的状态仍是 `cancelled`，终局说法仍是「提前结束」，不另记事件，也不结算完成效果。想留着进度回头接着做，用 `pause_activity`。
 用内容 app 不变：结束后正在放的那条保留位置，下次被挑中接着放。
 人物用 `conclude_activity` 结束一次进行中或暂停中的 app 使用时，状态同样是 `cancelled`，但终局说法（`activity_control.ending_phrase`）
-和结束结果的 `details.outcome`（`activity_evidence.conclusion_outcome`）都是「结束使用」，这两处读同一个判定：自动接续之下 app 使用没有计划结束，结束它不算提前。
-每个内容 app 都这样，只有一条内容的也是；没有可接的内容而做完的仍是「按计划结束」与「完成」，运行截止时被截断的仍是「提前结束」。
+和结束结果的 `details.outcome`（`evidence/activity.py` 的 `activity.conclusion_outcome`）统一记为「结束使用」；
+单条播完或 `approved_queue` 播完而自然结束的仍是「按计划结束」与「完成」，运行截止时被截断的仍是「提前结束」。
 
 正秒结算产生真实内容证据。
 绑定到地点类型的内容写了 `completion_effects`（成员与档位见[资源引擎](03-resource-engine.md)「app、内容与候选呈现」）时，
@@ -625,7 +624,7 @@ stateDiagram-v2
 
 受理后沙盒保存 `SuspendedLoopState(kind="assistant", ...)`。若等待回复期间因外卖送达或行程到站触发了提前 `regular` 唤醒并提交了新边界调用（原 `suspended_loop.pending_tool_call_id` 已被该次唤醒消费配对、不在最新 `day_session.pending_boundary_calls` 中），`AgentSandbox.finish_wakeup` 与 `BarrierMerger._finish_committed_agent` 自动清空旧 `suspended_loop = None`；待个人助手到达 `planned_end_at` 完成结算后，人物以 `planned_end` 常规差量唤醒并从进度层带入记录无损读取回复与核验卡片，严守 `DaySessionState` 工具调用配对不变量。
 
-时钟推进至 `planned_end_at` 且活动仍为 `ACTIVE` 时，`RunHost` 调用 `LifeEngine.due_assistants()` 为每项到期活动构造 `AssistantTaskSpec` 与纯只读 `AssistantContextView`（实现 `AssistantContextHandle` 协议，零世界状态副作用）：
+时钟推进至 `planned_end_at` 且活动仍为 `ACTIVE` 时，`RunHost` 调用 `LifeEngine.due_assistants()` 为每项到期活动构造 `AssistantTaskSpec`（通过 `persona_role = compile_persona_role(persona)` 注入与 `生活决策` 逐字节相同的统一静态 `Role`）与纯只读 `AssistantContextView`（实现 `AssistantContextHandle` 协议，零世界状态副作用）：
 
 - **在途目的地城市锚定**：人物停留时（`present_location` 非空）取 `anchor_location_id = agent.location_id`；人物出行在途时（`present_location` 为空）取当前进行中 `ActivityKind.TRAVEL` 活动的 `destination_id` 作为 `anchor_location_id`。`SearchCatalogView` 与 `project_goods_row(inputs, state, origin, goods_id, scoped_app_id)`（`origin` 支持传入 `(agent_id, anchor_location_id)`）统一以 `anchor_location_id` 锚定门店城市范围与可达地点起点：线上商品在途直接报 `available = True, now = "可以下单"`；实体门店商品在途按目的地门店此刻是否营业返回 `"当前在途，抵达目的地后可到店或外卖下单"` 或 `"当前在途需抵达后下单，且目的地门店此刻未营业"`，并在 `inspect_goods_offers` 在途响应中附带 `buyable_in_transit: bool`。个人助手的 `search_goods` 用与「搜索」相同的商品候选次序，随机键里的 `action_id` 是开始这次 `ask_assistant` 咨询的那条动作；同一次咨询里各次查询的次序一致。
 - **只读记忆与看法查询（`query_memories`）**：复用 `observation/memory/search.py::search_memory` 读取 `cutoff_seq` 及以前本人已发布今天条目全文与日/月/年回顾（不受主循环单次唤醒三次检索上限限制，时间或关键词规则错误转为工具错误字典回传纠偏）；`include_views = True` 时附加脱敏后的本人 `views: {"relationships": [...], "preferences": [...]}`（剥离内部条目 ID）。
@@ -804,14 +803,14 @@ stateDiagram-v2
 运行开始时由初始待处理原因表达。体感分级没有变化时，睡醒的原因列表是 `planned_end`、`session_open`、
 `no_active_activity`；这一觉不短于重估间隔时，照醒着时的规则还多一项 `reconsideration_interval`。
 同一边界同一类别只计一次，`planned_end` 与 `session_open` 同属 `time_boundary`，
-按类别订阅的回调只执行一次。`rejection_feedback` 出现在跨人物资源冲突被 `BarrierMerger` 回滚后同刻再唤醒时（沙盒内业务拒绝直接在当前 `AgentLoop` 内部纠偏）。
+按类别订阅的回调只执行一次。`rejection_feedback` 出现在两类同刻再唤醒场景：跨人物资源冲突被 `BarrierMerger` 回滚后，以及非钉住内容 app 打开经 `content_filter` 重抽耗尽由 `BarrierMerger` 原子提交 `ContentFilterEmptyError`（`CONTENT_PREREQUISITE_UNMET`）业务拒绝后（沙盒内业务拒绝直接在当前 `AgentLoop` 内部纠偏）。
 
 天气与气温由冻结 `Catalog` 统一提供（优先读取 `catalog/weather.jsonl` 声明的分城逐日实况；未配置或零行时由 `Catalog` 按种子确定性合成），`WorldState` 不再保存 `weather_by_date`。
 各运行入口通过 `Catalog.daily_weather(city_id, local_date)` 读取当日条件与极值，并通过[交换引擎](02-exchange-engine.md)的跨零点分段半余弦插值求出整数当前气温 `temperature_c`（在途时人物主循环`环境层`锚定出发城并随到达提交切换目的城，而`个人助手子会话`在途即按 `resolve_anchor_location` 前瞻锚定目的城）。每个实际本地午夜，按目录已登记的全部 `city_id` 升序各自写出一条 `environment_event`（`kind = "weather"`，`scheduled_id = weather-{city_id}-{local_date}`，封闭字段集 `{kind, city_id, local_date, condition, speed_factor, min_temp_c, max_temp_c, scheduled_id}`）。
 日历同样在实际本地午夜登记，时间回调只在数据集声明的时间登记；
 绝对时钟在夏令时变化时仍单调推进。停止时先完成真实结算和正常 run_end 回调，再写终态。
 
-零点边界（不是运行终点）的推进提交之后依次执行：日回顾、月回顾（每月第一个零点）、年回顾（每年第一个零点）、零点计划（`plan_inputs._persona` 向零点计划 `人物` 段注入姓名、背景原文、非空的 `日常习惯` 与 `常用媒介`、健康习惯、社交风格及午饭至就寝时段，不再注入静态周维度处境，由计划日期、背景时间线、上一天目标与已核验经历自然驱动跨月演进），随后 `LifeEngine.decide_midnight_rhythm()` 在提交新一天世界状态时将全员 `agent.day_session` 置为 `None` 完成跨日重置（各人物手机应用内的 `agent.assistant_threads` 个人助手会话历史原样保留跨日延续）；`prepare_plan_day` 与 `memory_digest` 均不使用 `sort_keys=True`，保留静态字段前置、动态字段置后的构造顺序以配合网关前缀缓存。
+零点边界（不是运行终点）的推进提交之后依次执行：日回顾（输入对象首键为与 `生活决策` 逐字节相同的统一静态 `人设层`）、月回顾（每月第一个零点，零人设注入）、年回顾（每年第一个零点，零人设注入）、零点计划（`day_plan_inputs` 按固定前缀顺序依次注入与 `生活决策` 逐字节相同的统一静态 `人设层`、`initial_state.prior_facts` 对应的 `既往事实`、非空时写入的 `当前阶段目标` 与由 `[sociology.work_schedule]` 生成的 `上班安排`，再接 `计划日期`、上一天目标与已核验经历自然驱动跨月演进），随后 `LifeEngine.decide_midnight_rhythm()` 在提交新一天世界状态时将全员 `agent.day_session` 置为 `None` 完成跨日重置（各人物手机应用内的 `agent.assistant_threads` 个人助手会话历史原样保留跨日延续）；`prepare_plan_day` 与 `memory_digest` 均不使用 `sort_keys=True`，保留静态字段前置、动态字段置后的构造顺序以配合网关前缀缓存。
 最后判定这一秒的唤醒与下一次唤醒时间，所以这一秒的第一次唤醒看得到刚登记的回顾与计划；运行宿主每次提交共同检查点之后（新建运行的初始检查点、反事实分支的干预检查点与每一步的检查点），以及普通恢复启动时、首次唤醒之前，
 按同一次序补做（触发点见[运行装配与决策循环](10-runtime.md)「时钟屏障与并发唤醒循环」）；运行到终点时都不做。回顾与计划都不是决策、不经人物，规则见[人物](06-agent.md#agent-日月年回顾)
 「日、月、年回顾」与[人物](06-agent.md#agent-零点计划)「零点计划」。
@@ -862,16 +861,18 @@ B_D 只有时钟到达 D 日零点之后才确定，在那之前读取是完整�
 报 `Engine world differs from the committed world`，不写这条观察、不调用模型、不提交这一步；运行失败事件不比较，
 照常写入。模型请求与响应、记忆更新、行动请求和零点计划与回顾失败时的模型证据只追加证据，不比较。
 
-`AgentSandbox` 为每位就绪人物持有深拷贝沙盒世界（候选世界）：活动与已处理动作两个集合各换一个新容器，与当前世界共享没有变的条目，其余部分完整复制，并通过 `lookup_targets`、`compact_snapshot` 与 `finish_wakeup` 同步接口维护 `_loaded_target_keys` 与 `_delivered_layers`（仅在初始化、`lookup_targets`、非终结 `dispatch_world_tool` 与 Compaction 时更新，终结边界工具不覆盖）。
+`AgentSandbox` 为每位就绪人物持有深拷贝沙盒世界（候选世界）：活动与已处理动作两个集合各换一个新容器，与当前世界共享没有变的条目，其余部分完整复制，并通过 `lookup_targets`、`compact_snapshot` 与 `finish_wakeup` 同步接口维护 `_loaded_target_keys` 与 `_delivered_layers`（仅在初始化、`lookup_targets`、非终结 `dispatch_world_tool` 与 Compaction 时更新，终结边界工具不覆盖）。沙盒派发开始调用时构造 `ToolInvocation(..., sandbox_preview=True)`：对非钉住推送的内容 app 打开仅完整执行请求校验、名称解析与 `app_prerequisite_refusal` 准入校验并以首个合格代表集生成丢弃式沙盒预览活动使边界退出 `AgentLoop`，绝不调用过滤模型也不向主模型回传该预览内容。
 候选世界改动条目一律换成新条目、从不原地修改（见[状态与序列化](09-io-formats.md)「世界、人物与活动」），所以沙盒尝试
 被丢弃、冲突回滚或正常提交，已提交世界都保持原样，推进与提交前后的比较（阈值回调、导航前台、购买前台区间、停留进出）总能看到真实的
-提交前世界。`ObservationBuilder.layer_changes(before, after)` 将内部观察键 `("environment_layer", "memory_layer", "todo_layer", "progress_layer", "tool_layer")` 映射为公开层键 `("环境层", "记忆层", "待办层", "进度层", "工具层")` 计算精细子键级差量（全等层完全省略）：`环境层` 逐键比对 `observed_at`、`body`（仅含发生分级变化的体感子键）、`palate`（变了整份输出）、`location`、`weather`、`temperature_c`、`duty`、`tomorrow`；`记忆层` 比对 `可查`、`近三天` 与 `今天`（严格前缀追加输出 `今天_append`，同日搜索或个人助手恢复尾部覆写输出 `今天_tail`）；`待办层` 逐键比对 `paused_activities`、`errands`、`orders`、`day_plan`；`进度层` 逐键比对 `session_started_at`、`events`（严格前缀追加输出 `events_append`）与 `rejected_today`（严格前缀追加输出 `rejected_today_append`）；`工具层` 比对 `gate`、`callable_index` 并按 `(kind, name)` 对比 `targets` 生成 `group_deltas`（对 `added`/`updated` 显式调用 `tool_groups.compact` 压缩并省去空列表键）。
+提交前世界。`ObservationBuilder.layer_changes(before, after)` 将内部观察键 `("environment_layer", "memory_layer", "todo_layer", "progress_layer", "tool_layer")` 映射为公开层键 `("环境层", "记忆层", "待办层", "进度层", "工具层")` 计算精细子键级差量（全等层完全省略）：`环境层` 逐键比对 `observed_at`、`body`（仅含发生分级变化的体感子键）、`palate`（变了整份输出）、`location`、`weather`、`temperature_c`、`duty`、`tomorrow`；`记忆层` 比对 `可查`、`既往事实`、`近三天`（三者日内恒定不产生冗余差量）与 `今天`（严格前缀追加输出 `今天_append`，同日搜索或个人助手恢复尾部覆写输出 `今天_tail`）；`待办层` 逐键比对 `paused_activities`、`errands`、`orders`、`day_plan`；`进度层` 逐键比对 `session_started_at`、`events`（严格前缀追加输出 `events_append`）与 `rejected_today`（严格前缀追加输出 `rejected_today_append`）；`工具层` 比对 `gate`、`callable_index` 并按 `(kind, name)` 对比 `targets` 生成 `group_deltas`（对 `added`/`updated` 显式调用 `tool_groups.compact` 压缩并省去空列表键）。
 
 各人物在 `AgentLoop` 内部仅把草稿缓存在私有沙盒 `AgentSandbox` 内，待并发协程全部退出后交由 `BarrierMerger` 处理：
-- `BarrierMerger._build_wakeup`：从只读存储预装配 `AgentWakeupInput`（含 `run_id`、`local_date`、`day_session`、`boundary_delta_payload`、`resume_result_payload` 与 `settled_day_events`），若检测到 `agent.day_session` 存在且 `local_date != 当前本地日期`，一律按过期会话丢弃置为 `None`。
-- `BarrierMerger.commit_barrier`：按 `agent_id` 升序依次核验跨人物冲突。无冲突分支将 `SandboxOutcome.day_session`（`AgentState.day_session`）连同证据草稿在单次 SQLite 事务中原子合入，并将 `SandboxOutcome.compaction_records` 写为 `environment_event`（`kind="day_session_compacted"`，`visibility="system"`，`source_kind="environment"`）及 `"DAY_SESSION_COMPACTED"` 运维日志。若后位人物的前置条件已被前位人物的提交改变，`_conflict_rollback(before, agent_id)` 直接保留回滚基准 `before.agents[agent_id]` 中本轮唤醒开始前的 `day_session`，彻底丢弃失败沙盒内的全部中间推理、Compaction 变更与局部目标加载，重置 `next_decision_at = before.current_time`（附加 `"rejection_feedback"` 唤醒原因，不写入工作区 `MEMORY.md`），由下一次同刻屏障重新以干净的唤醒前会话状态重算。
+- `BarrierMerger._build_wakeup`：从只读存储预装配 `AgentWakeupInput`（含 `run_id`、`local_date`、`day_session`、`boundary_delta_payload`、`resume_result_payload` 与 `settled_day_events`），若检测到 `agent.day_session` 存在且 `local_date != 当前本地日期`，一律按过期会话丢弃置为 `None`。当 `"rejection_feedback" in obs.get("wake_reasons", ())` 时，`_regular_boundary_delta(context, agent_id, day_session, obs)` 从当前秒的已提交 `action_result(status="rejected")` 读取最新拒绝结果，构造 `{"ok": False, "result": public_result(...), "boundary": ..., "changes": ...}` 经配对 `role: "tool"` 交付主模型（成组开始拒绝时 `LifeAgent._boundary_tool_messages` 向组内全部挂起调用传递 `ok: False`）。
+- `BarrierMerger.prepare_interact_filters` 与 `stage_content_filters`：扫描沙盒产出的非钉住内容 app 打开任务，由 `RunHost` 并发运行 `ContentFilterRunner` 后校验 `task_key` 非空无重复且 `mode` 与 `selected_ids` 自洽，通过后写入瞬态 `EngineContext.staged_content_filters`（违规先记英文错误日志再抛 `ProtocolError`）。
+- `BarrierMerger.commit_barrier`：按 `agent_id` 升序以 `ToolInvocation(..., sandbox_preview=False)` 进行权威重放并核验跨人物冲突。重放前先按动作收集关联 `staged_content_filters` 中的全部 `filter_drafts` 并将占位 `occurred_at == 0` 覆写为 `staged.current_time`，保证无论成功还是空结果拒绝，过滤模型证据一律同事务落盘。无冲突分支将 `SandboxOutcome.day_session`（`AgentState.day_session`）连同证据草稿在单次 SQLite 事务中原子合入，并将 `SandboxOutcome.compaction_records` 写为 `environment_event`（`kind="day_session_compacted"`，`visibility="system"`，`source_kind="environment"`）及 `"DAY_SESSION_COMPACTED"` 运维日志。若单条或成组边界在权威重放中捕获 `StartGroups.dispatch` 透传的 `ContentFilterEmptyError`，保留该次唤醒中在边界操作前已重放成功的零耗时控制操作与前序草稿，排空失败边界草稿后经 `group_rejection` 为失败边界写出 `action_requested`、`action_rejected`、`action_result(status="rejected", error_code="CONTENT_PREREQUISITE_UNMET")` 与已收集的 `filter_drafts`，原样落盘 `outcome.day_session` 并附加 `"rejection_feedback"` 调度同刻再唤醒（不触发跨人物冲突回滚）。若后位人物的前置条件已被前位人物的提交改变，`_conflict_rollback(before, agent_id)` 直接保留回滚基准 `before.agents[agent_id]` 中本轮唤醒开始前的 `day_session`，彻底丢弃失败沙盒内的全部中间推理、Compaction 变更与局部目标加载，重置 `next_decision_at = before.current_time`（附加 `"rejection_feedback"` 唤醒原因，不写入工作区 `MEMORY.md`），由下一次同刻屏障重新以干净的唤醒前会话状态重算。`commit_barrier` 与 `TimeAdvanceCoordinator.advance` 均在 `finally` 块清空 `staged_content_filters`。
+- `BarrierMerger.record_failed_evidence(agent_id, wakeup_id: str | None, drafts)`：放宽 `wakeup_id` 支持 `None`，使 `app_push` 触发的 `content_filter`（`occurred_at = 0`）在异常中止时可无损对齐至已提交 `state.current_time` 补写失败证据。
 
-共享时钟结算与事件在同一事务提交，共同检查点保存共同世界（含各人物 `AgentState.assistant_threads`、`AgentState.suspended_loop` 与 `AgentState.day_session`）和全体人物工作区。
+共享时钟结算与事件在同一事务提交，共同检查点保存共同世界（含各人物 `AgentState.assistant_threads`、`AgentState.suspended_loop`、`AgentState.day_session` 及内容活动 `ActivityState.approved_queue` / `autoplay_enabled`，不含瞬态 `staged_content_filters`）和全体人物工作区。
 恢复严格核对原始 `personas/*.toml`、`config.toml`、目录、内存地图和完整 `ModelIdentity`；反事实干预 `apply_counterfactual` 强制清空全部人物的 `suspended_loop = None` 与 `day_session = None`（保留检查点前已提交的 `assistant_threads`）；只读重放只消费冻结事实。
 
 唤醒身份 `wakeup_id` 为 `f"{run_id}:wake:{current_time}:v{state.version}:a{agent_id}"`，动作身份 `action_id` 为 `{wakeup_id}:action:{序号:04d}`，由人物一侧在唤醒会话内形成（见[人物](06-agent.md)「宿主模型协议」）。沙盒与屏障登记时

@@ -145,6 +145,20 @@ def _as_model_response(payload: dict) -> SimpleNamespace:
     )
 
 
+def _filter_selection(request: dict) -> dict:
+    """@brief 按内容过滤用户消息生成确定性 submit_content_filter 参数。"""
+    payload = json.loads(request["messages"][1]["content"])
+    candidates = payload.get("candidates") or []
+    if not candidates:
+        return {"selected_ids": [], "mode": "empty", "reason": "No suitable content."}
+    if payload.get("channel") == "app_push":
+        return {"selected_ids": [candidates[0]["content_id"]], "mode": "push", "reason": "Push candidate."}
+    if payload.get("intent") is not None:
+        return {"selected_ids": [candidates[0]["content_id"]], "mode": "single", "reason": "Intent match."}
+    return {"selected_ids": [item["content_id"] for item in candidates[:min(3, len(candidates))]],
+            "mode": "browse", "reason": "Browse selection."}
+
+
 class _DelayedAsyncClient:
     """@brief 支持按人物注入异步延迟并校验双维路由的异步模型客户端。"""
 
@@ -158,6 +172,9 @@ class _DelayedAsyncClient:
         if "submit_day_plan" in tools:
             return _as_model_response(_tool_response("submit_day_plan", {"goals": []},
                                                      f"plan-{len(self._completion_order)}", model=request["model"]))
+        if "submit_content_filter" in tools:
+            return _as_model_response(_tool_response("submit_content_filter", _filter_selection(request),
+                                                     f"cf-{len(self._completion_order)}", model=request["model"]))
         if "submit_search_results" in tools:
             assert request["model"] == "test-search-model"
             return _as_model_response(self._handler("search", 1, request))
@@ -247,7 +264,7 @@ async def _run_inverted_case(tmp_path: Path, name: str, delays: dict[int, float]
                 }, f"call-a1-c-{turn}", model=request["model"])
             if turn == 1:
                 return _tool_response("start_side_activity",
-                                      {"action": "purchase", "target": ["柠檬茶"], "prefer": None},
+                                      {"action": "purchase", "target": ["柠檬茶"], "detail": None, "prefer": None},
                                       "call-a1-buy", model=request["model"])
             if any("测试闲聊" in name for name in active) and not has_tool:
                 chat_name = next(name for name in active if "测试闲聊" in name)
@@ -279,8 +296,7 @@ async def _run_inverted_case(tmp_path: Path, name: str, delays: dict[int, float]
     has_assistant = bool(inputs.catalog.assistant_app_ids)
     agents = {persona.agent_id: person_inputs(persona, has_assistant=has_assistant) for persona in inputs.personas}
     host = RunHost(run_dir, inputs, registry, agents, {1: (), 2: ()})
-    await host.start_new(current_run_identity(inputs, "det-multi-run"),
-                         {"input_warnings": [], "persona_habit_responses": {1: [], 2: []}})
+    await host.start_new(current_run_identity(inputs, "det-multi-run"), {"input_warnings": []})
     try:
         for _ in range(6):
             if host.engine.context.state.current_time >= host.engine.context.state.end_time:
@@ -362,8 +378,7 @@ async def test_cross_agent_conflict_rolls_back_second_agent_without_corrupting_m
     has_assistant = bool(inputs.catalog.assistant_app_ids)
     agents = {persona.agent_id: person_inputs(persona, has_assistant=has_assistant) for persona in inputs.personas}
     host = RunHost(run_dir, inputs, registry, agents, {1: (), 2: ()})
-    await host.start_new(current_run_identity(inputs, "conflict-run"),
-                         {"input_warnings": [], "persona_habit_responses": {1: [], 2: []}})
+    await host.start_new(current_run_identity(inputs, "conflict-run"), {"input_warnings": []})
     mem2_path = host.run_dir / "agents" / "agent_0002" / "MEMORY.md"
     assert not mem2_path.exists()
     monkeypatch.setattr(merger_module, "execute_invocation", inject_conflict)
@@ -408,6 +423,9 @@ class _SearchLifecycleHttpModel:
         with self.lock:
             if "submit_day_plan" in tools:
                 return 200, _tool_response("submit_day_plan", {"goals": []}, "call-plan", model=body["model"])
+            if "submit_content_filter" in tools:
+                return 200, _tool_response("submit_content_filter", _filter_selection(body),
+                                           "call-filter", model=body["model"])
             if "submit_search_results" in tools:
                 self.search_requests.append(copy.deepcopy(body))
                 idx = len(self.search_requests)
@@ -430,7 +448,7 @@ class _SearchLifecycleHttpModel:
                 self.resumed_action_requests.append(copy.deepcopy(body))
             if self.mode == "resume" and agent_id == 1 and last_msg.get("tool_call_id") == "pending-search-call":
                 return 200, _tool_response("start_side_activity", {
-                    "action": "purchase", "target": ["柠檬茶"], "prefer": None,
+                    "action": "purchase", "target": ["柠檬茶"], "detail": None, "prefer": None,
                 }, "call-a1-after-search", model=body["model"])
             to_conclude = [*pending, *active]
             if to_conclude and "conclude_activity" not in called:
@@ -502,8 +520,7 @@ def test_suspended_loop_resume_replay_and_cancel_search_lifecycle(tmp_path, monk
                 for persona in inputs.personas
             }
             host = RunHost(parent_dir, inputs, reg, agents, {1: (), 2: ()})
-            await host.start_new(current_run_identity(inputs, "parent-suspended"),
-                                 {"input_warnings": [], "persona_habit_responses": {1: [], 2: []}})
+            await host.start_new(current_run_identity(inputs, "parent-suspended"), {"input_warnings": []})
             try:
                 await host.step()
                 store = host.engine.context.store

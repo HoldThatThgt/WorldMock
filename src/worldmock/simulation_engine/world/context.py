@@ -18,6 +18,7 @@ from worldmock.simulation_engine.scheduling.callbacks.app_push import validate_a
 from worldmock.simulation_engine.scheduling.callbacks.callbacks import validate_callback_states
 from worldmock.simulation_engine.world.run_identity import require_environment_identity
 from worldmock.state.decisions.barrier import MAX_ASSISTANT_THREAD_TURNS
+from worldmock.state.decisions.content_filter import ContentFilterOutcome
 from worldmock.state.world.world import WorldState, validated_payload
 
 _LOGGER = logging.getLogger(__name__)
@@ -39,6 +40,8 @@ class EngineContext:
     ops: OpsLogger = field(init=False)
     #: 同次提交的回调原因，提交后清空，不成为第二份世界状态。
     callback_causes: dict = field(default_factory=dict)
+    #: 本步待提交的按需内容过滤结果，同一步提交或推进结束后清空，绝不序列化进世界状态。
+    staged_content_filters: dict[str, ContentFilterOutcome] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         """@brief 状态恢复先核对完整输入身份，再创建运行日志。"""

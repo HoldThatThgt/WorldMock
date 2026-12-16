@@ -25,6 +25,7 @@ from tests.life.conftest import (
     MAIN_TOOL,
     NIGHT_SLEEP_MINUTES,
     SIDE_TOOL,
+    advance_next,
     main_arguments,
     settle_midnight_tasks_async,
     side_arguments,
@@ -81,9 +82,8 @@ def _until_midnight_turns(engine, label: str) -> list[ToolResponse]:
 
 
 def _advance(engine) -> None:
-    """推进到下一个调度边界（零点任务由用例自己做）。"""
-    state = engine.scheduling_state()
-    engine.advance(int(state.next_event_at.timestamp()) - engine.context.state.current_time, state.next_event_at)
+    """推进到下一个调度边界（零点任务由用例自己做，带推送内容过滤预演暂存）。"""
+    advance_next(engine, settle_midnight=False)
 
 
 async def _until_midnight(engine) -> None:

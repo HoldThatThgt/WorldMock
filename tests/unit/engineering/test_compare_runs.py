@@ -195,8 +195,7 @@ class Recording:
                 "model_identity": {"base_url": URL, "prompt_sha256": "5" * 64},
                 "model_metadata": {"metadata_url": METADATA_URL, "context_window": 262144},
                 "stage_model_identity": {"base_url": URL, "metadata_url": METADATA_URL,
-                                         "model_metadata": {"metadata_url": METADATA_URL}},
-                "persona_habit_responses": {"1": ["早起"]}}
+                                         "model_metadata": {"metadata_url": METADATA_URL}}}
 
     def snapshots(self, seq: int) -> tuple[dict, dict[str, bytes]]:
         """@brief 第 seq 个事件所建检查点的参与者快照与素材内容。"""
@@ -1198,8 +1197,8 @@ def test_added_field_rule_drops_only_its_path_on_head(tmp_path):
     head = Recording()
     head.manifest["lineage"] = [{"run_id": head.run_id, "segment_count": 1}]
     assert _compare(tmp_path / "rule", Recording(), head, "lineage")["verdict"] == "equal"
-    head.manifest["persona_habit_responses"] = {"1": ["晚起"]}
-    assert _compare(tmp_path / "habit", Recording(), head, "lineage")["verdict"] == "different"
+    head.manifest["window"]["timezone"] = "UTC"
+    assert _compare(tmp_path / "timezone", Recording(), head, "lineage")["verdict"] == "different"
 
 
 def test_leaf_diff_uses_obsdiff_paths():

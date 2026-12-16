@@ -5,12 +5,22 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from worldmock.foundation.errors import ProtocolError
-from worldmock.foundation.time.readable import _datetime
+from worldmock.foundation.randomness import random_stream
+from worldmock.foundation.time.readable import _datetime, local_date
 from worldmock.recording_engine.events.models import RESOURCE_FLOWS_FIELD, EventDraft
-from worldmock.simulation_engine.activities.content.interact import InteractivityRuntime
+from worldmock.simulation_engine.actions.admission import present_location
 from worldmock.simulation_engine.activities.assistant.assistant_activity import due_assistant_activities
+from worldmock.simulation_engine.activities.content.content_filter_recall import (
+    RecallQuery,
+    build_persona_brief,
+    build_recent_memory,
+    recall_batches,
+)
+from worldmock.simulation_engine.activities.content.content_select import ContentRequest
+from worldmock.simulation_engine.activities.content.interact import InteractivityRuntime
 from worldmock.simulation_engine.activities.lifecycle import activity_control, sessions
 from worldmock.simulation_engine.activities.lifecycle.activities import (
     advance_activity_shared,
@@ -47,6 +57,7 @@ from worldmock.simulation_engine.observation.wording.activity_titles import (
     progress_snapshot,
     title_index,
 )
+from worldmock.simulation_engine.scheduling.callbacks.app_push import _push_candidates
 from worldmock.simulation_engine.scheduling.callbacks.callbacks import (
     CallbackCause,
     compare_callback_states,
@@ -70,9 +81,11 @@ from worldmock.simulation_engine.world.world_updates import (
     meal_windows_by_agent,
     place_names,
 )
+from worldmock.state.decisions.content_filter import ContentFilterTaskSpec
 from worldmock.state.decisions.results import ActionResult
 from worldmock.state.decisions.round import SchedulingState
 from worldmock.state.interaction.requests import PlanDayRequest
+from worldmock.state.planning.events import ScheduledEvent, ScheduledKind
 from worldmock.state.planning.schedule import DayPlan, expired_plan_agent_ids, wake_categories
 from worldmock.state.world.kinds import ActivityKind, ActivityStatus
 from worldmock.state.world.world import WorldState, active_activities
@@ -114,31 +127,124 @@ class TimeAdvanceCoordinator:
         """@brief 按人物编号升序返回当前就绪等待屏障唤醒的人物。"""
         return tuple(agent_id for agent_id in sorted(self.context.state.agents) if self._ready(agent_id))
 
+    def prepare_push_filters(self, target: datetime) -> tuple[ContentFilterTaskSpec, ...]:
+        """@brief 识别目标边界到期的 app_push 排程并按到达后预览状态构造粗召回过滤任务。"""
+        target_epoch = int(target.timestamp())
+        due = sorted(
+            (
+                item for item in self.context.state.pending_events
+                if item.due_at == target_epoch and item.kind == ScheduledKind.APP_PUSH
+            ),
+            key=lambda item: (item.sequence, item.scheduled_id),
+        )
+        if not due:
+            return ()
+        preview = self._push_preview_state(target_epoch)
+        tasks = [
+            task
+            for event in due
+            if (task := self._build_push_filter_task(preview, event, target_epoch)) is not None
+        ]
+        return tuple(tasks)
+
+    def _push_preview_state(self, target_epoch: int) -> WorldState:
+        """@brief 基于目标时刻构造只读推送预览状态：预演出行到达与互动推进/顺播，绝不触碰身体分录缓冲与共享上下文。"""
+        preview = self.context.state.model_copy(update={"current_time": target_epoch}, deep=True)
+        runtime = InteractivityRuntime(self.context)
+        for agent_id in sorted(preview.agents):
+            agent = preview.agents[agent_id]
+            if agent.body_settled_at == target_epoch:
+                continue
+            for activity in active_activities(preview, agent_id):
+                self._preview_one_activity(preview, activity, target_epoch, runtime)
+            self._switch_session_on_arrival(preview, agent_id, target_epoch)
+        return preview
+
+    def _preview_one_activity(
+        self,
+        preview: WorldState,
+        activity: Any,
+        target_epoch: int,
+        runtime: InteractivityRuntime,
+    ) -> None:
+        """@brief 在丢弃式预览副本上预演单项出行到达或互动推进（含内容完成释放推送与队列顺播）。"""
+        if activity.kind not in (ActivityKind.TRAVEL, ActivityKind.INTERACT):
+            return
+        advanced = advance_activity_shared(activity, preview.agents[activity.agent_id], target_epoch, None)
+        preview.agents[activity.agent_id] = advanced.agent
+        preview.activities[activity.activity_id] = advanced.activity
+        if activity.kind == ActivityKind.TRAVEL:
+            trip = persisted_trip(self.context.catalog, advanced.activity)
+            changed, agent = update_travel(advanced.activity, trip, preview.agents[activity.agent_id])
+            changed = record_arrival(changed, agent)
+            preview.activities[activity.activity_id], preview.agents[agent.agent_id] = changed, agent
+            return
+        changed, _ = runtime.advance(preview, advanced.activity, target_epoch)
+        preview.agents, preview.activities, preview.sessions = changed.agents, changed.activities, changed.sessions
+
+    def _build_push_filter_task(
+        self, preview: WorldState, event: ScheduledEvent, target_epoch: int,
+    ) -> ContentFilterTaskSpec | None:
+        """@brief 为单条到期 app_push 确定性选定候选应用并装配粗召回批次与上下文。"""
+        catalog = self.context.catalog
+        candidates = _push_candidates(preview, catalog, event.agent_id)
+        if not candidates:
+            return None
+        stream = random_stream(preview.random_state, event.scheduled_id)
+        app_id = sorted(candidates)[stream.randrange(len(candidates))]
+        stay_id = present_location(preview, event.agent_id)
+        request = ContentRequest(event.agent_id, app_id, stay_id)
+        query = RecallQuery(channel="app_push", seed_key=f"content-filter:{event.scheduled_id}:{app_id}")
+        batches = recall_batches(catalog, preview, request, query)
+        if not batches:
+            return None
+        persona = self.context.persona_by_id[event.agent_id]
+        zone = self.context.config.timezone
+        local = datetime.fromtimestamp(target_epoch, ZoneInfo(zone))
+        return ContentFilterTaskSpec(
+            task_key=f"push:{event.scheduled_id}", channel="app_push", agent_id=event.agent_id,
+            app_id=app_id, app_name=catalog.apps[app_id].name, occurred_at=target_epoch,
+            local_date=local_date(target_epoch, zone), local_clock=local.strftime("%H:%M"),
+            location_name=None if stay_id is None else catalog.locations[stay_id].display_name,
+            in_transit=stay_id is None, wakeup_id=None, action_id=None, scheduled_id=event.scheduled_id,
+            intent=None, self_note=None, persona_brief=build_persona_brief(persona),
+            prior_facts=tuple(persona.initial_state.prior_facts),
+            recent_memory=build_recent_memory(self.context, event.agent_id, target_epoch),
+            world_context=self.context.config.world_context, candidate_batches=batches,
+        )
+
     def advance(self, tick: int, target: datetime) -> list[ActionResult]:
         """@brief 精确推进到下一事件边界并结算连续活动、后台事件与决策节律。"""
-        self._require_ready_to_advance()
-        target_epoch = int(target.timestamp())
-        if tick <= 0 or target_epoch - self.context.state.current_time != tick or target_epoch != self._next_epoch():
-            _LOGGER.error("World advance target disagrees with next scheduling boundary")
-            raise ProtocolError("World advance must match the next scheduling boundary")
-        interval = target_epoch - self.context.state.current_time
-        self.context.callback_causes.clear()
-        staged = self.context.state.model_copy(update={"current_time": target_epoch}, deep=True)
-        staged = prune_processed_actions(staged)
-        drafts, results = self._advance_activities(staged, target_epoch)
-        staged, background, arrivals = self._process_scheduled(staged, target_epoch)
-        drafts.extend(background)
-        staged, credited = errands.settle(staged, drafts)
-        drafts.extend(credited)
-        boundary = RhythmBoundary(target_epoch, interval, arrivals, drafts)
-        staged, drafts = self._settle_rhythm(staged, target_epoch, boundary, drafts)
-        for agent_id in expired_plan_agent_ids(staged):
-            staged = _put_agent(staged, staged.agents[agent_id].model_copy(update={"day_plan": None}, deep=True))
-        if target_epoch == staged.end_time:
-            staged, end_drafts = self._finalize_run_end(staged, target_epoch)
-            drafts.extend(end_drafts)
-        self._commit_advance(staged, drafts)
-        return results
+        try:
+            self._require_ready_to_advance()
+            target_epoch = int(target.timestamp())
+            if (
+                tick <= 0
+                or target_epoch - self.context.state.current_time != tick
+                or target_epoch != self._next_epoch()
+            ):
+                _LOGGER.error("World advance target disagrees with next scheduling boundary")
+                raise ProtocolError("World advance must match the next scheduling boundary")
+            interval = target_epoch - self.context.state.current_time
+            self.context.callback_causes.clear()
+            staged = self.context.state.model_copy(update={"current_time": target_epoch}, deep=True)
+            staged = prune_processed_actions(staged)
+            drafts, results = self._advance_activities(staged, target_epoch)
+            staged, background, arrivals = self._process_scheduled(staged, target_epoch)
+            drafts.extend(background)
+            staged, credited = errands.settle(staged, drafts)
+            drafts.extend(credited)
+            boundary = RhythmBoundary(target_epoch, interval, arrivals, drafts)
+            staged, drafts = self._settle_rhythm(staged, target_epoch, boundary, drafts)
+            for agent_id in expired_plan_agent_ids(staged):
+                staged = _put_agent(staged, staged.agents[agent_id].model_copy(update={"day_plan": None}, deep=True))
+            if target_epoch == staged.end_time:
+                staged, end_drafts = self._finalize_run_end(staged, target_epoch)
+                drafts.extend(end_drafts)
+            self._commit_advance(staged, drafts)
+            return results
+        finally:
+            self.context.staged_content_filters.clear()
 
     def _require_ready_to_advance(self) -> None:
         """@brief 零点判定、到期搜索、到期个人助手或就绪人物未结清时拒绝推进时钟。"""

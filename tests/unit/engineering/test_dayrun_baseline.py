@@ -37,9 +37,9 @@ def _case(root: Path, code: str = CODE, commit: str = "f" * 40, model: dict | No
         (root / relative).mkdir(parents=True)
     frozen = inputs()
     assets = _freeze_environment(frozen, AssetStore(root / "run/assets"))
-    identity = model or {"prompt_sha256s": {"action": PROMPT, "search": PROMPT},
-                         "tool_schema_sha256s": {"action": TOOLS, "search": TOOLS}}
-    manifest = _bytes({"schema_version": 10, "persona_sha256s": {str(k): v for k, v in frozen.persona_sha256s.items()},
+    identity = model or {"prompt_sha256s": {"action": PROMPT, "search": PROMPT, "content_filter": PROMPT},
+                         "tool_schema_sha256s": {"action": TOOLS, "search": TOOLS, "content_filter": TOOLS}}
+    manifest = _bytes({"schema_version": 11, "persona_sha256s": {str(k): v for k, v in frozen.persona_sha256s.items()},
                        "config_sha256": frozen.config_sha256, "environment_identity": environment_identity(frozen),
                        "environment_assets": assets, "run_id": "day-test", "code_sha256": code,
                        "git_commit": commit, "git_dirty": False, "model_identity": identity})
@@ -50,7 +50,7 @@ def _case(root: Path, code: str = CODE, commit: str = "f" * 40, model: dict | No
         connection.execute("INSERT INTO checkpoints VALUES (?,?)", (zlib.compress(body), _digest(body)))
     events = _bytes({"event_id": "fact", "caused_by": [], "amount": amount}) + b"\n"
     (root / "export/events.jsonl").write_bytes(events)
-    quality = _bytes({"schema_version": 13, "day_plan_metrics": {code: {"block_count": 0}}})
+    quality = _bytes({"schema_version": 14, "day_plan_metrics": {code: {"block_count": 0}}})
     (root / "export/quality.json").write_bytes(quality)
     (root / "export/manifest.json").write_bytes(_bytes({"frozen_run_manifest": json.loads(manifest),
         "artifacts": {"events": {"path": "events.jsonl", "sha256": _digest(events)}},
@@ -130,16 +130,18 @@ def test_behaviour_signature_detects_fingerprint_and_business_changes(tmp_path, 
     if change == "amount":
         after = _case(tmp_path / "after", amount=3)
     else:
-        after = _case(tmp_path / "after", model={"prompt_sha256s": {"action": PROMPT, "search": PROMPT},
-                                                 "tool_schema_sha256s": {"action": TOOLS, "search": TOOLS},
-                                                 change: {"action": "0" * 64, "search": "0" * 64}})
+        after = _case(tmp_path / "after", model={
+            "prompt_sha256s": {"action": PROMPT, "search": PROMPT, "content_filter": PROMPT},
+            "tool_schema_sha256s": {"action": TOOLS, "search": TOOLS, "content_filter": TOOLS},
+            change: {"action": "0" * 64, "search": "0" * 64, "content_filter": "0" * 64},
+        })
     assert behaviour_signature(before, before) != behaviour_signature(after, after)
 
 
 def test_behaviour_signature_keeps_every_other_manifest_field(tmp_path):
     """@brief 屏蔽只改三项代码身份，其余字段原样；绑定代码身份时不改。"""
     manifest = {"code_sha256": CODE, "git_commit": "f" * 40, "git_dirty": True, "run_id": "day-test",
-                "model_identity": {"prompt_sha256s": {"action": PROMPT, "search": PROMPT}},
+                "model_identity": {"prompt_sha256s": {"action": PROMPT, "search": PROMPT, "content_filter": PROMPT}},
                 "persona_sha256s": {"1": "a" * 64}}
     masked = DayBaseline(tmp_path, tmp_path, mask_code_identity=True)._code_masked(manifest)
     assert {key for key in manifest if masked[key] != manifest[key]} == {"code_sha256", "git_commit", "git_dirty"}

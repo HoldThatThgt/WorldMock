@@ -1,4 +1,4 @@
-schema_version = 5
+schema_version = 6
 seed = 7
 timezone = "Asia/Shanghai"
 start_time = 2026-01-05T08:00:00+08:00
@@ -65,6 +65,7 @@ search = "fast_search"
 assistant = "claude_assistant"
 plan_day = "reasoner"
 digest = "reasoner"
+content_filter = "fast_search"
 
 [model_routing.assistant_apps]
 chatgpt = "gpt_assistant"

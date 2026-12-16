@@ -9,6 +9,7 @@ input_warnings、计入质量报告 input_warnings 一节并逐条写一条 ops 
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Literal, get_args
@@ -19,13 +20,15 @@ from worldmock.foundation.models import FrozenModel
 from worldmock.foundation.errors import IntegrityError
 from worldmock.configuration.inputs.models import PersonaConfig
 
+_LOGGER = logging.getLogger(__name__)
+
 #: 运行输入警告码闭集。
 InputWarningCode = Literal[
     "CONTENT_EMPTY_WITH_MEDIA_TASTES",
     "LOCATION_NAME_SUSPICIOUS",
 ]
 INPUT_WARNING_CODES: tuple[str, ...] = get_args(InputWarningCode)
-#: 「看、刷、听」用于识别习惯中的媒体使用；口味的媒体列表本身就是显式偏好。
+#: 「看、刷、听」用于识别压力应对中的媒体使用；常用应用列表本身就是显式媒体偏好。
 _MEDIA_VERBS = ("看", "刷", "听")
 #: 坐标形态：成对的小数经纬度（如「（31.2, 121.5）」「东经121.50°、北纬31.23°」）或单个带经纬前缀的数值。
 _COORDINATE = r"(?:[东西]经|[南北]纬)?\s*[-+]?\d{1,3}\.\d+\s*°?"
@@ -38,15 +41,21 @@ _IDENTIFIER = re.compile(r"(?<![A-Za-z0-9])[a-z][a-z0-9]*(?:[-_][a-z0-9]+)+(?![A
 class InputWarning(FrozenModel):
     """@brief 一条运行输入警告（清单 input_warnings 的条目形状，拒绝未知字段）。"""
 
+    #: 闭集警告码。
     code: InputWarningCode
+    #: 关联人物编号；环境级警告为 None。
     agent_id: int | None = Field(gt=0)
+    #: 给数据集维护者的英文警告说明。
     message: str = Field(min_length=1)
+    #: 按警告码固定的结构化详情字典。
     details: dict[str, Any]
 
 
 def frozen_input_warnings(value: Iterable[Mapping[str, Any]] | None) -> list[dict[str, Any]] | None:
     """@brief 冻结进清单前逐条按 InputWarning 校验；None 保持 None（引擎直驱，没有计算警告）。
 
+    @param value 待冻结的输入警告条目序列或 None
+    @return 经闭集模型校验后的 JSON 字典列表或 None
     @exception IntegrityError 条目不是闭集形状（运行时与引擎之间的内部合同违约，不是一条输入警告）
     """
     if value is None:
@@ -54,26 +63,27 @@ def frozen_input_warnings(value: Iterable[Mapping[str, Any]] | None) -> list[dic
     try:
         return [InputWarning.model_validate(item).model_dump(mode="json") for item in value]
     except ValidationError as error:
+        _LOGGER.error("Input warnings failed closed-shape validation: %s", error)
         raise IntegrityError("Input warnings do not match the closed warning shape") from error
 
 
 def content_empty_warnings(persona: PersonaConfig, catalog: Any) -> list[dict[str, Any]]:
-    """@brief 没有任何应用绑定内容而人设表写了媒体口味或带「看、刷、听」的习惯时警告；不读内容题材。
+    """@brief 没有任何应用绑定内容而人设表写了常用应用或带「看、刷、听」的压力应对时警告；不读内容题材。
 
     @param persona 已通过加载检查的人设表。
     @param catalog 真实登记目录，内容绑定已通过登记校验。
-    @return 警告 details 仅含 media 与 habits。
+    @return 警告 details 仅含 apps 与 coping。
     """
     if any(item.app_ids for item in catalog.contents.values()):
         return []
-    media = list(persona.tastes.media)
-    habits = [habit.response for habit in persona.habits
-              if _mentions_media_verb(habit.response) or _mentions_media_verb(habit.trigger)]
-    if not (media or habits):
+    apps = list(persona.psychology.preferences.apps)
+    coping_text = persona.psychology.adaptations.coping
+    coping = [coping_text] if _mentions_media_verb(coping_text) else []
+    if not (apps or coping):
         return []
     return [_warning("CONTENT_EMPTY_WITH_MEDIA_TASTES", persona.agent_id,
-                     f"No app has bound content, but the persona mentions media use: media {_listing(media)}, "
-                     f"habits {_listing(habits)}.", media=media, habits=habits)]
+                     f"No app has bound content, but the persona mentions media use: apps {_listing(apps)}, "
+                     f"coping {_listing(coping)}.", apps=apps, coping=coping)]
 
 
 def location_name_warnings(catalog: Any) -> list[dict[str, Any]]:

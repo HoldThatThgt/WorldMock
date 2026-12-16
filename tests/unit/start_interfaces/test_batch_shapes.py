@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.profile.conftest import make_role
 from worldmock.agents.life_agent import (
     LifeAgent,
     PersonInputs,
@@ -41,14 +42,14 @@ _REPORT = ("report_status", {
 _LOOKUP = ("lookup_targets", {"kind": "location", "keyword": None, "limit": 5, "offset": 0})
 _CONTINUE = ("continue_activity", {"reason": None})
 _MAIN = (MAIN_TOOL, {"action": "sleep", "target": "420", "detail": None})
-_SIDE = (SIDE_TOOL, {"action": "interact", "target": ["微博"], "prefer": None})
+_SIDE = (SIDE_TOOL, {"action": "interact", "target": ["微博"], "detail": None, "prefer": None})
 _WORLD_SEARCH = (SEARCH_TOOL, {"query": "热美式咖啡", "prefer": None})
 _ASK_ASSISTANT = (ASSISTANT_TOOL, {"app": "ChatGPT", "prompt": "晚饭吃什么好？", "new_chat": False})
 
 
 def _agent(*, has_assistant: bool = False) -> LifeAgent:
     """@brief 不含任何 I/O 的最小冻结人设输入人物适配器。"""
-    return LifeAgent(PersonInputs(1, "林舟", "林舟，设计师。", {}, has_assistant=has_assistant))
+    return LifeAgent(PersonInputs(1, "林舟", make_role(), "身份", has_assistant=has_assistant))
 
 
 def _evaluate(*calls: tuple[str, dict], remaining: int = 16, retry: bool = False,
@@ -170,7 +171,7 @@ def test_removed_query_world_next_to_valid_call_reports_batch_and_position(posit
 def test_request_model_errors_of_both_start_calls_join_one_correction():
     """@brief 开始组两条参数均违反请求模型时保留各自真实位置、允许值与错误合并。"""
     main = (MAIN_TOOL, {"action": "interact", "target": "自己家", "detail": None})
-    side = (SIDE_TOOL, {"action": "interact", "target": [], "prefer": None})
+    side = (SIDE_TOOL, {"action": "interact", "target": [], "detail": None, "prefer": None})
     feedback, _ = _evaluate(main, side)
     report = feedback.report.payload()
     assert report["error_code"] == "ARGUMENTS_INVALID" and report["fix"] == "Correct every reported parameter."

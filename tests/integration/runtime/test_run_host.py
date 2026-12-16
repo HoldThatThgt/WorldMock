@@ -20,13 +20,16 @@ from tests.frozen_inputs import fixture_metadata
 from tests.integration.runtime.native_runtime_fixtures import CurrentDecisionModel
 from tests.integration.runtime_fixtures import current_run_identity
 from tests.life.conftest import (
+    StubContentFilterClient,
     StubMemoryDigestClient,
     StubPlanDayClient,
+    advance_next,
     conclude_request,
     drive,
     report_request,
     sleep,
     stage_day_plan,
+    stage_routing_registry,
     stub_day_session,
     tool_of,
     travel,
@@ -41,7 +44,7 @@ from worldmock.foundation.time.readable import _datetime
 from worldmock.recording_engine.storage.checkpoint import restore_branch
 from worldmock.runtime.framework.setup import creation_inputs, model_identity
 from worldmock.runtime.lifecycle import midnight, run_host
-from worldmock.runtime.lifecycle.runner import _intervention_sha256, habit_responses
+from worldmock.runtime.lifecycle.runner import _intervention_sha256
 from worldmock.state.decisions.results import CounterfactualIntervention
 from worldmock.state.interaction.requests import ReviseDayPlanRequest
 
@@ -167,7 +170,12 @@ def _model_dict(inputs_obj, stage: str = "plan_day") -> dict:
 
 
 def _registry(inputs_obj, client) -> ModelRegistry:
-    return ModelRegistry(inputs_obj.config, inputs_obj.model_metadata, client_factory=lambda _p: client)
+    return stage_routing_registry(
+        inputs_obj.config,
+        inputs_obj.model_metadata,
+        client,
+        stage_clients={"content_filter": StubContentFilterClient()},
+    )
 
 
 def _fresh(tmp_path: Path, mutate=None, root: Path | None = None) -> SimpleNamespace:
@@ -177,7 +185,7 @@ def _fresh(tmp_path: Path, mutate=None, root: Path | None = None) -> SimpleNames
     loaded = load_environment(source, metadata_loader=fixture_metadata)
     identity = current_run_identity(loaded, "host")
     specs, warnings = creation_inputs(loaded)
-    options = {"input_warnings": warnings, "persona_habit_responses": habit_responses(specs)}
+    options = {"input_warnings": warnings}
     return SimpleNamespace(
         run_dir=tmp_path / "run", inputs=loaded, identity=identity,
         m_identity=model_identity(loaded.config, loaded.model_metadata),
@@ -526,8 +534,7 @@ async def _resumable(engine_factory, tmp_path: Path) -> SimpleNamespace:
     stage_day_plan(parent, submitted=True)
     act(parent, "night", sleep(480))
     while not parent.midnight_rhythm_pending:
-        state = parent.scheduling_state()
-        parent.advance(int(state.next_event_at.timestamp()) - parent.context.state.current_time, state.next_event_at)
+        advance_next(parent, settle_midnight=False)
     stage = _model_dict(parent.context.inputs)
     await midnight.settle_pending_day_plans(parent, _registry(parent.context.inputs, StubPlanDayClient(stage)))
     parent.decide_midnight_rhythm()

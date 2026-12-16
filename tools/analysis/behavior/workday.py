@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from worldmock.recording_engine.projections.presentation.timeline_labels import window_days, local_day_bounds
+from worldmock.recording_engine.projections.presentation.timeline_labels import window_days
 from worldmock.foundation.time.intervals import valid_interval, body_settlements
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
-from typing import TYPE_CHECKING, Any, Mapping, Sequence
+from datetime import date, datetime
+from typing import TYPE_CHECKING, Any, Mapping
 from zoneinfo import ZoneInfo
 
 from worldmock.configuration.persona.work_schedule import break_spans, shift_on, shift_span
@@ -33,14 +33,16 @@ _Spans = list[tuple[int, int]]
 
 @dataclass(frozen=True, slots=True)
 class AgentWorkday:
-    """@brief 一个人物的评估输入：工作安排、住处和人设表写的下班、到家窗口（没有写的为 None）。"""
+    """@brief 一个人物的评估输入：工作安排、住处、工作地点与初始地点。"""
 
+    #: 人物工作安排（没有时为 None）。
     work_schedule: WorkSchedule | None
+    #: 人物住处地点身份。
     home_location_id: str
+    #: 人物工作地点身份（没有时为 None）。
     workplace_location_id: str | None
+    #: 人物初始地点身份。
     initial_location_id: str
-    leave_work_window: tuple[float, float] | None
-    arrive_home_window: tuple[float, float] | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,15 +78,13 @@ class _Timeline:
 
 
 def workday_inputs(inputs: EnvironmentInputs) -> WorkdayInputs:
-    """@brief 遍历多人物人设表收集班次、地点与下班、到家窗口的原值，配置提供播报间隔；不读人物工作区。"""
+    """@brief 遍历多人物人设表收集班次与住处、工作及初始地点，配置提供播报间隔；不读人物工作区。"""
     agents = {
         persona.agent_id: AgentWorkday(
-            persona.work_schedule,
+            persona.sociology.work_schedule,
             inputs.home_location_ids[persona.agent_id],
             inputs.workplace_location_ids[persona.agent_id],
             inputs.initial_location_ids[persona.agent_id],
-            _window(persona.leave_work_window),
-            _window(persona.arrive_home_window),
         )
         for persona in inputs.personas
     }
@@ -118,11 +118,6 @@ def workday_reports(events: list[dict[str, Any]], timezone: str, inputs: Workday
     return {"workload": {"agents": workload},
             "routine_deviation": {"tolerance_seconds": inputs.report_interval_seconds, "agents": deviation},
             "notes": notes}
-
-
-def _window(window: Sequence[float] | None) -> tuple[float, float] | None:
-    """@brief 人设表的 [起点, 终点] 取成（起, 止）小时，原值不取整；没有写时为 None。"""
-    return None if window is None else (float(window[0]), float(window[1]))
 
 
 def _agent_ids(events: list[dict[str, Any]], inputs: WorkdayInputs) -> list[int]:
@@ -311,27 +306,6 @@ def _minutes(delta: int) -> float:
     return round(delta / 60, 6)
 
 
-def _window_minutes(epoch: int | None, window: tuple[float, float] | None, day: date,
-                    zone: ZoneInfo) -> float | None:
-    """@brief 时刻相对窗口的偏离分钟：窗口按钟面读，取 day 的前一天、当天、次日三次窗口里离时刻最近的一次，
-    一样近时取较早的一次；早于起点为负，晚于终点为正，窗口内为 0；任一为空时 None。"""
-    if epoch is None or window is None:
-        return None
-    seconds = [_occurrence_seconds(epoch, window, day + timedelta(days=offset), zone) for offset in (-1, 0, 1)]
-    return _minutes(min(seconds, key=abs))
-
-
-def _occurrence_seconds(epoch: int, window: tuple[float, float], day: date, zone: ZoneInfo) -> int:
-    """@brief 时刻相对 day 那一次窗口（闭区间）的偏离秒数：起点减去整数个 24 小时落进当天的钟面，终点减去同样多的
-    小时，换成时刻时截到整秒。"""
-    midnight = datetime.combine(day, datetime.min.time(), zone)
-    whole_days = 24 * (window[0] // 24)
-    start, end = (int((midnight + timedelta(hours=hour - whole_days)).timestamp()) for hour in window)
-    if epoch < start:
-        return epoch - start
-    return epoch - end if epoch > end else 0
-
-
 def _asleep(timeline: _Timeline, instant: int) -> bool | None:
     """@brief 某一时刻人物是否在睡（有睡眠进度区间覆盖它）；时刻不在观察窗内时不知道，为 None。"""
     if not timeline.start <= instant < timeline.end:
@@ -360,7 +334,7 @@ def _arrived_home(timeline: _Timeline, home: str, day: date, zone: ZoneInfo,
 
 
 def _deviation_row(timeline: _Timeline, agent: AgentWorkday, day: date, zone: ZoneInfo) -> dict[str, Any]:
-    """@brief 一个本地日的作息偏离：离开工作地点对班次结束与下班窗口、到家对到家窗口各一项，班次两端是否在睡，附证据。"""
+    """@brief 一个本地日的作息偏离：离开工作地点对班次结束的偏离、到家时刻、班次两端是否在睡及证据事件。"""
     shift = None if agent.work_schedule is None else shift_on(agent.work_schedule, day)
     span = None if shift is None else shift_span(shift, day, zone)
     left = _left_workplace(timeline, agent, day, zone)
@@ -369,9 +343,7 @@ def _deviation_row(timeline: _Timeline, agent: AgentWorkday, day: date, zone: Zo
     home_at = None if home is None else home[0]
     return {"date": day.isoformat(), "left_workplace_at": _moment(leave_at, zone),
             "leave_vs_shift_end_minutes": None if span is None or leave_at is None else _minutes(leave_at - span[1]),
-            "leave_vs_window_minutes": _window_minutes(leave_at, agent.leave_work_window, day, zone),
             "arrived_home_at": _moment(home_at, zone),
-            "arrive_home_vs_window_minutes": _window_minutes(home_at, agent.arrive_home_window, day, zone),
             "asleep_at_shift_start": None if span is None else _asleep(timeline, span[0]),
             "asleep_at_shift_end": None if span is None else _asleep(timeline, span[1]),
             "evidence_event_ids": {"left_workplace": None if left is None else left.departure_event_id,

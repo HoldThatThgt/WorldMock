@@ -28,6 +28,7 @@ from tests.life.conftest import (
     search_world,
     settle_midnight_tasks,
     stage_day_plan,
+    stage_default_content_filters,
     stub_day_session,
     tool_of,
     travel,
@@ -58,9 +59,9 @@ DIGEST_SENTENCE = "那是他当时的胃口，照实写进日记，这不算拿�
 def _diner(repeat_fatigue: str, familiar_attachment: str):
     """运行配置：人物在四季便利开始，口味的两个档位按给定值填写。"""
     def mutate(persona, config):
-        persona["initial_location"] = "四季便利"
-        persona["tastes"]["repeat_fatigue"] = repeat_fatigue
-        persona["tastes"]["familiar_attachment"] = familiar_attachment
+        persona["initial_state"]["location"] = "四季便利"
+        persona["psychology"]["drives"]["repeat_fatigue"] = repeat_fatigue
+        persona["psychology"]["drives"]["familiar_attachment"] = familiar_attachment
     return mutate
 
 
@@ -90,7 +91,9 @@ def _decide(engine, label: str, request):
     dispatched = sandbox.dispatch_world_tool(tool, request, identity)
     kind = "assistant" if tool == ASSISTANT_TOOL else "search"
     suspended = _suspended_for(wakeup, identity, dispatched.activity_id, kind) if dispatched.suspended else None
-    engine.commit_barrier([sandbox.finish_wakeup(suspended, stub_day_session(wakeup))])
+    outcome = sandbox.finish_wakeup(suspended, stub_day_session(wakeup))
+    stage_default_content_filters(engine, engine.prepare_interact_filters([outcome]))
+    engine.commit_barrier([outcome])
     return action_result(engine, identity)
 
 
@@ -131,8 +134,7 @@ def _to_midnight(engine) -> None:
             counter += 1
             settle_decision(engine, f"night-{counter}")
         else:
-            engine.advance(int(state.next_event_at.timestamp()) - engine.context.state.current_time,
-                           state.next_event_at)
+            advance_next(engine, settle_midnight=False)
 
 
 def test_observing_a_hundred_times_writes_nothing(engine_factory):

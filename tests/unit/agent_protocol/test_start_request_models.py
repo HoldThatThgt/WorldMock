@@ -39,9 +39,10 @@ _MAIN_VALID = (
     {"action": "sleep", "target": "470", "detail": None},
 )
 _SIDE_VALID = (
-    {"action": "purchase", "target": ["牛肉面", "柠檬茶", "柠檬茶"], "prefer": None},
-    {"action": "purchase", "target": ["冰美式咖啡"], "prefer": "瑞幸咖啡"},
-    {"action": "interact", "target": ["哔哩哔哩"], "prefer": None},
+    {"action": "purchase", "target": ["牛肉面", "柠檬茶", "柠檬茶"], "detail": None, "prefer": None},
+    {"action": "purchase", "target": ["冰美式咖啡"], "detail": None, "prefer": "瑞幸咖啡"},
+    {"action": "interact", "target": ["哔哩哔哩"], "detail": None, "prefer": None},
+    {"action": "interact", "target": ["哔哩哔哩"], "detail": "找一条科技评测", "prefer": None},
 )
 _SEARCH_VALID = (
     {"query": "无糖乌龙茶", "prefer": "美团"},
@@ -57,6 +58,8 @@ _LOOKUP_VALID = (
     {"kind": "app", "keyword": None, "limit": 30, "offset": 0},
     {"kind": "product", "keyword": "茶" * 100, "limit": 30, "offset": 0},
 )
+#: 副工具 detail 字段的说明原文。
+_SIDE_DETAIL_DESCRIPTION = "purchase 写 null；interact 打开内容 app 有明确目的时写简短意图，随便浏览写 null。"
 #: 副工具 prefer 字段的说明原文。
 _PREFER_DESCRIPTION = "purchase 写想用来下单的内容 app 的完整名称，没有想法写 null；interact 写 null。"
 
@@ -121,7 +124,7 @@ def test_side_request_accepts_arrays_and_repeated_names(arguments):
     """购买不设上限并允许同名重复：同一个名称写两次就是两份；prefer 写名称和写 null 都通过，原文照存。"""
     request = StartSideActivityRequest.model_validate(arguments)
     assert request.model_dump(mode="json") == arguments
-    many = {"action": "purchase", "target": ["薯片"] * 12, "prefer": None}
+    many = {"action": "purchase", "target": ["薯片"] * 12, "detail": None, "prefer": None}
     assert StartSideActivityRequest.model_validate(many).target == ["薯片"] * 12
 
 
@@ -149,10 +152,11 @@ def test_both_models_generate_closed_strict_schemas_with_verbatim_descriptions()
     assert main["properties"]["action"]["enum"] == ["travel", "interact", "sleep"]
     assert main["properties"]["target"]["type"] == "string" and main["properties"]["target"]["pattern"] == r"\S"
     assert main["properties"]["detail"]["anyOf"] == [{"pattern": r"\S", "type": "string"}, {"type": "null"}]
-    assert list(side["properties"]) == side["required"] == ["action", "target", "prefer"]
+    assert list(side["properties"]) == side["required"] == ["action", "target", "detail", "prefer"]
     assert side["properties"]["action"]["enum"] == ["purchase", "interact"]
     assert side["properties"]["target"]["type"] == "array"
     assert side["properties"]["target"]["items"] == {"pattern": r"\S", "type": "string"}
+    assert side["properties"]["detail"]["anyOf"] == [{"pattern": r"\S", "type": "string"}, {"type": "null"}]
     assert side["properties"]["prefer"]["anyOf"] == [{"pattern": r"\S", "type": "string"}, {"type": "null"}]
     assert side["properties"]["prefer"]["anyOf"] == main["properties"]["detail"]["anyOf"]
     assert list(search["properties"]) == ["query", "prefer"]
@@ -167,6 +171,7 @@ def test_both_models_generate_closed_strict_schemas_with_verbatim_descriptions()
     assert side["properties"]["action"]["description"] == "做什么：purchase 购买商品，interact 使用内容 app。"
     assert side["properties"]["target"]["description"] == (
         "名称数组。purchase 逐份写商品的完整名称，同一个名称写两次就是两份；interact 只写一个内容 app 的完整名称。")
+    assert side["properties"]["detail"]["description"] == _SIDE_DETAIL_DESCRIPTION
     assert side["properties"]["prefer"]["description"] == _PREFER_DESCRIPTION
     for arguments in _MAIN_VALID:
         assert list(Draft202012Validator(main).iter_errors(arguments)) == []
@@ -244,18 +249,18 @@ def test_main_cross_constraints_report_one_item_per_violation(arguments, expecte
 
 
 @pytest.mark.parametrize("arguments,expected", [
-    ({"action": "purchase", "target": [], "prefer": None},
+    ({"action": "purchase", "target": [], "detail": None, "prefer": None},
      [(("target",), [], (), "target requires at least one name")]),
-    ({"action": "interact", "target": [], "prefer": None},
+    ({"action": "interact", "target": [], "detail": None, "prefer": None},
      [(("target",), [], (), "target requires at least one name"),
       (("target",), [], (), "target takes exactly one app name when action is interact")]),
-    ({"action": "interact", "target": ["哔哩哔哩", "抖音"], "prefer": None},
+    ({"action": "interact", "target": ["哔哩哔哩", "抖音"], "detail": None, "prefer": None},
      [(("target",), ["哔哩哔哩", "抖音"], (), "target takes exactly one app name when action is interact")]),
-    ({"action": "purchase", "target": "牛肉面", "prefer": None},
+    ({"action": "purchase", "target": "牛肉面", "detail": None, "prefer": None},
      [(("target",), "牛肉面", (), "A JSON array is required.")]),
-    ({"action": "purchase", "target": ["牛肉面", " "], "prefer": None},
+    ({"action": "purchase", "target": ["牛肉面", " "], "detail": None, "prefer": None},
      [(("target", 1), " ", (), "A non-blank string matching the declared format is required.")]),
-    ({"action": "purchase", "target": ["牛肉面", 2], "prefer": None},
+    ({"action": "purchase", "target": ["牛肉面", 2], "detail": None, "prefer": None},
      [(("target", 1), 2, (), "A JSON string is required.")]),
 ])
 def test_side_target_is_always_a_non_empty_array_and_one_app(arguments, expected):
@@ -274,13 +279,15 @@ def test_numeric_minutes_must_be_written_as_text():
 
 
 @pytest.mark.parametrize("arguments,expected", [
-    ({"action": "purchase", "target": ["柠檬茶"]}, [(("prefer",), None, (), "This required field was omitted: prefer.")]),
-    ({"action": "purchase", "target": ["柠檬茶"], "prefer": ""},
+    ({"action": "purchase", "target": ["柠檬茶"], "detail": None},
+     [(("prefer",), None, (), "This required field was omitted: prefer.")]),
+    ({"action": "purchase", "target": ["柠檬茶"], "detail": None, "prefer": ""},
      [(("prefer",), "", (), "A non-blank string matching the declared format is required.")]),
-    ({"action": "purchase", "target": ["柠檬茶"], "prefer": " \u3000"},
+    ({"action": "purchase", "target": ["柠檬茶"], "detail": None, "prefer": " \u3000"},
      [(("prefer",), " \u3000", (), "A non-blank string matching the declared format is required.")]),
-    ({"action": "purchase", "target": ["柠檬茶"], "prefer": 3}, [(("prefer",), 3, (), "A JSON string is required.")]),
-    ({"action": "purchase", "target": ["柠檬茶"], "prefer": ["饿了么"]},
+    ({"action": "purchase", "target": ["柠檬茶"], "detail": None, "prefer": 3},
+     [(("prefer",), 3, (), "A JSON string is required.")]),
+    ({"action": "purchase", "target": ["柠檬茶"], "detail": None, "prefer": ["饿了么"]},
      [(("prefer",), ["饿了么"], (), "A JSON string is required.")]),
 ])
 def test_prefer_is_required_and_is_a_non_blank_string_or_null(arguments, expected):
@@ -289,17 +296,22 @@ def test_prefer_is_required_and_is_a_non_blank_string_or_null(arguments, expecte
 
 
 @pytest.mark.parametrize("arguments,expected", [
-    ({"action": "interact", "target": ["哔哩哔哩"], "prefer": "饿了么"},
+    ({"action": "interact", "target": ["哔哩哔哩"], "detail": None, "prefer": "饿了么"},
      [(("prefer",), "饿了么", (), "prefer must be null when action is interact")]),
-    ({"action": "interact", "target": ["哔哩哔哩"], "prefer": "哔哩哔哩"},
+    ({"action": "interact", "target": ["哔哩哔哩"], "detail": None, "prefer": "哔哩哔哩"},
      [(("prefer",), "哔哩哔哩", (), "prefer must be null when action is interact")]),
-    ({"action": "interact", "target": ["哔哩哔哩", "抖音"], "prefer": "抖音"},
+    ({"action": "interact", "target": ["哔哩哔哩", "抖音"], "detail": None, "prefer": "抖音"},
      [(("target",), ["哔哩哔哩", "抖音"], (), "target takes exactly one app name when action is interact"),
       (("prefer",), "抖音", (), "prefer must be null when action is interact")]),
+    ({"action": "purchase", "target": ["柠檬茶"], "detail": "少冰", "prefer": None},
+     [(("detail",), "少冰", (), "detail must be null when action is purchase")]),
+    ({"action": "interact", "target": ["哔哩哔哩"], "detail": " ", "prefer": None},
+     [(("detail",), " ", (), "A non-blank string matching the declared format is required.")]),
+    ({"action": "interact", "target": ["哔哩哔哩"], "detail": "意" * 201, "prefer": None},
+     [(("detail",), "意" * 201, (), "detail must be at most 200 characters when action is interact")]),
 ])
 def test_opening_an_app_requires_a_null_prefer(arguments, expected):
-    """打开 app 时 prefer 必须为 null：报 prefer must be null when action is interact，written 是所写原值；
-    同时写了两个 app 名时两条违背一次报全。"""
+    """打开 app 时 prefer 必须为 null、detail 长度不超 200 字，购买时 detail 必须为 null。"""
     assert _report(StartSideActivityRequest, "start_side_activity", arguments) == expected
 
 

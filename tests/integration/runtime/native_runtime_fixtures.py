@@ -12,7 +12,15 @@ from litellm.exceptions import APIConnectionError
 from tests.data_paths import ENVIRONMENT_ROOT
 from tests.frozen_inputs import fixture_metadata
 from tests.integration.runtime.current_contract_fixtures import ToolResponse, metadata_service
-from tests.life.conftest import MAIN_TOOL, StubMemoryDigestClient, StubPlanDayClient, main_arguments
+from tests.life.conftest import (
+    MAIN_TOOL,
+    StubContentFilterClient,
+    StubMemoryDigestClient,
+    StubPlanDayClient,
+    main_arguments,
+    side_arguments,
+    stage_routing_registry,
+)
 from worldmock.configuration.inputs.environment import load_environment
 from worldmock.configuration.model import model_client
 from worldmock.configuration.model.model_client import REQUEST_KEYS, ModelClient
@@ -60,7 +68,7 @@ class CurrentDecisionModel:
             if target.data.get("app_id") is not None or target.planned_end_at - state.current_time >= 600:
                 return ToolResponse("pause_activity", {"items": [{"activity_name": target.name, "summary": "先停一下。"}],
                     "errands": []}, f"call-{len(self.requests)}")
-            return ToolResponse("start_side_activity", {"action": "interact", "target": ["微博"], "prefer": None},
+            return ToolResponse("start_side_activity", side_arguments("interact", "微博"),
                                 f"call-{len(self.requests)}")
         return ToolResponse(MAIN_TOOL, main_arguments("interact", "家", "测试闲聊"), f"call-{len(self.requests)}")
 
@@ -115,11 +123,15 @@ def native_runtime(tmp_path, monkeypatch):
     models = []
 
     def build(prepared):
-        """以 prepared 调用当前工厂，记下并交出通过 ModelRegistry 绑定的模型客户端。"""
+        """以 prepared 调用当前工厂，记下并交出通过 ModelRegistry 绑定的模型客户端（content_filter 独立分流）。"""
         model = MODEL_FACTORY(prepared)
         models.append(model)
-        return ModelRegistry(prepared.inputs.config, prepared.inputs.model_metadata,
-                             client_factory=lambda _profile: model)
+        return stage_routing_registry(
+            prepared.inputs.config,
+            prepared.inputs.model_metadata,
+            model,
+            stage_clients={"content_filter": StubContentFilterClient()},
+        )
 
     def attach(engine):
         """把刚建立或打开的引擎挂到本次运行的模型客户端上。"""

@@ -284,8 +284,9 @@ def _summary_dishes(summary: str) -> list[str]:
 def decisions(export: PilotExport) -> list[Decision]:
     """@brief 按 decision_started 的次序给出每次唤醒的事件分组。
 
-    回合请求是本唤醒里 purpose 缺失或为 null 的 model_request（排除 search_session、assistant_session、plan_day
-    与 memory_digest），响应按 caused_by 找到；结果是 caused_by 含本唤醒某条世界请求的受理、结果与拒绝事件，按 event_seq 排列。
+    回合请求是本唤醒里 purpose 缺失或为 null 的 model_request（排除 search_session、assistant_session、
+    content_filter、plan_day 与 memory_digest），响应按 caused_by 找到；结果是 caused_by 含本唤醒某条世界请求的受理、
+    结果与拒绝事件，按 event_seq 排列。
     """
     caused = _caused_index(export)
     own: dict[str, list[dict]] = {}
@@ -418,16 +419,12 @@ def _compact(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
-def _sorted_compact(value: Any) -> str:
-    """@brief 键按字典序的紧凑 JSON：导出的事件是键已排序的规范 JSON，请求里的 tool 消息保持渲染键序，比较前统一键序。"""
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
-
-
 def _parse(text: Any) -> Any:
     """@brief 把字符串解析成 JSON 值；不是字符串或解析不了时为 None。"""
     try:
         return json.loads(text) if isinstance(text, str) else None
-    except ValueError:
+    except ValueError as error:
+        _LOGGER.error("Failed to parse JSON value in memory_pilot: %s", error)
         return None
 
 
@@ -1193,7 +1190,7 @@ def _least_squares(pairs: Sequence[tuple[list[int], int]]) -> list[float] | None
 # ---- M7、M8 ----
 
 def _call_classes(export: PilotExport) -> dict[str, Mapping]:
-    """@brief quality.json 的 model_usage.by_call_class，调用类 → 用量行。"""
+    """@brief quality.json v14 的 model_usage.by_call_class，调用类 → 用量行。"""
     return {row["call_class"]: row for row in export.quality["model_usage"]["by_call_class"]}
 
 
@@ -1267,7 +1264,7 @@ def _turns(row: Decision) -> int:
 
 
 def _max_react_turns(export: PilotExport) -> int:
-    """@brief 从冻结运行清单 v10 多模型身份解析本人物行动阶段绑定档的回合上限。"""
+    """@brief 从冻结运行清单 v11 多模型身份解析本人物行动阶段绑定档的回合上限。"""
     identity = export.manifest["frozen_run_manifest"]["model_identity"]
     routing = identity["routing"]
     override = (routing.get("agent_overrides") or {}).get(str(export.agent_id)) or {}

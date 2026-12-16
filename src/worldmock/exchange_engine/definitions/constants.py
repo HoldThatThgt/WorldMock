@@ -4,7 +4,7 @@ from types import MappingProxyType
 
 
 
-RULES_VERSION = 11
+RULES_VERSION = 12
 #: 引擎自带的步行：保留的身份与名称，数据集的出行方式行不得使用；其余出行方式的数值都来自数据集。
 WALKING_TRAVEL_METHOD_ID = "walking"
 WALKING_TRAVEL_METHOD_NAME = "步行"
@@ -57,6 +57,12 @@ TEMPERATURE_MIN_HOUR_LOCAL = 5
 TEMPERATURE_MAX_HOUR_LOCAL = 15
 PUSH_HOURS_LOCAL = range(8, 22)
 PUSH_SUMMARY_MAX_CHARS = 200
+#: 按需内容过滤每批确定性粗召回的最大候选条数。
+CONTENT_FILTER_BATCH_SIZE = 12
+#: 按需内容过滤整批淘汰后的最大重抽轮数（含首轮共至多 4 批）。
+CONTENT_FILTER_MAX_REROLLS = 3
+#: 休闲浏览模式下内容过滤返回并挂入活动队列的最大条数。
+CONTENT_FILTER_QUEUE_MAX_ITEMS = 5
 def MAP_EXTRA_EDGES(node_count: int) -> int:
     """@brief 返回生成图在树外加入的边数。"""
     return (node_count - 1) // 2

@@ -41,8 +41,8 @@ MEMBERS = {"food", "relaxation_relief", "social_relief", "palate"}
 def tastes(repeat_fatigue="medium", familiar_attachment="medium", *more):
     """运行配置：人物声明的重样厌倦度与熟店依恋度，再叠加别的配置。"""
     def mutate(persona, config):
-        persona["tastes"]["repeat_fatigue"] = repeat_fatigue
-        persona["tastes"]["familiar_attachment"] = familiar_attachment
+        persona["psychology"]["drives"]["repeat_fatigue"] = repeat_fatigue
+        persona["psychology"]["drives"]["familiar_attachment"] = familiar_attachment
         for item in more:
             item(persona, config)
     return mutate
@@ -51,7 +51,7 @@ def tastes(repeat_fatigue="medium", familiar_attachment="medium", *more):
 def energy(kcal):
     """运行配置：初始能量，给几顿饭的补能留出余量。"""
     def mutate(persona, config):
-        persona["body"]["initial_energy_kcal"] = kcal
+        persona["initial_state"]["energy_kcal"] = kcal
     return mutate
 
 

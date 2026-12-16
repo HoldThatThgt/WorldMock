@@ -52,8 +52,8 @@ def test_environment_validation_checks_the_whole_persona_table_without_any_model
     monkeypatch.setattr(model_endpoint.IndependentModelClient, "__init__", refuse)
     root = copy_environment(tmp_path / "input")
     assert validate_environment(root, metadata_loader=fixture_metadata)["valid"] is True
-    edit_persona(root, lambda document: drop_field(document, "tastes.media"))
+    edit_persona(root, lambda document: drop_field(document, "psychology.preferences.apps"))
     assert validate_environment(root, metadata_loader=fixture_metadata) == {
         "valid": False, "errors": [{"path": "personas/persona_1.toml", "code": "PERSONA_INVALID",
-                                    "reason": "tastes.media is required"}]}
+                                    "reason": "psychology.preferences.apps is required"}]}
     assert set(item.name for item in root.iterdir()) == {"catalog", "personas", "config.toml"}

@@ -231,8 +231,7 @@ def test_midnight_plan_request_carries_the_same_experience_sentences(engine_fact
         if state.ready_agent_ids:
             settle_decision(engine, f"day-{counter}")
         else:
-            engine.advance(int(state.next_event_at.timestamp()) - engine.context.state.current_time,
-                           state.next_event_at)
+            advance_next(engine, settle_midnight=False)
     planned = plan_inputs(engine.context, engine.observations, True, 1)
     expected = [sentence for sentence, _ in planned.experiences]
     assert _content_tails(expected)

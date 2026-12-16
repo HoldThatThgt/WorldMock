@@ -85,9 +85,9 @@ def category_book(inputs: EnvironmentInputs, agent_id: int | None = None) -> Cat
     workplace_id = inputs.workplace_location_ids[resolved]
     workplace_kind = None if workplace_id is None else catalog.locations[workplace_id].kind
     return CategoryBook(
-        catalog, persona.work_schedule, inputs.config.timezone, inputs.home_location_ids[resolved], workplace_id,
-        workplace_kind, food_goods, tuple(catalog.goods[key].name for key in sorted(food_goods)),
-        _food_units(catalog), _enabled_categories(catalog, persona.work_schedule))
+        catalog, persona.sociology.work_schedule, inputs.config.timezone, inputs.home_location_ids[resolved],
+        workplace_id, workplace_kind, food_goods, tuple(catalog.goods[key].name for key in sorted(food_goods)),
+        _food_units(catalog), _enabled_categories(catalog, persona.sociology.work_schedule))
 
 
 def _food_units(catalog: Catalog) -> frozenset[str]:

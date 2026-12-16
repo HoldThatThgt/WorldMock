@@ -62,8 +62,8 @@ def test_delivery_received_in_the_settled_second_stays_out_of_the_body_settlemen
 
 def test_store_purchase_completed_in_the_settled_second_stays_out_of_the_body_settlement(engine_factory):
     def at_store(persona, config):
-        persona["initial_location"] = "四季便利"
-        persona["body"]["initial_energy_kcal"] = 1000.0
+        persona["initial_state"]["location"] = "四季便利"
+        persona["initial_state"]["energy_kcal"] = 1000.0
 
     engine = engine_factory(mutate=at_store)
     _, bought = act(engine, "rice-ball", purchase("饭团"))
@@ -77,9 +77,9 @@ def test_store_purchase_completed_in_the_settled_second_stays_out_of_the_body_se
 def hungry_at_work(relaxation):
     """人物在公司、能量见底（清醒且饥饿即不适），初始放松需要给定。"""
     def mutate(persona, config):
-        persona["initial_location"] = "公司"
-        persona["initial_relaxation_need"] = relaxation
-        persona["body"]["initial_energy_kcal"] = 0.0
+        persona["initial_state"]["location"] = "公司"
+        persona["initial_state"]["relaxation_need"] = relaxation
+        persona["initial_state"]["energy_kcal"] = 0.0
     return mutate
 
 

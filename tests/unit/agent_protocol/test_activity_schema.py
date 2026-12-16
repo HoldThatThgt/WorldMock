@@ -403,3 +403,28 @@ def test_continue_activity_and_lookup_targets_strict_schemas_and_batches() -> No
         LoopToolCall("continue_activity", {"reason": None}, "c1"),
         LoopToolCall("lookup_targets", {"kind": None, "keyword": "咖啡", "limit": 5, "offset": 0}, "q1"),
     ], _FULL_MODELS) is not None
+
+
+def test_side_interact_detail_limits_and_purchase_null() -> None:
+    """@brief start_side_activity 的 detail 长度上限为 200 且 purchase 必须传 null。"""
+    schema = _function(SIDE_TOOL)["parameters"]
+    assert list(schema["properties"]) == ["action", "target", "detail", "prefer"]
+    valid_intent = side_arguments("interact", "抖音", detail="查看本周收藏视频")
+    boundary = side_arguments("interact", "抖音", detail="意" * 200)
+    over = side_arguments("interact", "抖音", detail="意" * 201)
+    bad_purchase = side_arguments("purchase", "牛肉面", detail="不要香菜")
+    for ok_args in (valid_intent, boundary):
+        assert list(Draft202012Validator(schema).iter_errors(ok_args)) == []
+        REQUEST_MODELS[SIDE_TOOL].model_validate(ok_args)
+        assert _host_error(SIDE_TOOL, ok_args) is None
+    assert list(Draft202012Validator(schema).iter_errors(over)) == []
+    with pytest.raises(ValidationError, match="detail must be at most 200 characters when action is interact"):
+        REQUEST_MODELS[SIDE_TOOL].model_validate(over)
+    over_err = _host_error(SIDE_TOOL, over)
+    assert over_err is not None and over_err.report.error_code == "ARGUMENTS_INVALID"
+    assert over_err.report.items[0].path[-1] == "detail"
+    with pytest.raises(ValidationError, match="detail must be null when action is purchase"):
+        REQUEST_MODELS[SIDE_TOOL].model_validate(bad_purchase)
+    purchase_err = _host_error(SIDE_TOOL, bad_purchase)
+    assert purchase_err is not None and purchase_err.report.error_code == "ARGUMENTS_INVALID"
+    assert purchase_err.report.items[0].path[-1] == "detail"

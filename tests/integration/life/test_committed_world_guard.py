@@ -139,6 +139,7 @@ def test_guard_wraps_every_public_engine_method(committed_world_guard):
     """守卫包住引擎当前的全部公开方法，以后新增的公开方法也自动包住。"""
     expected = {
         "scheduling_state", "advance", "prepare_barrier", "open_sandbox", "commit_barrier",
+        "prepare_interact_filters", "prepare_push_filters", "stage_content_filters",
         "due_searches", "complete_searches", "due_assistants", "complete_assistants",
         "record_failed_evidence", "decide_midnight_rhythm",
         "register_day_plan", "register_memory_digest", "read_task_summary", "search_memory",

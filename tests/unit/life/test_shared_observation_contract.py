@@ -256,7 +256,7 @@ def test_observation_computes_open_activities_once(engine_factory, monkeypatch):
 
 
 def test_tool_layer_rows_take_availability_from_the_private_binding_note(engine_factory, monkeypatch):
-    engine = engine_factory(mutate=lambda p, _c: p.__setitem__("initial_balance_fen", 100))
+    engine = engine_factory(mutate=lambda p, _c: p["initial_state"].__setitem__("balance_fen", 100))
     stage_day_plan(engine)
     act_group(engine, "both-slots", use_app("Keep"), travel("公司"))
     calls, original = [], tool_layer.availability

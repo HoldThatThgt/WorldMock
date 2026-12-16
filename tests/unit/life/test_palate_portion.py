@@ -6,7 +6,7 @@
 
 import pytest
 
-from worldmock.configuration.inputs.models import Tastes
+from worldmock.configuration.inputs.models import PsychologyDrivesConfig
 from worldmock.exchange_engine.commerce.taste import TasteStocks, fed_stocks
 from worldmock.exchange_engine.definitions.constants import (
     TASTE_FATIGUE_HALF_LIFE_SECONDS, TASTE_HABIT_HALF_LIFE_SECONDS, TASTE_HABIT_PER_PORTION, TASTE_QUALITY_WEIGHTS)
@@ -26,10 +26,13 @@ def _agent(table: TasteTable | None = None, relaxation_need: float = 0.5) -> Age
                       body_settled_at=0, next_decision_at=0, taste_table=TasteTable() if table is None else table)
 
 
-def _tastes(repeat_fatigue: str, familiar_attachment: str) -> Tastes:
-    """三个数组为空、只设两个口味档位的人设口味。"""
-    return Tastes(content_genres=(), food_preferences=(), media=(), repeat_fatigue=repeat_fatigue,
-                  familiar_attachment=familiar_attachment)
+def _tastes(repeat_fatigue: str, familiar_attachment: str) -> PsychologyDrivesConfig:
+    """只设两个口味档位与默认社交增长率的人设心理驱力配置。"""
+    return PsychologyDrivesConfig(
+        social_need_growth_per_hour=0.05,
+        repeat_fatigue=repeat_fatigue,
+        familiar_attachment=familiar_attachment,
+    )
 
 
 def _row(fatigue: float, habit: float, eaten_at: int = NOW) -> TasteRow:
@@ -166,7 +169,7 @@ _TABLES = {
 _STORE_PORTION = Portion(kind="goods", key="beef-noodles", store_id="noodle-1", quality="好")
 
 
-def _before_the_portion(case: str | None, need: float) -> tuple[AgentState, Tastes]:
+def _before_the_portion(case: str | None, need: float) -> tuple[AgentState, PsychologyDrivesConfig]:
     """这一份之前的人物与人设口味。third 是重样厌倦度高的人第 1、2 天中午各吃过一份同款（放松需要从 need 起），
     第三份在第 2 天同一秒吃，吃前厌倦存量 3.5859；其余情形是带 _TABLES 那张口味表、两个档位都是 none 的人。"""
     if case != "third":

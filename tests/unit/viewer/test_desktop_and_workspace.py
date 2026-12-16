@@ -74,7 +74,7 @@ def _write_export_dir(root: Path, run_id: str) -> Path:
     (root / "events.jsonl").write_text(json.dumps(event, ensure_ascii=False) + "\n", encoding="utf-8")
     window = {"start": "2026-01-05T00:00:00+08:00", "end": "2026-01-06T00:00:00+08:00", "timezone": "Asia/Shanghai"}
     run_manifest = {
-        "schema_version": 10,
+        "schema_version": 11,
         "run_id": run_id,
         "source_group_id": f"grp-{run_id}",
         "agent_ids": [1],
@@ -83,7 +83,7 @@ def _write_export_dir(root: Path, run_id: str) -> Path:
         "lineage": [],
     }
     export_manifest = {
-        "schema_version": 12,
+        "schema_version": 13,
         "run_id": run_id,
         "source_group_id": f"grp-{run_id}",
         "window": window,

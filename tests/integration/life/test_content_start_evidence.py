@@ -86,7 +86,7 @@ def test_start_remaining_time_and_same_source_resume_keep_actual_full_content_du
 def test_current_started_activity_public_result_and_complete_export(engine_factory, tmp_path, target):
     engine = engine_factory(mutate=short_window)
     # 在家做的事由人物点名内容单元，内容 app 的内容由环境选择
-    request = do_at("家", "测试休息") if target == "家" else use_app(target)
+    request = do_at("家", "测试休息") if target == "家" else use_app(target, detail="看一条内容")
     observed, result = act(engine, "current-start", request)
     assert result.status == "in_progress", result.error_code
     activity = engine.context.state.activities[result.activity_id]
@@ -313,7 +313,7 @@ def test_unfinished_content_waits_for_its_prerequisite_and_then_continues_from_i
     assert engine.context.state.agents[1].content_progress["dingtalk-report"].position_seconds == position
     stage_moment(engine, moment(12, 17, 35), "office")
     observed, again = act(engine, "evening", use_app("钉钉"))
-    assert dingtalk_row(observed) == app_row(duration=f"先放的一条{duration_phrase(1800 - position)}")
+    assert dingtalk_row(observed) == app_row(duration="每条约 30 分钟")
     resumed = engine.context.state.activities[again.activity_id]
     assert resumed.activity_id != first.activity_id and resumed.data["content_id"] == "dingtalk-report"
     assert resumed.data["start_position_seconds"] == position

@@ -111,7 +111,7 @@ def test_model_request_persists_exact_grounded_tools(_engine_factory):  # noqa: 
     expected = canonical_json(wire)
     fields = _start_fields(tools)
     assert set(fields[MAIN_TOOL]) == {"action", "target", "detail"}
-    assert set(fields[SIDE_TOOL]) == {"action", "target", "prefer"}
+    assert set(fields[SIDE_TOOL]) == {"action", "target", "detail", "prefer"}
     _assert_names_are_not_enumerated(fields)
     sandbox.record_model_exchange(ModelCallEvidence(
         wakeup_id=wakeup.wakeup_id, agent_id=1, call_id="grounded-call", phase="request", attempt=1, request=wire,

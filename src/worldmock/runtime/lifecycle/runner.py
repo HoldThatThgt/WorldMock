@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import logging
 import shutil
 import tempfile
@@ -408,12 +407,12 @@ async def _start(host: RunHost, prepared: _PreparedRun) -> None:
 
 
 def _creation_options(prepared: _PreparedRun) -> dict[str, Any]:
-    """@brief 新建运行的引擎选项：输入警告与习惯签名反应文本；每条警告写一条运维日志，不调用模型。"""
+    """@brief 新建运行的引擎选项：输入警告；每条警告写一条运维日志，不调用模型。"""
     from worldmock.recording_engine.storage.opslog import OpsLogger
     from worldmock.runtime.framework import setup as run_setup
 
     inputs = prepared.inputs
-    specs, warnings = run_setup.creation_inputs(inputs)
+    _, warnings = run_setup.creation_inputs(inputs)
     writer = OpsLogger(prepared.run_dir, inputs.config.timezone)
     try:
         for warning in warnings:
@@ -423,7 +422,7 @@ def _creation_options(prepared: _PreparedRun) -> dict[str, Any]:
             })
     finally:
         writer.close()
-    return {"input_warnings": warnings, "persona_habit_responses": habit_responses(specs)}
+    return {"input_warnings": warnings}
 
 
 async def _close_cleanup(closer: Any, failure: BaseException | None) -> None:
@@ -435,11 +434,3 @@ async def _close_cleanup(closer: Any, failure: BaseException | None) -> None:
         if failure is not None:
             raise BaseExceptionGroup("WorldMock run and cleanup failed", [failure, error]) from error
         raise
-
-
-def habit_responses(specs: tuple[dict[str, Any], ...]) -> dict[int, list[str]]:
-    """@brief 人设层习惯签名的反应文本（人物编号 -> 文本，按卡片顺序）；冻结进清单 persona_habit_responses。"""
-    return copy.deepcopy({
-        spec["id"]: [habit["response"] for habit in spec["profile"]["persona_card_struct"]["habits"]]
-        for spec in specs if "persona_card_struct" in spec["profile"]
-    })

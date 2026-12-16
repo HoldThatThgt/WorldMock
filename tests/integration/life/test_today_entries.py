@@ -31,6 +31,7 @@ from tests.life.conftest import (
     search_world,
     sleep,
     stage_day_plan,
+    stage_default_content_filters,
     stub_day_session,
     tool_of,
     travel,
@@ -97,6 +98,7 @@ def _noted(engine, label, request, note, tool=None):
             suspended_at=wakeup.observed_at,
         )
     outcome = sandbox.finish_wakeup(suspended, stub_day_session(wakeup))
+    stage_default_content_filters(engine, engine.prepare_interact_filters([outcome]))
     engine.commit_barrier([outcome])
     return wakeup.observation, action_result(engine, identity)
 
@@ -745,7 +747,9 @@ def test_same_wakeup_consolidates_into_one_entry_and_splits_across_midnight(engi
     assert w1_resumed.wakeup_id == w1.wakeup_id
     sb2 = same_day.open_sandbox(w1_resumed)
     sb2.dispatch_world_tool("start_side_activity", use_app("哔哩哔哩"), f"{w1.wakeup_id}:action:0003")
-    same_day.commit_barrier([sb2.finish_wakeup(None, stub_day_session(w1_resumed))])
+    outcome_resumed = sb2.finish_wakeup(None, stub_day_session(w1_resumed))
+    stage_default_content_filters(same_day, same_day.prepare_interact_filters([outcome_resumed]))
+    same_day.commit_barrier([outcome_resumed])
     today_entries = _today(same_day).entries
     grouped = [entry for entry in today_entries if entry.wakeup_id == w1.wakeup_id]
     assert len(grouped) == 1 and len(today_entries) == 1
@@ -790,7 +794,9 @@ def test_same_wakeup_consolidates_into_one_entry_and_splits_across_midnight(engi
     assert wc_next.wakeup_id == wc.wakeup_id
     sb_next = cross.open_sandbox(wc_next)
     sb_next.dispatch_world_tool("start_side_activity", use_app("哔哩哔哩"), f"{wc.wakeup_id}:action:0002")
-    cross.commit_barrier([sb_next.finish_wakeup(None, stub_day_session(wc_next))])
+    outcome_next = sb_next.finish_wakeup(None, stub_day_session(wc_next))
+    stage_default_content_filters(cross, cross.prepare_interact_filters([outcome_next]))
+    cross.commit_barrier([outcome_next])
     day1 = [e for e in past_day_entries(cross.context.inputs, cross.context.store, 1, "2026-01-05",
                                        cross.context.state.current_time) if e.wakeup_id == wc.wakeup_id]
     day2 = [e for e in _today(cross).entries if e.wakeup_id == wc.wakeup_id]

@@ -250,7 +250,7 @@ def test_search_leaves_no_foreground_event_order_attempt_experience_or_content_c
     assert not [row for row in artifact_rows(directory, "app_usage")
                 if row["fact_kind"] == "content_consumed" and row.get("activity_id") in searches]
     quality = json.loads((directory / "quality.json").read_bytes())
-    assert quality["schema_version"] == 13 and set(quality) == QUALITY_KEYS
+    assert quality["schema_version"] == 14 and set(quality) == QUALITY_KEYS
 
 
 def test_search_line_of_the_timeline_is_chinese(search_export):

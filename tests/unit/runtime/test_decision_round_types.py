@@ -8,6 +8,7 @@ import pytest
 
 from pydantic import ValidationError
 
+from tests.profile.conftest import make_role
 from worldmock.foundation.serialization import canonical_json
 from worldmock.state.decisions import barrier
 from worldmock.state.decisions import results as decision_results
@@ -184,7 +185,7 @@ def test_barrier_dtos_and_resume_validation() -> None:
         "MAX_ASSISTANT_THREAD_TURNS", "SandboxOutcome", "SearchCommitReceipt", "SearchSessionOutcome",
         "SearchTaskSpec", "StateModel", "SuspendedLoopState", "ToolDispatchResult",
     }
-    assert WORLD_SCHEMA_VERSION == 21
+    assert WORLD_SCHEMA_VERSION == 22
     assert MAX_ASSISTANT_THREAD_TURNS == 12
     assert "presentation_state" not in WorldState.model_fields
     assert "pending_presentation" not in AgentWakeupInput.model_fields
@@ -254,7 +255,7 @@ def test_barrier_dtos_and_resume_validation() -> None:
         action_id="act-1", agent_id=1, activity_id="activity-2", origin_wakeup_id="w-1",
         app_id="chatgpt", app_name="ChatGPT", thread_id=thread.thread_id, thread_turn=2,
         new_chat=False, prompt="再推荐一家咖啡馆", anchor_location_id="home", in_transit=False,
-        persona_summary="林舟，产品设计师。", environment_snapshot={"weather": "晴"},
+        persona_role=make_role(), environment_snapshot={"weather": "晴"},
         todo_snapshot={"errands": []}, open_apps=("美团",), category_overview={"饮食": 5}, turn_budget=8,
     )
     asst_out = AssistantSessionOutcome(

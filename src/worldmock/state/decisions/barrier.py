@@ -250,8 +250,8 @@ class AssistantTaskSpec(StateModel):
     turn_budget: int = Field(ge=1)
     #: 延续对话时滑窗内历史问答公开记录元组。
     prior_turns: tuple[dict[str, Any], ...] = ()
-    #: 渲染后的人设卡片摘要文本。
-    persona_summary: str = Field(min_length=1)
+    #: 统一静态角色字典（与生活决策人设层逐字节一致）。
+    persona_role: dict[str, Any]
     #: 脱敏后的即时环境、位置或在途行程、班次、体感分级与可读余额快照。
     environment_snapshot: dict[str, Any]
     #: 脱敏后的进行中与暂停活动、当日计划、个人事务与在途订单概览。

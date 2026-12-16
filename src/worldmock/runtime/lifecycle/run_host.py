@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 from worldmock.agents.assistant.assistant_session import AssistantSessionRunner
+from worldmock.agents.content_filter.filter_session import ContentFilterRunner
 from worldmock.agents.life_agent import LifeAgent, PersonInputs
 from worldmock.agents.memory.life_memory import MemoryStep, MemoryStepOutcome, save_step
 from worldmock.agents.memory.workspace import create_workspaces, memory_stores, snapshot_workspaces
@@ -33,6 +34,7 @@ from worldmock.state.decisions.barrier import (
     SandboxOutcome,
     SearchTaskSpec,
 )
+from worldmock.state.decisions.content_filter import ContentFilterTaskSpec
 from worldmock.state.decisions.results import CounterfactualIntervention, CounterfactualReceipt
 from worldmock.state.decisions.round import SchedulingState
 from worldmock.state.identity import RunIdentity
@@ -45,9 +47,13 @@ logger = logging.getLogger(__name__)
 class _BarrierJob:
     """@brief 单项并发屏障任务的身份、草稿源与协程对象。"""
 
+    #: 归属人物编号。
     agent_id: int
-    wakeup_id: str
+    #: 关联唤醒标识；推送内容过滤无唤醒归属时为 None。
+    wakeup_id: str | None
+    #: 失败中止时提取未落盘证据草稿的来源对象，可为 None。
     source: Any
+    #: 待并发调度的异步协程对象。
     coro: Coroutine[Any, Any, Any]
 
 
@@ -248,8 +254,26 @@ class RunHost:
         outcomes = await self._gather_barrier(jobs, "Concurrent agent wakeups failed")
         self._log_transport_waits(outcomes)
         write_status(self.run_dir, "running", "resolving")
+        filter_tasks = self.engine.prepare_interact_filters(outcomes)
+        if filter_tasks:
+            await self._content_filter_barrier(filter_tasks)
         receipt = self.engine.commit_barrier(outcomes)
         self._persist_committed_memories(wakeups, outcomes, receipt)
+
+    async def _content_filter_barrier(self, tasks: Sequence[ContentFilterTaskSpec]) -> None:
+        """@brief 并发执行按需内容过滤与重抽任务，记录传输重试运维日志并在主线程暂存结果。"""
+        jobs = [
+            _BarrierJob(
+                task.agent_id,
+                task.wakeup_id,
+                None,
+                ContentFilterRunner().run(task, self._registry.resolve("content_filter", task.agent_id)),
+            )
+            for task in tasks
+        ]
+        outcomes = await self._gather_barrier(jobs, "Concurrent content filter sessions failed")
+        self._log_transport_waits(outcomes)
+        self.engine.stage_content_filters(outcomes)
 
     def _log_transport_waits(self, outcomes: Sequence[Any]) -> None:
         """@brief 从本轮结果草稿提取含失败重试的模型响应或失败记录，写入运维日志告警事件。"""
@@ -285,7 +309,9 @@ class RunHost:
             raise ExceptionGroup(group_message, errors)
         return list(results)
 
-    def _flush_failed_evidence(self, agent_id: int, wakeup_id: str, drafts: Sequence[Any], error: Exception) -> None:
+    def _flush_failed_evidence(
+        self, agent_id: int, wakeup_id: str | None, drafts: Sequence[Any], error: Exception,
+    ) -> None:
         """@brief 把失败并发协程尚未提交的模型与沙盒草稿写入足迹库。"""
         try:
             self._log_draft_waits(drafts)
@@ -306,7 +332,7 @@ class RunHost:
                 continue
             wakeup = wakeups_by_agent[agent_id]
             step = MemoryStep(
-                identity=self._agents[agent_id].persona_card.strip(),
+                identity=self._agents[agent_id].role_markdown.strip(),
                 facts=outcome.verified_experiences,
                 observation_event_id=outcome.observation_event_id,
                 memories=outcome.pending_memories,
@@ -365,8 +391,11 @@ class RunHost:
         })
 
     async def _advance(self, target: datetime) -> None:
-        """@brief 推进到引擎给出的下一边界；零点边界先补回顾与零点计划，再判定零点节律。"""
+        """@brief 推进到引擎给出的下一边界；先完成到期推送过滤，零点边界再补回顾与零点计划并判定零点节律。"""
         write_status(self.run_dir, "running", "advancing")
+        push_tasks = self.engine.prepare_push_filters(target)
+        if push_tasks:
+            await self._content_filter_barrier(push_tasks)
         self.engine.advance(int(target.timestamp()) - self.engine.context.state.current_time, target)
         if self.engine.midnight_rhythm_pending:
             await self._settle_midnight_tasks()

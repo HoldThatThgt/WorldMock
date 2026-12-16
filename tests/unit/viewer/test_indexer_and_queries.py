@@ -16,7 +16,7 @@ import pytest
 
 from tools.run_viewer.__main__ import main as cli_main
 from tools.run_viewer.__main__ import resolve_cache_dir
-from tools.run_viewer.indexer import _init_cache_db, build_cache_path, ensure_synced
+from tools.run_viewer.indexer import _CACHE_SCHEMA_VERSION, _init_cache_db, build_cache_path, ensure_synced
 from tools.run_viewer.models import CacheLayout, QueryScope, ViewerBadRequestError, ViewerError, ViewerForbiddenError
 from tools.run_viewer.queries_domain import execute_readonly_sql, query_commerce, query_events
 from tools.run_viewer.queries_timeline import downsample_minmax, query_activity_stream, query_series, query_timeline
@@ -91,7 +91,7 @@ def _write_export(root: Path, events: list[dict], run_id: str = "idx-run", days:
         encoding="utf-8",
     )
     run_manifest = {
-        "schema_version": 10,
+        "schema_version": 11,
         "run_id": run_id,
         "source_group_id": f"grp-{run_id}",
         "agent_ids": [1],
@@ -100,7 +100,7 @@ def _write_export(root: Path, events: list[dict], run_id: str = "idx-run", days:
         "lineage": [],
     }
     export_manifest = {
-        "schema_version": 12,
+        "schema_version": 13,
         "run_id": run_id,
         "source_group_id": f"grp-{run_id}",
         "window": window,
@@ -492,6 +492,7 @@ def test_weather_labels_precomputed_continuous_use_and_schema_version_rebuild(tm
     assert side[0]["continuous_label"] == "使用哔哩哔哩《测试文章》《测试剧集第一集》"
 
     # 模拟旧 schema_version 缓存，ensure_synced 必须自动删除重建。
+    assert _CACHE_SCHEMA_VERSION == 3
     conn = sqlite3.connect(str(layout.cache_path))
     try:
         conn.execute("UPDATE meta_state SET schema_version = 1 WHERE singleton = 1")

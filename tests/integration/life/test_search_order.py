@@ -34,15 +34,15 @@ def _order_environment(tmp_path: Path) -> Path:
 def _at_cafe(persona, config):
     """人物从三杯咖啡开始。"""
     del config
-    persona["initial_location"] = "三杯咖啡"
+    persona["initial_state"]["location"] = "三杯咖啡"
 
 
 def _tasting_at_cafe(persona, config):
     """人物从三杯咖啡开始，口味偏好写成「打散零食」，重样厌倦度与熟店依恋度都是 high。"""
     _at_cafe(persona, config)
-    persona["tastes"]["food_preferences"] = ["打散零食"]
-    persona["tastes"]["repeat_fatigue"] = "high"
-    persona["tastes"]["familiar_attachment"] = "high"
+    persona["psychology"]["preferences"]["food"] = ["打散零食"]
+    persona["psychology"]["drives"]["repeat_fatigue"] = "high"
+    persona["psychology"]["drives"]["familiar_attachment"] = "high"
 
 
 def _due_search(engine, label: str):
@@ -161,9 +161,10 @@ def test_persona_tastes_and_the_taste_table_stay_out_of_the_order(engine_factory
     （30 件候选、一心面馆与四季便利各一行，两个存量都是 5.0），用同一任务构造的视图查到的次序也相同。"""
     root = _order_environment(tmp_path)
     plain, tasting = engine_factory(root, mutate=_at_cafe), engine_factory(root, mutate=_tasting_at_cafe)
-    tastes = tasting.context.inputs.persona_by_id[1].tastes
-    assert (tastes.food_preferences, tastes.repeat_fatigue, tastes.familiar_attachment) == (("打散零食",), "high", "high")
-    assert plain.context.inputs.persona_by_id[1].tastes != tastes
+    psych = tasting.context.inputs.persona_by_id[1].psychology
+    assert (psych.preferences.food, psych.drives.repeat_fatigue, psych.drives.familiar_attachment) == (
+        ("打散零食",), "high", "high")
+    assert plain.context.inputs.persona_by_id[1].psychology != psych
     task, view = _due_search(plain, "order")
     _, tasting_view = _due_search(tasting, "order")
     whole = _ids(view)

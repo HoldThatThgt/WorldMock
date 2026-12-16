@@ -104,14 +104,16 @@ class OfflineClient:
 
 async def new_run(prepared, client):
     """@brief 按运行宿主的新建顺序启动一次准备好的新运行（建工作区、建引擎、初始检查点与零点任务），返回尚未关闭的宿主。"""
+    from tests.life.conftest import StubContentFilterClient, stage_routing_registry
     from worldmock.configuration.model.model_registry import ModelRegistry
     from worldmock.runtime.lifecycle.run_host import RunHost
     from worldmock.runtime.lifecycle.runner import _creation_options
 
-    registry = client if isinstance(client, ModelRegistry) else ModelRegistry(
+    registry = client if isinstance(client, ModelRegistry) else stage_routing_registry(
         prepared.inputs.config,
         prepared.inputs.model_metadata,
-        client_factory=lambda _profile: client,
+        client,
+        stage_clients={"content_filter": StubContentFilterClient()},
     )
     host = RunHost(prepared.run_dir, prepared.inputs, registry, prepared.agents, prepared.memory_records)
     await host.start_new(prepared.run_identity, _creation_options(prepared))

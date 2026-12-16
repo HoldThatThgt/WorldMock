@@ -284,7 +284,7 @@ def _app_facts(context: LayerContext, row: dict) -> dict:
 
 
 def _app_duration(duration: OpeningDuration) -> str:
-    """@brief 内容 app 行的时长文字：打开会先放一条已知内容时写「先放的一条<余量>」，否则写「每条<时长>」；
+    """@brief 内容 app 行的时长文字：仅命中钉住推送时会先放已知条目写「先放的一条<余量>」，否则写「每条<时长>」；
     最小值与最大值按秒比较，不等时两个短语用「–」相连。"""
     span = duration_phrase(duration.shortest) if duration.shortest == duration.longest else (
         f"{duration_phrase(duration.shortest)}–{duration_phrase(duration.longest)}")

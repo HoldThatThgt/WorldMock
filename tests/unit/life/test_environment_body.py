@@ -39,7 +39,9 @@ def test_awake_growth_is_added_once_across_both_slots(body_inputs):
     assert result.basal_energy_kcal == 65
     assert result.extra_energy_kcal == 2.5 * 65
     raw = tomllib.loads(Path('tests/fixtures/dataset-environment/personas/persona_1.toml').read_text(encoding='utf-8'))
-    heavier = assemble_body_config(PersonaConfig.model_validate({**raw, 'body': {**raw['body'], 'mass_kg': 70.0}}))
+    heavier = assemble_body_config(
+        PersonaConfig.model_validate({**raw, 'physiology': {**raw['physiology'], 'mass_kg': 70.0}})
+    )
     other = settle_shared_body(body, activities, 3600, heavier)
     assert (other.basal_energy_kcal, other.extra_energy_kcal) == (70, 2.5 * 70)
 

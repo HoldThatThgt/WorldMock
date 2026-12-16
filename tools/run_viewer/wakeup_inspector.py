@@ -171,6 +171,8 @@ def _classify_request(request: Any, purpose: Any) -> tuple[str, str]:
         return "search_session", "搜索子会话"
     if purpose == "assistant_session":
         return "assistant_session", "个人助手子会话"
+    if purpose == "content_filter":
+        return "content_filter", "内容过滤重抽"
     if isinstance(request, dict) and _is_life_system(request) and isinstance(request.get("tools"), list):
         return "action", "选择动作"
     return "other", f"其他调用·{purpose}" if purpose else "其他调用·未解析"
@@ -269,7 +271,7 @@ def _whole_message_block(message: dict[str, Any], index: int, stage: str) -> dic
     key = "system" if role == "system" else "message"
     label = _BLOCK_LABELS["system"] if role == "system" else f"{role or '未知角色'} · 完整消息"
     block = _make_block(key, _message_text(message), index, role, label)
-    if stage in ("search_session", "assistant_session"):
+    if stage in ("search_session", "assistant_session", "content_filter"):
         block["rule"] = stage if index == 0 else "message"
     elif stage != "action" or (role == "system" and index != 0):
         block["rule"] = None
@@ -285,7 +287,7 @@ def _parse_single_message(
 ) -> list[dict[str, Any]]:
     """@brief 解析单条消息为七层切片或完整原文块。"""
     first_user, stage, warnings = ctx
-    if index != first_user or stage in ("search_session", "assistant_session"):
+    if index != first_user or stage in ("search_session", "assistant_session", "content_filter"):
         return [_whole_message_block(message, index, stage)]
     if stage == "other":
         blocks = _unparsed_block(message, index, warnings, "不属于七层行动请求")
@@ -648,7 +650,7 @@ def _pair_requests_and_responses(
             continue
         resp = resp_by_req_id.get(ev.get("event_id")) or resp_by_call_id.get(ev.get("data", {}).get("call_id"))
         purpose = ev.get("data", {}).get("purpose")
-        if purpose in ("search_session", "assistant_session"):
+        if purpose in ("search_session", "assistant_session", "content_filter"):
             sub_pairs.append((ev, resp))
         else:
             main_pairs.append((ev, resp))
@@ -719,17 +721,45 @@ def _build_sub_sessions(
     outcomes: list[dict[str, Any]],
     catalog: ViewerCatalog,
 ) -> dict[str, dict[str, Any]]:
-    """@brief 按所属活动编号组装搜索与个人助手子会话完整轨迹及核验结果。"""
+    """@brief 按所属活动或动作编号组装搜索、个人助手与内容过滤子会话完整轨迹及核验结果。"""
     grouped: dict[str, list[tuple[dict[str, Any], dict[str, Any] | None]]] = {}
     for req, resp in sub_pairs:
-        aid = req.get("activity_id")
-        if aid:
-            grouped.setdefault(aid, []).append((req, resp))
+        key = req.get("activity_id") or req.get("action_id") or req.get("data", {}).get("call_id")
+        if key:
+            grouped.setdefault(str(key), []).append((req, resp))
     outcome_by_aid = {o["activity_id"]: o for o in outcomes if o.get("activity_id")}
+    outcome_by_action = {o["action_id"]: o for o in outcomes if o.get("action_id")}
     sessions: dict[str, dict[str, Any]] = {}
-    for aid, pairs in grouped.items():
-        sessions[aid] = _single_sub_session(aid, pairs, outcome_by_aid.get(aid), catalog)
+    for key, pairs in grouped.items():
+        outcome = outcome_by_aid.get(key) or outcome_by_action.get(key)
+        sessions[key] = _single_sub_session(key, pairs, outcome, catalog)
     return sessions
+
+
+def _sub_session_context(
+    first_req: dict[str, Any],
+    snap_data: dict[str, Any],
+    outcome: dict[str, Any] | None,
+    catalog: ViewerCatalog,
+) -> tuple[str | None, str]:
+    """@brief 解析子会话所属应用名称及查询、提问或内容过滤意图摘要。"""
+    app_id = snap_data.get("app_id")
+    app_name = wording_adapter.render_app_name(catalog, app_id) if app_id else None
+    query_or_prompt = snap_data.get("query") or snap_data.get("prompt") or ""
+    if app_name and query_or_prompt:
+        return app_name, query_or_prompt
+    req_body = (outcome or {}).get("request") if isinstance((outcome or {}).get("request"), dict) else {}
+    msgs = first_req.get("data", {}).get("request", {}).get("messages") or []
+    user_msg = next((m for m in msgs if isinstance(m, dict) and m.get("role") == "user"), None)
+    payload = _try_json_silent(user_msg.get("content")) if isinstance(user_msg, dict) else None
+    if isinstance(payload, dict):
+        app_name = app_name or payload.get("app_name")
+        query_or_prompt = query_or_prompt or payload.get("intent") or ""
+    if not app_name and isinstance(req_body.get("target"), str):
+        app_name = req_body["target"]
+    if not query_or_prompt and isinstance(req_body.get("detail"), str):
+        query_or_prompt = req_body["detail"]
+    return app_name, query_or_prompt
 
 
 def _single_sub_session(
@@ -738,16 +768,15 @@ def _single_sub_session(
     outcome: dict[str, Any] | None,
     catalog: ViewerCatalog,
 ) -> dict[str, Any]:
-    """@brief 组装单个搜索或个人助手子会话对象。"""
+    """@brief 组装单个搜索、个人助手或内容过滤子会话对象。"""
     first_req = pairs[0][0]
     purpose = first_req.get("data", {}).get("purpose", "search_session")
     snap = (outcome or {}).get("snapshot") or {}
     snap_data = snap.get("data", {})
-    app_id = snap_data.get("app_id")
-    app_name = wording_adapter.render_app_name(catalog, app_id) if app_id else None
-    query_or_prompt = snap_data.get("query") or snap_data.get("prompt") or ""
+    app_name, query_or_prompt = _sub_session_context(first_req, snap_data, outcome, catalog)
     sub_turns = []
     submitted_payload: dict[str, Any] = {}
+    submit_tools = ("submit_search_results", "submit_assistant_reply", "submit_content_filter")
     for idx, (req, resp) in enumerate(pairs, start=1):
         next_req = pairs[idx][0] if idx < len(pairs) else None
         tool_resps, hist_reasoning = _tool_responses_from_next_req(next_req)
@@ -755,7 +784,7 @@ def _single_sub_session(
         for c in calls:
             if c.get("id") in tool_resps:
                 c["tool_response"] = tool_resps[c["id"]]
-            if c["name"] in ("submit_search_results", "submit_assistant_reply"):
+            if c["name"] in submit_tools:
                 submitted_payload = c["arguments"] if isinstance(c["arguments"], dict) else {}
         sub_turns.append({
             "turn_index": idx, "req_seq": req.get("event_seq"),
@@ -764,16 +793,21 @@ def _single_sub_session(
             "tool_calls": calls,
         })
     answer = snap_data.get("answer") if isinstance(snap_data.get("answer"), dict) else {}
+    summary_or_reply = (
+        answer.get("summary") or answer.get("reply") or submitted_payload.get("summary")
+        or submitted_payload.get("reply") or submitted_payload.get("reason") or ""
+    )
+    finished = bool(answer or snap.get("status") == "completed" or (purpose == "content_filter" and submitted_payload))
+    _, label = _classify_request(first_req.get("data", {}).get("request"), purpose)
     return {
-        "kind": purpose, "activity_id": aid, "app_name": app_name,
+        "kind": purpose, "label": label, "activity_id": aid, "app_name": app_name,
         "query_or_prompt": query_or_prompt, "thread_turn": snap_data.get("thread_turn"),
         "new_chat": snap_data.get("new_chat"), "turns": sub_turns,
         "fact_guard_result": {
-            "summary_or_reply": answer.get("summary") or answer.get("reply") or submitted_payload.get("summary")
-            or submitted_payload.get("reply") or "",
+            "summary_or_reply": summary_or_reply,
             "goods_rows": answer.get("goods_rows", []),
             "place_rows": answer.get("place_rows", []),
-            "state": "finished" if answer or snap.get("status") == "completed" else "unfinished",
+            "state": "finished" if finished else "unfinished",
         },
     }
 
@@ -826,6 +860,12 @@ def _match_tool_calls(
             }
             if matched.get("activity_id") and matched["activity_id"] in sub_sessions:
                 attached_subs.append(sub_sessions[matched["activity_id"]])
+            if (
+                matched.get("action_id")
+                and matched["action_id"] != matched.get("activity_id")
+                and matched["action_id"] in sub_sessions
+            ):
+                attached_subs.append(sub_sessions[matched["action_id"]])
         else:
             ok = t_resp.get("ok") if isinstance(t_resp, dict) else True
             outcome_obj = {

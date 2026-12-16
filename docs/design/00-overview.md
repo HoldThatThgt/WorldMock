@@ -28,8 +28,8 @@ WorldMock 通过**数字人生活模拟**生产完整、连续、可追溯的数
 
 产出是动作与 app 使用的数字足迹，身体、资金、地图与工作为这些足迹提供处境。只有真实发生的 app 使用才写 app 事实：持续使用保留区间与逐条内容消费，搜索（`search_world`）那几分钟若锁定或归属了下单应用则保留这项搜索的执行区间，咨询个人助手（`ask_assistant`）那几分钟同样保留所打开个人助手 app 的真实执行区间；导航、下单和支付时在前台的 app 同样保留有开有关的前台区间，没有 app 的动作不写 app 记录；每一行都能追到一个已提交的模拟事件。
 
-- **WorldMock 自有的并发唤醒与时钟屏障内核**：一名或多名数字人按自身需求与环境交互，全局确定性时钟屏障、人物级沙盒 `AgentLoop`、隔离上下文的 `LLM Search Session`、多源只读的个人助手子会话（`AssistantSessionRunner`）、模型调用与共同检查点由 WorldMock 自己的代码承担
-- **确定性规则引擎**：环境侧用确定性代码维护世界状态，经事实守卫（`Fact Guard`）约束商品报价、地点投影与个人助手核验卡片，保证数据可信
+- **WorldMock 自有的并发唤醒与时钟屏障内核**：一名或多名数字人按自身需求与环境交互，全局确定性时钟屏障、人物级沙盒 `AgentLoop`、隔离上下文的 `LLM Search Session`、多源只读的个人助手子会话（`AssistantSessionRunner`）、按需内容过滤与重抽运行器（`ContentFilterRunner`）、模型调用与共同检查点由 WorldMock 自己的代码承担
+- **确定性规则引擎**：环境侧用确定性代码维护世界状态，经事实守卫（`Fact Guard`）约束商品报价、地点投影、个人助手核验卡片与 `content_filter` 候选闭集标识，保证数据可信
 - **完整数字足迹**：记录观察、唤醒会话、执行、状态变化、结果、记忆的完整过程
 - **完整导出**：认证足迹交给 LabelKit-DataSet，由其完成数据加工和发布
 
@@ -93,9 +93,9 @@ flowchart TB
 | **[记录引擎](05-recording-engine.md)** | 保存并关联模拟引擎提交的观察、唤醒会话、执行、状态变化、结果与记忆，核验记录一致性并导出数字足迹；保存共同检查点、构建分支存储并提供恢复材料，保留原分支与来源关系；恢复后的执行由模拟引擎编排 |
 | **LabelKit-DataSet 数据加工** | 消费记录引擎的认证导出，通过 LabelKit 加工训练数据与规则夹具；离线经历回顾、反思与假设推演（Dreaming）在此进行，默认不写回运行中的数字人 |
 | **app** | 数据集登记的渠道，分内容 app、功能 app 与个人助手 app（`role = "assistant"`）。内容 app 承载内容、供应商品或被供应商品的地点绑定：登记了内容的，人物可以点名打开，只看内容；能接单的（直接登记了商品，或被实际卖商品的地点登记）叫下单 app，人物购买和搜索时可以把它写进 `prefer`，用不上时由环境抽取；没有登记内容的只用于下单和搜索引导，不能单独打开。功能 app 由引擎代为选用，绑定 `purchase` 的是支付 app 候选，绑定某种出行方式的是这种方式的导航 app 候选。个人助手 app（如 ChatGPT、Claude）无预置静态语料、不绑定商品或出行方式，由独立参谋模型结合人物记忆、数字足迹与实时环境目录承载跨唤醒与跨日的对话式咨询；环境未登记个人助手 app 时相关工具与提示规则自动隐藏 |
-| **app 推送** | 当前地点会话内的一条 app 内容提醒；状态依次为 pending、opened、released，人物可以不打开 |
-| **工作安排** | 人物在 `personas/*.toml` 通过 `work_schedule`（`workplace`、`weekly`、`exceptions`）声明的工作地点与班次；工作出勤与记忆归类据此确定 |
-| **动作** | 引擎固定的活动启动方式：主槽位使用 `start_main_activity`（`travel`、`interact`、`sleep`），副槽位使用 `start_side_activity`（`purchase`、`interact`）、独立原生工具 `search_world`（发起 `ActivityKind.SEARCH` 搜索会话）以及在环境登记个人助手 app 时动态启用的独立原生工具 `ask_assistant`（发起 `ActivityKind.ASSISTANT` 个人助手会话）；数据集不登记动作，出行方式写在 `travel` 的 `detail` 里 |
+| **app 推送** | 当前地点会话内的一条经 `content_filter` 语义过滤核验的 app 内容提醒；状态依次为 pending、opened、released，人物可以不打开；若全部召回批次均被过滤淘汰则本轮静默不推 |
+| **工作安排** | 人物在 `personas/*.toml` 通过 `[sociology.work_schedule]`（`workplace`、`weekly`、`exceptions`）声明的工作地点与班次；工作出勤与记忆归类据此确定 |
+| **动作** | 引擎固定的活动启动方式：主槽位使用 `start_main_activity`（`travel`、`interact`、`sleep`），副槽位使用 `start_side_activity`（`purchase`、`interact`，其中 `interact` 打开内容 app 时可在 `detail` 写明简短意图或填 `null` 休闲浏览）、独立原生工具 `search_world`（发起 `ActivityKind.SEARCH` 搜索会话）以及在环境登记个人助手 app 时动态启用的独立原生工具 `ask_assistant`（发起 `ActivityKind.ASSISTANT` 个人助手会话）；数据集不登记动作，出行方式写在 `travel` 的 `detail` 里 |
 | **内容** | 绑定到内容 app 或地点类型，恰有一侧，带标题、摘要与时长；时长决定执行时间，绑定到 app 的内容可以另写开始的前提；绑定到地点类型的内容可以另写做完时的一次性效果 `completion_effects` |
 | **商品** | 属于零食、食品、饮料、商品四个固定类别之一的目录对象，带固定单价，绑定到地点类型或内容 app，恰有一侧；按固定收货效果结算，不形成库存 |
 
@@ -134,7 +134,7 @@ flowchart TB
 | **结构正确性** | 所有事件符合 Schema 定义，字段类型与约束严格校验 |
 | **时序一致性** | 事件序号严格递增，状态版本连续，检查点可恢复 |
 | **资源结算可核验** | 金钱转账两端守恒；能量与娱乐需要按流水和边界校验；睡眠按演化规则核对；共享时钟推进与实际结算时长一致 |
-| **引用完整性** | 内容引用、记忆来源（由系统登记）、人际关系引用指向有效实体；relationship、preference 记忆的 `subject` 指向这次收尾点名的对象，relationship 须是卡片上的人物；日、月、年回顾每类的 `refs` 非空、全部是这一类输入行的编号，不合的类重试，用完记为 null 并列入 `fallback`；个人事务的完成事件引用事务所有人自己的收货证据事件，缺证据的完成计入质量报告的完整性计数（`errand_metrics.completed_without_evidence_count`）且应恒为 0 |
+| **引用完整性** | 内容引用、记忆来源（由系统登记）、人际关系引用指向有效实体；relationship、preference 记忆的 `subject` 指向这次收尾点名的对象，relationship 须是统一 `人设层` 中 `sociology.relationships` 登记的 `person` 或 `persona_views.relationships` 里已有关系看法的人物；日、月、年回顾每类的 `refs` 非空、全部是这一类输入行的编号，不合的类重试，用完记为 null 并列入 `fallback`；个人事务的完成事件引用事务所有人自己的收货证据事件，缺证据的完成计入质量报告的完整性计数（`errand_metrics.completed_without_evidence_count`）且应恒为 0 |
 | **来源明确性** | 每条内容标记来源数据集、版本、区间与许可 |
 
 <a name="overview-算法与工程背书总表"></a>
@@ -149,7 +149,7 @@ flowchart TB
 | 吃腻与吃顺口 | 口味表里吃过的每样东西与每家店各存一个快衰减的厌倦存量和一个慢衰减的习惯存量，腻线与顺口线分别判定；人物声明的两个四档档位决定每份的增量 | [交换引擎](02-exchange-engine.md)「吃腻与吃顺口」；半衰期与档位数值是未经真实运行校准的实验假设 |
 | 睡眠模型 | 两过程模型计算睡眠压力和困意；独立记录睡眠不足并计算效率 | [交换引擎](02-exchange-engine.md)「身体共同结算」；食品利用效率关系为仿真假设 |
 | 内容进度 | 全局内容进度按真实秒数累计，达到内容时长即完成；模型注记不改变位置或轮数；在地点做的事被人物用 `conclude_activity` 结束时，整件事同样记为做完一轮 | [状态与序列化](09-io-formats.md)「世界、人物与活动」、[模拟引擎](04-simulation-engine.md)「出行、内容与搜索」 |
-| 内容呈现 | 人物选择动作与明确的可用 app，环境以目录完整单元的待播代表集 `target_episode`（先淘汰 `repeatable` 为 `false` 且做完一轮的单元）核验前提并按本人真实进度选择；打开时可续推送和未完成内容优先，每条内容的时长来自内容余量；一次 app 使用放完一条自动接下一条（同系列下一集须未耗尽且满足该集前提，否则接最近放过而未耗尽的另一部系列或随机一条没看过的独立内容，后两种只取可推送且代表集合格的单元），没有可接的才停下等人物收尾；在地点做的事系列按集号接续，非系列内容做完活动即结束 | [模拟引擎](04-simulation-engine.md)「出行、内容与搜索」 |
+| 内容呈现 | 人物选择动作与明确的可用内容 app（可在 `detail` 写明简短意图或填 `null` 休闲浏览）。若 `detail` 为 `null` 且命中未结推送则直通播放该钉住推送（零模型调用，置 `autoplay_enabled = false`，播完即停）；其余主动打开与到期 `app_push` 均在未耗尽代表集上按确定性粗召回（`Recall-K`，每批至多 `12` 条）与隔离轻量运行器 `ContentFilterRunner` 对照当前日期时刻、通道模式、人物画像与近期记忆过滤，整批淘汰时沿同一确定性随机流最多重抽 `3` 批（`Reroll`），并由 `Fact Guard` 严格闭集核验真实 `content_id`。目的性打开返回单条（`mode = "single"`，`autoplay_enabled = false`，`approved_queue = ()`），播完一条即停等待收尾；休闲浏览（`detail` 为 `null`）可返回单条 `single`（不顺播）或 `browse`（`selected_ids` 含 `1` 至 `5` 条，首条即刻播放、其余 `0` 至 `4` 条写入 `approved_queue` 且 `autoplay_enabled = true`），播放中途零额外模型调用顺播至队列耗尽。地点内容仍按系列集号接续，非系列内容做完活动即结束 | [模拟引擎](04-simulation-engine.md)「出行、内容与搜索」、[人物](06-agent.md)「按需内容过滤与重抽（`ContentFilterRunner`）」 |
 | 数字足迹存储 | SQLite 事务 + 文件引用 | 事件溯源（Event Sourcing）模式 |
 | 检查点恢复 | 完整状态快照 + 增量事件 | Git 的 snapshot + delta 模型 |
 | 资源结算 | 货币双边转账；能量与娱乐需要单边流水；睡眠和时间按各自规则核验 | [交换引擎](02-exchange-engine.md)「资源与账户」与[记录引擎](05-recording-engine.md)「事件与来源」 |
@@ -163,11 +163,11 @@ flowchart TB
 
 | 设计点 | 设计决策 |
 | --- | --- |
-| 决策与唤醒循环 | 全局确定性时钟屏障与人物级沙盒 `AgentLoop`：`RunHost` 驱动到期搜索子会话、到期个人助手子会话、并发唤醒屏障、推进与共同检查点，故障传播与无栈挂起恢复由 WorldMock 自己的代码承担，见[运行装配与决策循环](10-runtime.md)「时钟屏障与并发唤醒循环」 |
+| 决策与唤醒循环 | 全局确定性时钟屏障与人物级沙盒 `AgentLoop`：`RunHost` 驱动到期搜索子会话、到期个人助手子会话、并发唤醒屏障、按需内容过滤屏障（`ContentFilterRunner`）、推进与共同检查点，故障传播与无栈挂起恢复由 WorldMock 自己的代码承担，见[运行装配与决策循环](10-runtime.md)「时钟屏障与并发唤醒循环」 |
 | 时间推进 | 单次唤醒内零耗时只读查询、控制动作与拒绝纠偏留在个人沙盒内即时回传；全员提交持续活动、进入挂起或休眠后按最早事件边界推进共享时钟 |
 | 世界状态 | 由模拟引擎唯一同步提交，沙盒与模型协程绝不原地修改已提交状态 |
 | 内容来源 | 离线整理并固化版本，运行期只读，保证实验可复现 |
-| 内容提供 | 内容显式绑定到内容 app 或地点类型；抽取只读冻结随机状态和固定键，保证恢复与重演得到同一序列 |
+| 内容提供 | 内容显式绑定到内容 app 或地点类型；粗召回仅读冻结随机状态与固定键按批切分，经隔离 `ContentFilterRunner` 过滤重抽并过主线程 `Fact Guard` 闭集核验后提交单条推送、目的性单条或已审顺播队列 `approved_queue`，保证恢复与重演可复现 |
 | 存储方案 | SQLite 保存结构化数据并提供单事务保证，素材以文件引用关联 |
 | 人物并发 | 支持多数字人并发：同刻就绪人物经 `asyncio.gather` 并发运行私有沙盒并暂存内部证据草稿，`BarrierMerger` 按 `agent_id` 升序确定性提交并校验共享资源冲突，保证事件序号与随机流逐字节可复现 |
 | 恢复策略 | 在新分支目录恢复，保留父运行、个人助手会话历史与挂起恢复载荷；反事实干预清空挂起状态与日会话，保留检查点前已提交的个人助手会话历史 |
@@ -191,11 +191,11 @@ flowchart TB
 
 | 假设 | 如果不成立的处理 |
 | --- | --- |
-| 全局时钟屏障与人物级沙盒 `AgentLoop` 足以承载多数字人并发运行：`asyncio.gather` 并发执行只读输入上的网络 I/O，写库严格收口在 `LifeEngine.commit_barrier` 同步单事务中按 `agent_id` 升序提交；`search_world` 与 `ask_assistant` 共用 `AgentState.suspended_loop` 无栈挂起恢复，`LLM Search Session` 隔离目录检索，`AssistantSessionRunner` 按需只读调阅记忆、数字足迹与目录并经混合式 `Fact Guard` 杜绝价格与门店幻觉 | 若未来需扩展跨人物同步强交互（如面谈协商、实时共享房间占座），可继续在 `BarrierMerger` 中扩充共享资源冲突判定并在不打破单事务提交的前提下重唤醒冲突人物 |
+| 全局时钟屏障与人物级沙盒 `AgentLoop` 足以承载多数字人并发运行：`asyncio.gather` 并发执行只读输入上的网络 I/O，写库严格收口在 `LifeEngine.commit_barrier` 与 `advance` 同步单事务中按 `agent_id` 升序提交；`search_world` 与 `ask_assistant` 共用 `AgentState.suspended_loop` 无栈挂起恢复，`LLM Search Session` 隔离目录检索，`AssistantSessionRunner` 按需只读调阅记忆、数字足迹与目录，`ContentFilterRunner` 按需过滤 `app_push` 与内容应用 `interact` 候选，全部经 `Fact Guard` 杜绝价格、门店与内容标识幻觉 | 若未来需扩展跨人物同步强交互（如面谈协商、实时共享房间占座），可继续在 `BarrierMerger` 中扩充共享资源冲突判定并在不打破单事务提交的前提下重唤醒冲突人物 |
 | 多维异构模型路由（`[models.*]` 与 `[model_routing]`，支持阶段、个人助手应用与人物覆盖）与实际模型服务提供声明容量和原生工具调用 | 由 `ModelRegistry` 在启动准入时按实际路由档案逐项核验元数据并复用连接池，记录并传播故障，不静默替换模型 |
 | 环境包根目录由 `catalog/`、`personas/*.toml` 与 `config.toml` 组成，支持一个或多个数字人共享世界 | 人物声明与运行参数严格来自对应 TOML 文件，不接受遗留旧结构 |
 | 12 周时间跨度足以覆盖日常行为模式 | 需调整实验时长 |
-| 内容到内容 app 或地点类型的显式绑定足以支撑人物选择入口、环境抽取内容和完整来源追溯 | 需重新评估内容目录与 app 绑定合同 |
+| 内容到内容 app 或地点类型的显式绑定，配合确定性 `Recall-K` 粗召回、`ContentFilterRunner` 按需过滤重抽与 `Fact Guard` 闭集核验，足以支撑人物选择入口、合理内容供给与完整来源追溯 | 需重新评估内容目录、粗召回索引与过滤通道合同 |
 | SQLite 事务性能足以支撑实时记录 | 需评估批量提交或其他数据库 |
 
 <a name="overview-参考文献"></a>

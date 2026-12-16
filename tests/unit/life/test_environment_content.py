@@ -2,7 +2,6 @@
 from dataclasses import replace
 from datetime import datetime
 from types import SimpleNamespace
-from random import Random
 import pytest
 from worldmock.resource_engine.catalog.models import OpeningHours
 from worldmock.simulation_engine.activities.lifecycle.activities import (
@@ -10,21 +9,25 @@ from worldmock.simulation_engine.activities.lifecycle.activities import (
     ActivityOrigin,
     start_activity,
 )
-from worldmock.simulation_engine.scheduling.callbacks.app_push import issue_app_push, validate_app_pushes
-from worldmock.simulation_engine.body.body import ActivityFactors, initial_body
+from worldmock.simulation_engine.scheduling.callbacks.app_push import (
+    _push_candidates,
+    issue_app_push,
+    validate_app_pushes,
+)
+from worldmock.simulation_engine.body.body import initial_body
 from worldmock.simulation_engine.body.body_config import assemble_body_config
 from worldmock.simulation_engine.observation.wording.content_prerequisite import prerequisite_unmet
+from worldmock.simulation_engine.activities.content.content_filter_recall import RecallQuery, recall_batches
 from worldmock.simulation_engine.activities.content.content_select import (
     ContentRequest,
     OpeningDuration,
     eligible_contents,
     opening_duration,
     pinned_push_content,
-    select_content,
-    select_from_contents,
 )
 from worldmock.simulation_engine.activities.content.interact import InteractivityRuntime, _content_data
 from worldmock.simulation_engine.activities.content.location_activities import location_units
+from worldmock.state.decisions.content_filter import ContentFilterOutcome
 from worldmock.state.world.agent import AgentState, AppPush, ContentProgress, SessionState
 from worldmock.state.world.kinds import SessionKind, SessionStatus, ActivityStatus
 from worldmock.state.world.world import WorldState, WORLD_SCHEMA_VERSION
@@ -66,7 +69,7 @@ def world_at(root, when=None, location_id='home', origin_id='home'):
         config_sha256=inputs.config_sha256,agents={1:agent},accounts={'agent:1':100000,'external:scenario':-100000},
         sessions={'stay':session},random_seed=7,random_state='content-root')
     context = SimpleNamespace(inputs=inputs,catalog=inputs.catalog,persona_by_id=inputs.persona_by_id,
-                              config=inputs.config,bodies={1:config})
+                              config=inputs.config,bodies={1:config},staged_content_filters={})
     return context,state
 
 @pytest.fixture
@@ -87,31 +90,36 @@ def test_app_and_location_pools_are_disjoint(context_state):
     assert location_units(context.catalog,'park')==()
 
 def test_recent_shared_partial_content_has_priority_without_query_randomness(context_state):
+    """未看完的共享进度在粗召回排序中优先排在首位；无钉住推送时 opening_duration 不预判首位。"""
     context,state=context_state
     content=context.catalog.contents['c-course']
     progress=ContentProgress(content_id=content.content_id,position_seconds=120,completed_rounds=0,
         last_consumed_at=state.current_time)
     state.agents[1].content_progress[content.content_id]=progress
     before=state.random_state
-    assert opening_duration(context.catalog,state,ContentRequest(1,'bilibili','home'))==OpeningDuration(True,1680,1680)
-    selected,pin=select_content(context.catalog,state,ContentRequest(1,'bilibili','home'),Random(7))
-    assert selected.content_id=='c-course' and pin is None
-    assert state.random_state==before
+    duration = opening_duration(context.catalog,state,ContentRequest(1,'bilibili','home'))
+    assert duration.known_first is False and duration.shortest <= 1680 <= duration.longest
+    batches = recall_batches(context.catalog, state, ContentRequest(1,'bilibili','home'),
+                             RecallQuery(channel='interact', seed_key='seed:partial'))
+    assert batches and batches[0][0].content_id == 'c-course'
+    assert state.random_state == before
 
 def test_current_app_push_pins_start_but_not_other_containers(context_state):
+    """当前会话的 pending 推送钉住该 app 首条与 opening_duration，不影响其他内容 app。"""
     context,state=context_state
     push=AppPush(push_id='push',content_id='c-drama-2',issued_at=state.current_time,status='pending')
     state.sessions['stay'].app_pushes['bilibili']=push
-    selected,pin=select_content(context.catalog,state,ContentRequest(1,'bilibili','home','activity'),Random(7))
+    bili_req = ContentRequest(1,'bilibili','home','activity')
+    selected,pin = pinned_push_content(eligible_contents(context.catalog, state, bili_req), state, bili_req)
     assert selected.content_id=='c-drama-2' and pin=='push'
     assert opening_duration(context.catalog,state,ContentRequest(1,'bilibili','home'))==OpeningDuration(True,1800,1800)
-    other,other_pin=select_content(context.catalog,state,ContentRequest(1,'douyin','home','other-activity'),
-                                   Random(7))
-    assert other_pin is None and 'douyin' in other.app_ids
+    douyin_req = ContentRequest(1,'douyin','home','other-activity')
+    assert pinned_push_content(eligible_contents(context.catalog, state, douyin_req), state, douyin_req) is None
     assert opening_duration(context.catalog,state,ContentRequest(1,'douyin','home'))==OpeningDuration(False,90,2400)
     validate_app_pushes(state,context.catalog)
 
 def test_series_continues_same_binding_and_stops_after_last_episode(context_state):
+    """开启顺播的内容 app 沿 approved_queue 接续下一条并同步推进 draw_index，不改动世界随机态。"""
     context,state=context_state
     content=context.catalog.contents['c-drama-1']
     data=_content_data(content,'bilibili',0,None)
@@ -119,7 +127,8 @@ def test_series_continues_same_binding_and_stops_after_last_episode(context_stat
     _,activity=start_activity(state.agents[1],ActivityStartParams('interact',1800,data=data),state.current_time,
         ActivityOrigin('action','wakeup','event'),context.bodies[1])
     activity=activity.model_copy(update={'media_position_seconds':1800,'elapsed_seconds':1800,
-        'last_settled_at':state.current_time+1800,'status':ActivityStatus.COMPLETED,'ended_at':state.current_time+1800})
+        'last_settled_at':state.current_time+1800,'status':ActivityStatus.COMPLETED,'ended_at':state.current_time+1800,
+        'approved_queue':('c-drama-2',),'autoplay_enabled':True})
     state.activities[activity.activity_id]=activity
     state=state.model_copy(update={'current_time':state.current_time+1800})
     changed,evidence=InteractivityRuntime(context).advance(state,activity,state.current_time)
@@ -129,6 +138,7 @@ def test_series_continues_same_binding_and_stops_after_last_episode(context_stat
     assert next_activity.status==ActivityStatus.ACTIVE
     assert next_activity.data['content_id']=='c-drama-2'
     assert next_activity.data['draw_index']==1
+    assert next_activity.approved_queue==()
     assert next_activity.planned_end_at==state.current_time+1800
     assert next_activity.data['pinned_by_push_id'] is None
     assert changed.random_state==state.random_state
@@ -176,8 +186,17 @@ def test_single_content_and_last_series_episode_stop(context_state):
 def test_ordinary_push_only_selects_explicit_pushable_app_content(context_state):
     context,state=context_state
     event=SimpleNamespace(agent_id=1,scheduled_id='push-1-2026-01-05T08',due_at=state.current_time)
-    changed,data=issue_app_push(state,event,context.catalog)
+    candidates = _push_candidates(state, context.catalog, 1)
+    app_id = sorted(candidates)[0]
+    batches = recall_batches(context.catalog, state, ContentRequest(1, app_id, 'home'),
+                             RecallQuery(channel='app_push', seed_key=f'content-filter:{event.scheduled_id}:{app_id}'))
+    context.staged_content_filters[f'push:{event.scheduled_id}'] = ContentFilterOutcome(
+        task_key=f'push:{event.scheduled_id}', channel='app_push', agent_id=1, app_id=app_id,
+        mode='push', selected_ids=(batches[0][0].content_id,), reason='测试推送选中。', batch_index=0,
+    )
+    changed,data,drafts=issue_app_push(state,event,context)
     content=context.catalog.contents[data['content_id']]
+    assert drafts == ()
     assert content.pushable is True
     assert data['app_id'] in content.app_ids
     assert set(data)=={'kind','push_id','app_id','app','content_id','title','summary','session_id','issued_at'}
@@ -303,24 +322,23 @@ def test_eligible_contents_keep_only_what_can_start_here_and_now(tmp_path, when,
 
 
 def test_unfinished_content_that_cannot_start_now_does_not_block_the_rest_of_the_app(tmp_path):
-    """没做完的打卡在家不合格：不筛时按「最近没做完」挑中它，筛后挑中另一条；回到办公室后从原位置接着做。"""
+    """没做完的打卡在家不合格：粗召回只返回公告；回到办公室后没做完的打卡排在首位。"""
     context, state = dingtalk_world(tmp_path, (CLOCK, NOTICE), location_id="home")
     state.agents[1].content_progress["dingtalk-clock"] = ContentProgress(
         content_id="dingtalk-clock", position_seconds=20, completed_rounds=0, last_consumed_at=state.current_time)
     request = ContentRequest(1, "dingtalk", "home", "activity")
-    everything = tuple(context.catalog.contents[key] for key in ("dingtalk-clock", "dingtalk-notice"))
-    assert select_from_contents(everything, state, request, Random(7))[0].content_id == "dingtalk-clock"
-    assert select_content(context.catalog, state, request, Random(7)) == (context.catalog.contents["dingtalk-notice"],
-                                                                          None)
+    home_batches = recall_batches(context.catalog, state, request, RecallQuery(channel="interact", seed_key="home-check"))
+    assert [c.content_id for c in home_batches[0]] == ["dingtalk-notice"]
     assert opening_duration(context.catalog, state, request) == OpeningDuration(False, 300, 300)
     back = replace(request, stay_location_id="office")
-    assert select_content(context.catalog, state, back, Random(7))[0].content_id == "dingtalk-clock"
-    assert opening_duration(context.catalog, state, back) == OpeningDuration(True, 40, 40)
+    office_batches = recall_batches(context.catalog, state, back, RecallQuery(channel="interact", seed_key="office-check"))
+    assert office_batches[0][0].content_id == "dingtalk-clock"
+    assert opening_duration(context.catalog, state, back) == OpeningDuration(False, 60, 300)
 
 
-@pytest.mark.parametrize("seed", [1, 7, 11, 23])
-def test_filter_keeps_the_order_and_random_draws_of_an_app_without_prerequisites(tmp_path, seed):
-    """合格集合内的挑选次序和随机流消耗与没有前提时相同；筛选本身不抽取。"""
+@pytest.mark.parametrize("seed_key", ["k1", "k7", "k11", "k23"])
+def test_filter_keeps_the_order_and_random_draws_of_an_app_without_prerequisites(tmp_path, seed_key):
+    """合格集合内的粗召回次序与没有前提时完全一致，且不改动世界随机态。"""
     plain = [app_content(f"dingtalk-{letter}", f"内容{letter}", duration_seconds=60 * index)
              for index, letter in enumerate("bcd", start=1)]
     gated = [{**row, "prerequisite": CLOCK_PREREQUISITE} for row in plain]
@@ -328,16 +346,15 @@ def test_filter_keeps_the_order_and_random_draws_of_an_app_without_prerequisites
     open_world = world_at(dingtalk_environment(tmp_path / "plain", *plain), moment(12, 8, 55), "office")
     gated_world = world_at(dingtalk_environment(tmp_path / "gated", late, *gated), moment(12, 8, 55), "office")
     request = ContentRequest(1, "dingtalk", "office", "activity")
-    picks, streams = [], []
+    orders = []
     for context, state in (open_world, gated_world):
+        before_rng = state.random_state
         assert identities(eligible_contents(context.catalog, state, request)) == [row["content_id"] for row in plain]
-        stream = Random(seed)
-        content, pinned = select_content(context.catalog, state, request, stream)
-        picks.append((content.content_id, pinned))
-        streams.append(stream.getstate())
+        batches = recall_batches(context.catalog, state, request, RecallQuery(channel="interact", seed_key=seed_key))
+        orders.append([c.content_id for c in batches[0]])
+        assert state.random_state == before_rng
         assert opening_duration(context.catalog, state, request) == OpeningDuration(False, 60, 180)
-    assert picks[0] == picks[1] and streams[0] == streams[1]
-    assert streams[0] != Random(seed).getstate()
+    assert orders[0] == orders[1]
 
 
 def test_duration_range_counts_only_eligible_contents(tmp_path):
@@ -378,11 +395,11 @@ def test_pushed_content_is_pinned_only_while_it_is_eligible(tmp_path):
         return pinned_push_content(eligible_contents(catalog, world, request), world, request)
 
     assert pinned(state) == (catalog.contents["dingtalk-morning"], "push")
-    assert select_content(catalog, state, request, Random(7)) == (catalog.contents["dingtalk-morning"], "push")
     assert opening_duration(catalog, state, request) == OpeningDuration(True, 60, 60)
     lapsed = state.model_copy(update={"current_time": moment(12, 11)}, deep=True)
     assert pinned(lapsed) is None
-    assert select_content(catalog, lapsed, request, Random(7)) == (catalog.contents["dingtalk-notice"], None)
+    lapsed_batches = recall_batches(catalog, lapsed, request, RecallQuery(channel="interact", seed_key="lapsed"))
+    assert [c.content_id for c in lapsed_batches[0]] == ["dingtalk-notice"]
     assert opening_duration(catalog, lapsed, request) == OpeningDuration(False, 300, 300)
     assert lapsed.sessions["stay"].app_pushes["dingtalk"].status == "pending"
     returned = state.model_copy(update={"current_time": moment(13, 8, 30)}, deep=True)

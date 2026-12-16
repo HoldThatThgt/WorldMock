@@ -131,8 +131,21 @@ def _start_assistant_suspended(engine, label: str, req: AskAssistantRequest, *, 
             res = sandbox.dispatch_world_tool(ASSISTANT_TOOL, req, aid)
             assert res.accepted and res.suspended and res.terminal_exit and res.activity_id
             act_id = res.activity_id
+            base_session = stub_day_session(wakeup)
+            assistant_tail = {
+                "role": "assistant", "content": None,
+                "tool_calls": [{"id": "call-assistant-1", "type": "function",
+                                "function": {"name": ASSISTANT_TOOL, "arguments": "{}"}}],
+            }
+            suspended_session = base_session.model_copy(
+                update={
+                    "messages": (*base_session.messages, assistant_tail),
+                    "pending_boundary_calls": ("call-assistant-1",),
+                },
+                deep=True,
+            )
             outcomes.append(
-                sandbox.finish_wakeup(_suspended_assistant(wakeup, aid, act_id), stub_day_session(wakeup))
+                sandbox.finish_wakeup(_suspended_assistant(wakeup, aid, act_id), suspended_session)
             )
         else:
             outcomes.append(_settle_other_wakeup(engine, wakeup))
@@ -205,7 +218,7 @@ def _assistant_env(
         p_doc = tomlkit.parse(first_persona.read_text(encoding="utf-8"))
         p_doc["agent_id"] = 2
         p_doc["name"] = "顾言"
-        p_doc["initial_location"] = p_doc["home_location"]
+        p_doc["initial_state"]["location"] = p_doc["sociology"]["home_location"]
         (root / "personas" / "persona_2.toml").write_text(tomlkit.dumps(p_doc), encoding="utf-8", newline="\n")
 
     cfg_path = root / "config.toml"
@@ -250,7 +263,7 @@ def test_assistant_app_name_resolution_and_side_activity_isolation(engine_factor
 
     # start_side_activity(action="interact") 误指个人助手应用 -> ACTION_NOT_OFFERED 引导改调 ask_assistant
     side_bad = sandbox.dispatch_world_tool(
-        SIDE_TOOL, StartSideActivityRequest(action="interact", target=["ChatGPT"], prefer=None), "c-side",
+        SIDE_TOOL, StartSideActivityRequest(action="interact", target=["ChatGPT"], detail=None, prefer=None), "c-side",
     )
     assert not side_bad.accepted
     side_item = side_bad.tool_message_payload["result"]["details"]["items"][0]
@@ -503,7 +516,8 @@ def test_assistant_threads_12_turn_fifo_midnight_persistence_new_chat_and_extern
     assert mid_wakeup.mode == "regular"
     mid_sb = engine.open_sandbox(mid_wakeup)
     assert mid_sb.dispatch_world_tool("continue_activity", {"reason": "继续等回复"}, f"{mid_wakeup.wakeup_id}:c").accepted
-    engine.commit_barrier([mid_sb.finish_wakeup(None, stub_day_session(mid_wakeup))])
+    mid_session = stub_day_session(mid_wakeup).model_copy(update={"pending_boundary_calls": ()}, deep=True)
+    engine.commit_barrier([mid_sb.finish_wakeup(None, mid_session)])
     assert engine.context.state.agents[1].suspended_loop is None
 
     while not engine.due_assistants():
@@ -569,7 +583,7 @@ def test_assistant_context_view_queries_transit_anchoring_and_secondary_fact_gua
 
     _, [app_aid, p2_aid] = submit_barrier(engine, {
         1: (SIDE_TOOL, use_app("哔哩哔哩")),
-        2: (SIDE_TOOL, StartSideActivityRequest(action="purchase", target=["薯片"], prefer="美团")),
+        2: (SIDE_TOOL, StartSideActivityRequest(action="purchase", target=["薯片"], detail=None, prefer="美团")),
     })
     app_act, p2_buy = action_result(engine, app_aid), action_result(engine, p2_aid)
     assert app_act.status == "in_progress" and p2_buy.status == "in_progress"
@@ -601,7 +615,7 @@ def test_assistant_context_view_queries_transit_anchoring_and_secondary_fact_gua
     assert concluded.status == "completed"
     _, p1_buy = _act_agent(
         engine, "p1-buy",
-        {"action": "purchase", "target": ["柠檬茶"], "prefer": "美团"}, SIDE_TOOL, agent_id=1,
+        {"action": "purchase", "target": ["柠檬茶"], "detail": None, "prefer": "美团"}, SIDE_TOOL, agent_id=1,
     )
     assert p1_buy.status == "in_progress"
     from worldmock.state.planning.events import ScheduledKind

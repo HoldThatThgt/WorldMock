@@ -17,15 +17,16 @@ from zoneinfo import ZoneInfo
 from pydantic import ValidationError
 
 from worldmock.configuration.inputs.models import (
-    LEGACY_TEMPLATE_FIELDS,
     ModelMetadata,
     PersonaConfig,
     RunConfig,
     has_assistant_routing,
     resolve_assistant_profile_id,
 )
-from worldmock.configuration.persona.persona_card import persona_card
-from worldmock.configuration.persona.persona_text import RenderBudgetExceededError, render_card
+from worldmock.configuration.persona.role import (
+    RenderBudgetExceededError,
+    require_persona_role_within_budget,
+)
 from worldmock.foundation.errors import EnvironmentInputError
 from worldmock.resource_engine.registration.errors import RegistrationError
 
@@ -65,8 +66,8 @@ class EnvironmentInputs:
 
 
 def parse_persona_file(path: Path | str) -> tuple[PersonaConfig, str]:
-    """@brief 从单个人设文件读取原字节身份，严格检查全部字段和卡片文本汉字上限，不调用模型。"""
-    entry = _parse_persona_entry(Path(path))
+    """@brief 从单个人设文件读取原字节身份，严格检查全部字段和统一角色汉字上限，不调用模型。"""
+    entry = _load_persona_file(Path(path))
     return entry.persona, entry.sha256
 
 
@@ -81,7 +82,7 @@ def parse_personas_dir(personas_dir: Path | str) -> tuple[LoadedPersona, ...]:
         raise EnvironmentInputError("personas", "PERSONA_INVALID", _NO_PERSONAS_REASON)
     loaded, seen_ids, seen_names = [], set(), set()
     for path in files:
-        entry = _parse_persona_entry(path)
+        entry = _load_persona_file(path)
         _check_persona_uniqueness(entry, seen_ids, seen_names)
         loaded.append(entry)
     return tuple(sorted(loaded, key=lambda item: item.persona.agent_id))
@@ -101,28 +102,22 @@ def _check_persona_uniqueness(entry: LoadedPersona, seen_ids: set[int], seen_nam
     seen_names.add(normalized_name)
 
 
-def _parse_persona_entry(path: Path) -> LoadedPersona:
-    """@brief 解析单个人设 TOML 文件并校验卡片汉字预算，错误归属 personas/<filename>。"""
+def _load_persona_file(path: Path) -> LoadedPersona:
+    """@brief 解析单个人设 TOML 文件并校验统一角色汉字预算，错误归属 personas/<filename>。"""
     relative = f"personas/{path.name}"
     payload, raw_text, digest = _read_toml(path, "Persona", "PERSONA_INVALID", relative)
-    legacy = LEGACY_TEMPLATE_FIELDS.intersection(payload)
-    if legacy:
-        reason = "legacy template fields are deleted, merge them into the card: " + str(sorted(legacy))
-        raise EnvironmentInputError(relative, "PERSONA_INVALID", reason)
     try:
         persona = PersonaConfig.model_validate(payload)
     except ValidationError as error:
-        raise EnvironmentInputError(relative, "PERSONA_INVALID", _persona_reason(error)) from error
-    _require_card_text_within_budget(persona, relative)
-    return LoadedPersona(persona=persona, relative_path=relative, toml_text=raw_text, sha256=digest)
-
-
-def _require_card_text_within_budget(persona: PersonaConfig, report_path: str) -> None:
-    """@brief 用整张人设表构造一次卡片文本，超过汉字上限时在加载阶段拒绝；纯计算，不截断。"""
+        reason = _persona_reason(error)
+        _LOGGER.error("Persona validation failed for %s: %s", relative, reason)
+        raise EnvironmentInputError(relative, "PERSONA_INVALID", reason) from error
     try:
-        render_card(persona_card(persona))
+        require_persona_role_within_budget(persona)
     except RenderBudgetExceededError as error:
-        raise EnvironmentInputError(report_path, "PERSONA_INVALID", str(error)) from error
+        _LOGGER.error("Persona role budget exceeded for %s: %s", relative, error)
+        raise EnvironmentInputError(relative, "PERSONA_INVALID", str(error)) from error
+    return LoadedPersona(persona=persona, relative_path=relative, toml_text=raw_text, sha256=digest)
 
 
 def parse_run_config_file(path: Path | str) -> tuple[RunConfig, str]:
@@ -131,22 +126,27 @@ def parse_run_config_file(path: Path | str) -> tuple[RunConfig, str]:
     try:
         return RunConfig.model_validate(payload), digest
     except ValidationError as error:
-        raise EnvironmentInputError("config.toml", "RUN_CONFIG_INVALID", _config_reason(error)) from error
+        reason = _config_reason(error)
+        _LOGGER.error("Run config validation failed for config.toml: %s", reason)
+        raise EnvironmentInputError("config.toml", "RUN_CONFIG_INVALID", reason) from error
 
 
 def _read_toml(path: Path, label: str, code: str, report_path: str) -> tuple[dict, str, str]:
     """@brief 原文字节只允许 UTF-8 无 BOM 与 LF，文件失败先记录后拒绝。"""
     if not path.is_file() or path.is_symlink():
+        _LOGGER.error("%s file is missing or is a symbolic link: %s", label, report_path)
         raise EnvironmentInputError(report_path, code, f"{label} file is missing or is a symbolic link")
     try:
         content = path.read_bytes()
         if content.startswith(b"\xef\xbb\xbf") or b"\r" in content:
             reason = f"{label} file must be UTF-8 without BOM and use LF line endings"
+            _LOGGER.error("Strict encoding check failed for %s: %s", report_path, reason)
             raise EnvironmentInputError(report_path, code, reason)
         text = content.decode("utf-8")
         payload = tomllib.loads(text)
     except (OSError, UnicodeError, tomllib.TOMLDecodeError) as error:
         reason = "Persona file validation failed" if code == "PERSONA_INVALID" else "Run config validation failed"
+        _LOGGER.error("Failed reading TOML input %s: %s", report_path, error)
         raise EnvironmentInputError(report_path, code, reason) from error
     return payload, text, hashlib.sha256(content).hexdigest()
 
@@ -156,7 +156,7 @@ def _persona_reason(error: ValidationError) -> str:
     item = error.errors()[0]
     field = ".".join(str(part) for part in item["loc"]
                      if not (isinstance(part, str) and _VALIDATOR_TAG.fullmatch(part)))
-    if item["loc"] == ("body", "initial_energy_kcal") and item["type"] == "less_than_equal":
+    if item["loc"] == ("initial_state", "energy_kcal") and item["type"] == "less_than_equal":
         return "initial energy exceeds maximum energy"
     if item["type"] == "missing":
         return f"{field} is required"
@@ -280,6 +280,7 @@ def _load_config_metadata(
     try:
         return loader_fn(config, metadata_loader=metadata_loader)
     except (ValueError, OSError) as error:
+        _LOGGER.error("Failed loading active model metadata for config.toml: %s", error)
         raise EnvironmentInputError("config.toml", "RUN_CONFIG_INVALID", str(error)) from error
 
 
@@ -329,23 +330,23 @@ def _resolve_persona_locations(persona: PersonaConfig, catalog: Any) -> tuple[st
     from worldmock.resource_engine.catalog.models import channel_key
 
     by_name = {channel_key(place.display_name): place for place in catalog.locations.values()}
-    home = by_name.get(channel_key(persona.home_location))
+    home = by_name.get(channel_key(persona.sociology.home_location))
     if home is None or not home.is_home:
-        _LOGGER.error("Invalid persona home_location: %s", persona.home_location)
+        _LOGGER.error("Invalid persona home_location: %s", persona.sociology.home_location)
         raise RegistrationError("HOME_LOCATION_REQUIRED", "persona.home_location")
     if not home.sleepable:
-        _LOGGER.error("Persona home_location is not sleepable: %s", persona.home_location)
+        _LOGGER.error("Persona home_location is not sleepable: %s", persona.sociology.home_location)
         raise RegistrationError("HOME_NOT_SLEEPABLE", "persona.home_location")
-    initial = by_name.get(channel_key(persona.initial_location))
+    initial = by_name.get(channel_key(persona.initial_state.location))
     if initial is None:
-        detail = "Persona location reference is unknown or ambiguous: initial_location"
+        detail = "Persona location reference is unknown or ambiguous: initial_state.location"
         _LOGGER.error(detail)
         raise RegistrationError("ENVIRONMENT_REF_UNKNOWN", detail)
     workplace = None
-    if persona.work_schedule is not None:
-        workplace = by_name.get(channel_key(persona.work_schedule.workplace))
+    if persona.sociology.work_schedule is not None:
+        workplace = by_name.get(channel_key(persona.sociology.work_schedule.workplace))
         if workplace is None:
-            detail = "Persona location reference is unknown or ambiguous: work_schedule.workplace"
+            detail = "Persona location reference is unknown or ambiguous: sociology.work_schedule.workplace"
             _LOGGER.error(detail)
             raise RegistrationError("ENVIRONMENT_REF_UNKNOWN", detail)
     return home.location_id, initial.location_id, workplace.location_id if workplace else None

@@ -33,7 +33,7 @@ async def test_native_dataset_run_resume_and_replay_finish_with_real_frozen_work
         checkpoint = next(event.data["checkpoint_id"] for event in events
                           if event.event_type == "checkpoint_created" and event.event_seq > observed.event_seq)
         manifest = store.manifest
-        assert manifest["schema_version"] == 10
+        assert manifest["schema_version"] == 11
         assert set(manifest["environment_assets"]) == {
             "personas/persona_1.toml", "config.toml", "map.json", "catalog/manifest.json",
             *(f"catalog/{entry.path}" for entry in frozen.catalog.manifest.files)}
@@ -100,11 +100,14 @@ def test_receipts_count_every_persisted_model_response_including_the_day_plan(tm
     receipt = json.loads((parent / "result.json").read_text(encoding="utf-8"))["token_stats"]
     assert receipt == read_status(parent)["observed_model_usage"] == read_status(parent)["token_stats"]
     rows = {row["model"]: row for row in receipt}
-    assert list(rows) == [None, "test-model"]
-    plan, decisions = rows["test-model"], rows[None]
+    assert list(rows) == [None, "test-model", "test-search-model"]
+    plan, decisions, filtered = rows["test-model"], rows[None], rows["test-search-model"]
     assert plan["responses"] > 0
     assert (plan["input_tokens"], plan["output_tokens"], plan["total_tokens"]) == tuple(
         value * plan["responses_with_usage"] for value in (30, 9, 39))
+    assert filtered["responses"] > 0
+    assert (filtered["input_tokens"], filtered["output_tokens"], filtered["total_tokens"]) == tuple(
+        value * filtered["responses_with_usage"] for value in (35, 12, 47))
     assert decisions["responses"] > 0 and decisions["responses_with_usage"] == 0
     assert (decisions["input_tokens"], decisions["output_tokens"], decisions["total_tokens"]) == (None, None, None)
     observation, point = _shared_checkpoint(parent)

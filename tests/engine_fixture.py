@@ -54,24 +54,31 @@ def engine_factory(tmp_path: Path, frozen_inputs):
 @pytest.fixture
 def host_factory():
     """把真实运行宿主挂在 engine_factory 建出的真实引擎上：attach(engine, client) 建全员人物工作区，以引擎冻结的
-    人设表为人物冻结输入，记忆从空开始；不走新建或恢复的启动顺序，引擎仍由 engine_factory 在用例结束时关闭。"""
+    人设表为人物冻结输入，记忆从空开始；非 ModelRegistry 的客户端桩自动把 content_filter 阶段路由至 StubContentFilterClient。"""
+    from tests.life.conftest import StubContentFilterClient, stage_routing_registry
     from worldmock.agents.life_agent import person_inputs
     from worldmock.agents.memory.workspace import create_workspaces
     from worldmock.configuration.model.model_registry import ModelRegistry
     from worldmock.runtime.lifecycle.run_host import RunHost
 
-    def attach(engine, client) -> RunHost:
+    def attach(engine, client, *, content_filter_client=None) -> RunHost:
         run_dir = engine.context.store.run_dir
         manifest = engine.context.store.manifest
         inputs = engine.context.inputs
         agent_ids = tuple(manifest["agent_ids"])
         create_workspaces(run_dir, agent_ids)
-        agents = {persona.agent_id: person_inputs(persona) for persona in inputs.personas}
-        registry = client if isinstance(client, ModelRegistry) else ModelRegistry(
-            inputs.config,
-            inputs.model_metadata,
-            client_factory=lambda _profile: client,
-        )
+        has_assistant = bool(inputs.catalog.assistant_app_ids)
+        agents = {persona.agent_id: person_inputs(persona, has_assistant=has_assistant) for persona in inputs.personas}
+        if isinstance(client, ModelRegistry):
+            registry = client
+        else:
+            filter_client = content_filter_client or StubContentFilterClient()
+            registry = stage_routing_registry(
+                inputs.config,
+                inputs.model_metadata,
+                client,
+                stage_clients={"content_filter": filter_client},
+            )
         host = RunHost(run_dir, inputs, registry, agents, {agent_id: () for agent_id in agent_ids})
         host.engine = engine
         return host

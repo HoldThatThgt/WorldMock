@@ -118,7 +118,7 @@ def _multicity_environment(root, *, ticket_initial: int = 1, hotel_initial: int 
 def _start_at(place_name: str, *, seed: int = 7, feedback: int = 60, hours: int = 48):
     """@brief 返回在指定起始地点、指定反馈周期启动的 mutate 回调。"""
     def mutate(persona, config):
-        persona["initial_location"] = place_name
+        persona["initial_state"]["location"] = place_name
         config["seed"] = seed
         config["activity_feedback_seconds"] = feedback
         config["stop_time"] = config["start_time"] + timedelta(hours=hours)
@@ -284,7 +284,7 @@ def test_intercity_weather_uses_min_factor_freezes_and_switches_environment(engi
     root = _multicity_environment(copy_environment(tmp_path / "env"))
 
     def late_start(persona, config):
-        persona["initial_location"] = "甲城北站"
+        persona["initial_state"]["location"] = "甲城北站"
         config["seed"] = seed
         config["activity_feedback_seconds"] = 300
         config["start_time"] = datetime.fromisoformat("2026-01-05T23:00:00+08:00")
@@ -327,7 +327,7 @@ def test_hotel_lodging_stays_0600_daycut_reuse_nap_and_second_home(engine_factor
     root = _multicity_environment(copy_environment(tmp_path / "env"), hotel_initial=2)
 
     def early_hotel(persona, config):
-        persona["initial_location"] = "乙城云栖酒店"
+        persona["initial_state"]["location"] = "乙城云栖酒店"
         config["activity_feedback_seconds"] = 60
         config["start_time"] = datetime.fromisoformat("2026-01-05T05:00:00+08:00")
         config["stop_time"] = datetime.fromisoformat("2026-01-06T21:00:00+08:00")

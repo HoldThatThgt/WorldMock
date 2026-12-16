@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from tests.profile.conftest import make_role
 from worldmock.agents.assistant.assistant_session import AssistantSessionRunner
 from worldmock.configuration.inputs.models import ModelMetadata, ModelProfileConfig
 from worldmock.configuration.model.model_registry import ResolvedModelBinding
@@ -32,7 +33,7 @@ def _task(turn_budget: int = 5) -> AssistantTaskSpec:
         new_chat=False,
         turn_budget=turn_budget,
         prior_turns=(),
-        persona_summary="林舟，设计师。",
+        persona_role=make_role(),
         environment_snapshot={"observed_at": "2026-01-05T12:00:00+08:00", "weather": "晴",
                               "position": {"mode": "stay", "place": "家"}},
         todo_snapshot={"ongoing_activities": [], "paused_activities": [], "day_plan": None,

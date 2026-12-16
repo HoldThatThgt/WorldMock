@@ -208,7 +208,7 @@ def test_mixed_accepted_and_rejected_merge_and_unknown_status_fails_closed(input
     log = Log()
     chat = snapshot("a-1", "d1:a2")
     side = log.add("action_requested", at("08:00"), {"tool_name": "start_side_activity", "request": {
-        "action": "purchase", "target": ["牛肉面"], "prefer": None}}, wakeup_id="d1", action_id="d1:a1")
+        "action": "purchase", "target": ["牛肉面"], "detail": None, "prefer": None}}, wakeup_id="d1", action_id="d1:a1")
     main = log.add("action_requested", at("08:00"), {"tool_name": "start_main_activity", "request": {
         "action": "interact", "target": "家", "detail": "测试闲聊"}}, wakeup_id="d1", action_id="d1:a2")
     log.add("action_result", at("08:00"), {"status": "rejected", "data": {}}, wakeup_id="d1",

@@ -14,7 +14,7 @@ from worldmock.state.interaction.requests import (
 )
 
 _MAIN = {"action": "interact", "target": "家", "detail": "测试休息"}
-_SIDE = {"action": "purchase", "target": ["牛肉面"], "prefer": None}
+_SIDE = {"action": "purchase", "target": ["牛肉面"], "detail": None, "prefer": None}
 
 
 @pytest.mark.parametrize("old", ["way", "app", "to", "pay_app", "planned_duration_seconds", "content_id", "items"])
@@ -30,15 +30,15 @@ def test_side_target_takes_at_least_one_name_and_exactly_one_app(count):
     """名称数组不能为空；用内容 app 恰好一项；购买不设上限，同名可以重复。"""
     names = [str(index) for index in range(count)]
     with pytest.raises(ValidationError):
-        StartSideActivityRequest(action="interact", target=names, prefer=None)
+        StartSideActivityRequest(action="interact", target=names, detail=None, prefer=None)
     if count == 0:
         with pytest.raises(ValidationError):
-            StartSideActivityRequest(action="purchase", target=names, prefer=None)
+            StartSideActivityRequest(action="purchase", target=names, detail=None, prefer=None)
     else:
-        assert StartSideActivityRequest(action="purchase", target=names, prefer=None).target == names
-        assert StartSideActivityRequest(action="purchase", target=["同一件"] * count,
+        assert StartSideActivityRequest(action="purchase", target=names, detail=None, prefer=None).target == names
+        assert StartSideActivityRequest(action="purchase", target=["同一件"] * count, detail=None,
                                         prefer=None).target == ["同一件"] * count
-    assert StartSideActivityRequest(action="interact", target=["哔哩哔哩"], prefer=None).target == ["哔哩哔哩"]
+    assert StartSideActivityRequest(action="interact", target=["哔哩哔哩"], detail=None, prefer=None).target == ["哔哩哔哩"]
 
 
 @pytest.mark.parametrize("bad", [None, True, 1, [], {}, "", "  "])

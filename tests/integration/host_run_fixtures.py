@@ -9,7 +9,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from tests.integration.runtime.current_contract_fixtures import ToolResponse, resolved_binding
-from tests.life.conftest import MAIN_TOOL, advance_next_async, main_arguments, stage_day_plan
+from tests.life.conftest import (
+    MAIN_TOOL,
+    advance_next_async,
+    main_arguments,
+    stage_day_plan,
+    stage_default_content_filters,
+)
 from worldmock.agents.life_agent import LifeAgent, PersonInputs, person_inputs
 from worldmock.agents.memory.life_memory import MemoryStep, memory_update_evidence, save_step
 from worldmock.agents.memory.life_memory_store import WorldMockMemoryStore, read_episodes
@@ -101,7 +107,7 @@ class HostRun:
     def _persist_memory(self, wakeup, outcome) -> None:
         """@brief 屏障提交完成后于宿主侧保存步尾记忆并写入 memory_updated 证据事件。"""
         step = MemoryStep(
-            identity=self.inputs.persona_card.strip(),
+            identity=self.inputs.role_markdown.strip(),
             facts=outcome.verified_experiences,
             observation_event_id=outcome.observation_event_id,
             memories=outcome.pending_memories,
@@ -148,6 +154,9 @@ class HostRun:
         self.model.actions.extend(steps)
         sandbox = self.engine.open_sandbox(wakeup)
         outcome = await LifeAgent(self.inputs).decide_wakeup(wakeup, sandbox, self.binding)
+        filter_tasks = self.engine.prepare_interact_filters([outcome])
+        if filter_tasks:
+            stage_default_content_filters(self.engine, filter_tasks)
         receipt = self.engine.commit_barrier([outcome])
         if self.inputs.agent_id in receipt.committed_agent_ids and outcome.status == "completed":
             self._persist_memory(wakeup, outcome)

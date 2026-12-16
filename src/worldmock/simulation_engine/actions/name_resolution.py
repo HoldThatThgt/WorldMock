@@ -200,7 +200,7 @@ def start_items(tool: str, request: Any) -> tuple[StartItem, ...]:
     if tool == MAIN_TOOL:
         return (StartItem(tool, request.action, request.target, request.detail),)
     written = tuple(request.target)
-    return tuple(StartItem(tool, request.action, name, None, index, written, request.prefer)
+    return tuple(StartItem(tool, request.action, name, request.detail, index, written, request.prefer)
                  for index, name in enumerate(written))
 
 
@@ -270,8 +270,9 @@ def call_candidate(target: Target, option: Option, item: StartItem) -> Candidate
     names = [target.label]
     if item.index is not None and item.action == option.action == "purchase":
         names = [target.label if position == item.index else name for position, name in enumerate(item.written)]
+    detail = item.detail if item.tool == SIDE_TOOL and option.action == "interact" else None
     prefer = item.prefer if option.action == "purchase" else None
-    return Candidate(SIDE_TOOL, {"action": option.action, "target": names, "prefer": prefer}, note)
+    return Candidate(SIDE_TOOL, {"action": option.action, "target": names, "detail": detail, "prefer": prefer}, note)
 
 
 def _pick(target: Target, item: StartItem) -> Option | None:

@@ -97,8 +97,8 @@ def _load(builder):
 
 
 def _day_payload(food=(), work=(), life=()):
-    """日回顾的输入：人物卡片与三类条目行。"""
-    return {"人物卡片": "李凡，32 岁。", "饮食": list(food), "工作": list(work), "生活": list(life)}
+    """日回顾的输入：人设层与三类条目行。"""
+    return {"人设层": {"layer": "人设层", "name": "李凡"}, "饮食": list(food), "工作": list(work), "生活": list(life)}
 
 
 def _period_payload(rows_key, food=((), ()), work=((), ()), life=((), ())):
@@ -800,14 +800,14 @@ def test_m6_fits_memory_layer_tokens_per_character_by_first_differences(tmp_path
                                               "ascii_other": 2.0, "other": 4.0},
                      "memory_layer_tokens_per_char": expected, "reference": 0.638, "reference_range": [0.63, 0.645],
                      "within_range": False}
-    # 同一组请求换两组权重：比值 0.639 落在区间里，0.623 低于下端。
-    for weights, within in (((2, 1, 0, 1, 0, 1), True), ((2, 1, 0, 1, 0, 0), False)):
+    # 同一组请求换两组权重：比值 0.635 落在区间里，0.622 低于下端。
+    for weights, within in (((2, 1, 0, 1, 0, 0), True), ((2, 1, 0, 0, 0, 0), False)):
         other = PilotExportBuilder(tmp_path / f"weights-{within}")
         _fresh_snapshots(other, rows, weights=weights)
         ratio = m6_volume(*_load(other))["token_ratio"]
         share = round(sum(w * n for w, n in zip(weights, totals)) / sum(totals), 3)
         assert (ratio["memory_layer_tokens_per_char"], ratio["within_range"]) == (share, within)
-        assert share == (0.639 if within else 0.623)
+        assert share == (0.635 if within else 0.622)
 
 
 def test_m6_token_fit_is_null_when_singular_or_too_few_pairs(tmp_path, skip_authentication):
@@ -836,8 +836,8 @@ def test_m7_reads_the_fresh_decision_turn_cache_hit_rate(tmp_path, skip_authenti
     assert m7_cache(load_export(builder.build())) == {
         "fresh_decision_turn": {"hit_tokens": 300, "miss_tokens": 700, "value": 0.3},
         "by_call_class": {"fresh_decision_turn": 0.3, "turn_with_history": 1.0, "truncation_retry": None,
-                          "search_session": None, "assistant_session": None, "consolidation": None,
-                          "reflection": None, "plan_day": None, "memory_digest": None}}
+                          "search_session": None, "assistant_session": None, "content_filter": None,
+                          "consolidation": None, "reflection": None, "plan_day": None, "memory_digest": None}}
 
 
 def test_m8_prices_every_call_class_at_the_frozen_peak_price_per_day(tmp_path, skip_authentication):
@@ -850,8 +850,8 @@ def test_m8_prices_every_call_class_at_the_frozen_peak_price_per_day(tmp_path, s
     assert m8_cost(load_export(builder.build())) == {
         "days": 2, "per_day_usd": 0.238118,
         "by_call_class": {"fresh_decision_turn": 0.213, "turn_with_history": 0.0, "truncation_retry": 0.0,
-                          "search_session": 0.0, "assistant_session": 0.0, "consolidation": 0.0,
-                          "reflection": 0.0, "plan_day": 0.024518, "memory_digest": 0.0006},
+                          "search_session": 0.0, "assistant_session": 0.0, "content_filter": 0.0,
+                          "consolidation": 0.0, "reflection": 0.0, "plan_day": 0.024518, "memory_digest": 0.0006},
         "complete": False}
 
 

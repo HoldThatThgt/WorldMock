@@ -40,13 +40,15 @@ def _location(context) -> dict:
 
 def _duty(context) -> dict | None:
     """@brief 工作安排直接读取实际人设声明，地点显示名来自完整目录。"""
-    if context.persona.work_schedule is None:
+    schedule = context.persona.sociology.work_schedule
+    if schedule is None:
         return None
     places = {key: row.display_name for key, row in context.catalog.locations.items()}
-    return duty(context.persona.work_schedule, context.state.current_time, context.config.timezone, places)
+    return duty(schedule, context.state.current_time, context.config.timezone, places)
 
 
 def _tomorrow(context) -> dict:
     """@brief 明天的日期、星期名与上不上班，按此刻所在本地日的下一天读实际人设声明；没有工作安排时 day 为 None。"""
     places = {key: row.display_name for key, row in context.catalog.locations.items()}
-    return tomorrow(context.persona.work_schedule, context.state.current_time, context.config.timezone, places)
+    return tomorrow(context.persona.sociology.work_schedule, context.state.current_time, context.config.timezone,
+                    places)

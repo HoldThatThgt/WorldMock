@@ -29,12 +29,12 @@ from worldmock.state.identity import ModelIdentity, StageProfileIdentity
 from pydantic import ValidationError
 
 
-def test_persona_layer_rejects_actual_overlong_card_without_truncation():
+def test_persona_layer_rejects_actual_overlong_role_without_truncation():
     prepared = profile()
-    prepared["persona_card_struct"]["tastes"]["content_genres"] = ["纪" * 601]
+    prepared["persona_role"]["psychology"]["preferences"]["content"] = ["纪" * 801]
     original = copy.deepcopy(prepared)
     with pytest.raises(RenderBudgetExceededError, match="input-side problem, not truncated"):
-        persona_layer(prepared["persona_card_struct"], "林舟")
+        persona_layer(prepared["persona_role"])
     assert prepared == original
 
 

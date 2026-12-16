@@ -7,6 +7,7 @@ Schema，另有原生 tools 的一项定义。各层构建器的输出由测试�
 
 from __future__ import annotations
 import itertools
+import logging
 from jsonschema import Draft202012Validator
 from worldmock.agents.prompt.tool_groups import expand_tool_layer
 
@@ -26,11 +27,16 @@ from worldmock.state.interaction.control_items import CONTROL_TOOLS
 from worldmock.exchange_engine.conditions.activity_rules import ACTIVITY_ACTIONS
 from worldmock.state.world.kinds import ActionStatus, ROUTE_NAMES
 from worldmock.state.planning.schedule import INTENT_KINDS
-from worldmock.configuration.persona.persona_text import (
-    FAMILIAR_ATTACHMENT_TEXTS, INTIMACY_LEVELS, REPEAT_FATIGUE_TEXTS)
+from worldmock.configuration.persona.role import (
+    CLOSENESS_TEXTS,
+    FAMILIAR_ATTACHMENT_TEXTS,
+    REPEAT_FATIGUE_TEXTS,
+)
 from worldmock.configuration.persona.work_schedule import DUTY_DAYS, DUTY_STATUSES, WEEKDAY_NAMES
 from worldmock.state.model.memory import MEMORY_CATEGORIES, MEMORY_DIGEST_TEXT_LIMITS
 from worldmock.state.observation.labels import PALATE_LIST_LIMIT, PALATE_ROW_PHRASES, PALATE_TAILS, palate_variants
+
+_LOGGER = logging.getLogger(__name__)
 
 #: 带时区的 ISO 8601 时刻（秒精度）。
 _TIME = {"type": "string", "pattern": r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$"}
@@ -160,29 +166,50 @@ COMPACT_TOOL_LAYER_SCHEMA: dict[str, Any] = {
 
 TOOL_LAYER_SCHEMA["$defs"] = {"compact": COMPACT_TOOL_LAYER_SCHEMA}
 
-#: 人设层作息九键（键序即渲染顺序）：下班与到家没有固定时刻时为 null，其余七键必为非空短语。
-_RHYTHM = _object({key: _NULLABLE_TEXT if key in ("leave_work", "arrive_home") else _TEXT
-                   for key in ("wake", "leave_home", "lunch", "leave_work", "arrive_home", "dinner", "bedtime",
-                               "sleep_midpoint", "sleep_need")})
-#: 人设层口味五键（键序即渲染顺序）：三个数组照搬卡片；两个档位各是所填那一档的一句话，不是档位名。
-_TASTES = _object({
-    **{key: {"type": "array", "items": _TEXT} for key in ("content_genres", "food_preferences", "media")},
-    "repeat_fatigue": {"enum": list(REPEAT_FATIGUE_TEXTS.values())},
-    "familiar_attachment": {"enum": list(FAMILIAR_ATTACHMENT_TEXTS.values())}})
+#: 统一静态 Role 生理层两键（constitution 未配置时为 null，键名必填不省略）。
+_PHYSIOLOGY = _object({
+    "age": {"type": "integer"},
+    "constitution": _NULLABLE_TEXT,
+})
+#: 统一静态 Role 心理层四子表（大五 OCEAN、价值观与应对、领域偏好与口味两档定性句）。
+_PSYCHOLOGY = _object({
+    "traits": _object({
+        "openness": _TEXT,
+        "conscientiousness": _TEXT,
+        "extraversion": _TEXT,
+        "agreeableness": _TEXT,
+        "neuroticism": _TEXT,
+    }),
+    "adaptations": _object({"values": _TEXT, "coping": _TEXT}),
+    "preferences": _object({"food": _LINES, "content": _LINES, "apps": _LINES}),
+    "palate_style": _object({
+        "repeat_fatigue": {"enum": list(REPEAT_FATIGUE_TEXTS.values())},
+        "familiar_attachment": {"enum": list(FAMILIAR_ATTACHMENT_TEXTS.values())},
+    }),
+})
+#: 统一静态 Role 关系行四键（Granovetter 三档语义枚举直接取自 CLOSENESS_TEXTS）。
+_RELATIONSHIP = _object({
+    "person": _TEXT,
+    "role": _TEXT,
+    "closeness": {"enum": list(CLOSENESS_TEXTS.values())},
+    "channels": _LINES,
+})
+#: 统一静态 Role 社会层五键（mobility 未配置时为 null，键名必填不省略）。
+_SOCIOLOGY = _object({
+    "occupation": _TEXT,
+    "living_arrangement": _TEXT,
+    "mobility": _NULLABLE_TEXT,
+    "social_style": _TEXT,
+    "relationships": {"type": "array", "items": _RELATIONSHIP},
+})
 PERSONA_LAYER_SCHEMA: dict[str, Any] = {
     "$schema": "https://json-schema.org/draft/2020-12/schema", "title": "人设层",
     **_object({
         "layer": {"const": "人设层"},
-        "identity": _object({"name": _TEXT, "age": {"type": ["integer", "null"]}, "occupation": _NULLABLE_TEXT,
-                             "living_arrangement": _NULLABLE_TEXT}),
-        "rhythm": {"oneOf": [{"type": "null"}, _RHYTHM]},
-        "habits": {"type": "array", "maxItems": 5,
-                   "items": _object({"trigger": _TEXT, "response": _TEXT, "time_window": _TEXT})},
-        "tastes": {"oneOf": [{"type": "null"}, _TASTES]},
-        "coping": _NULLABLE_TEXT,
-        "relationships": {"type": "array", "items": _object({
-            "person": _TEXT, "role": _TEXT, "closeness": {"enum": list(INTIMACY_LEVELS)},
-            "channels": {"type": "array", "items": _TEXT}})},
+        "name": _TEXT,
+        "physiology": _PHYSIOLOGY,
+        "psychology": _PSYCHOLOGY,
+        "sociology": _SOCIOLOGY,
     }),
 }
 
@@ -226,6 +253,7 @@ MEMORY_LAYER_SCHEMA: dict[str, Any] = {
     **_object({
         "layer": {"const": "记忆层"},
         "可查": _AVAILABLE,
+        "既往事实": {"type": "array", "items": _TEXT},
         "近三天": _object(_RECENT_CELLS, optional=MEMORY_CATEGORIES),
         "今天": {"type": "array", "items": _TODAY_ENTRY},
         "折叠摘要": _FOLD_SUMMARY,
@@ -396,13 +424,6 @@ PROGRESS_LAYER_SCHEMA: dict[str, Any] = {
     }),
 }
 
-TOOL_DEFINITION_SCHEMA: dict[str, Any] = {
-    "$schema": "https://json-schema.org/draft/2020-12/schema", "title": "原生工具定义",
-    **_object({"type": {"const": "function"}, "function": _object({
-        "name": {"type": "string", "pattern": r"^[a-z][a-z0-9_]*$"}, "description": _TEXT,
-        "parameters": {"type": "object", "minProperties": 1}, "strict": {"const": True}})}),
-}
-
 #: user 消息中六层的固定顺序：整次运行不变的在前，进度层在最后（docs/design/06-agent.md「提示与工具」）。
 USER_LAYER_NAMES: tuple[str, ...] = ("人设层", "记忆层", "待办层", "工具层", "环境层", "进度层")
 #: 层名（含系统层）→ Schema。
@@ -418,6 +439,7 @@ def validate_layer(layer: dict) -> None:
 
     name = layer.get("layer") if isinstance(layer, dict) else None
     if name not in LAYER_SCHEMAS:
+        _LOGGER.error("Unknown prompt layer: %r", name)
         raise ValueError(f"Unknown prompt layer: {name!r}")
     schema = COMPACT_TOOL_LAYER_SCHEMA if name == "工具层" and "groups" in layer else LAYER_SCHEMAS[name]
     errors = sorted(Draft202012Validator(schema).iter_errors(layer), key=lambda item: list(item.path))
@@ -426,4 +448,5 @@ def validate_layer(layer: dict) -> None:
         validate_layer(expand_tool_layer(layer))
     if errors:
         first = errors[0]
+        _LOGGER.error("Prompt layer %s violates its schema at %s: %s", name, list(first.path), first.message)
         raise ValueError(f"Prompt layer {name} violates its schema at {list(first.path)}: {first.message}")

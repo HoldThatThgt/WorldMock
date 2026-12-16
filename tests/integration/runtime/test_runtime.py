@@ -261,7 +261,7 @@ def _prepared(tmp_path, **overrides) -> SimpleNamespace:
     })
     routing = frozen.config.model_routing.model_copy(update={
         "action": "reasoner", "search": "reasoner", "plan_day": "reasoner", "digest": "reasoner",
-        "agent_overrides": {},
+        "content_filter": "reasoner", "agent_overrides": {},
     })
     config = frozen.config.model_copy(update={"timezone": "UTC", "models": {"reasoner": profile},
                                               "model_routing": routing})
@@ -325,7 +325,7 @@ async def test_execute_starts_each_run_kind_with_its_own_start(monkeypatch, tmp_
     """有运行身份走新建、两者皆空走普通恢复、带干预走反事实；之后运行再关闭。"""
     hosts = _host_stub(monkeypatch)
     sentinel = _offline_model_client(monkeypatch)
-    options = {"input_warnings": [], "persona_habit_responses": {}}
+    options = {"input_warnings": []}
     if kind == "new":
         monkeypatch.setattr(runtime_module, "_creation_options", lambda prepared: options)
     overrides = {"new": {"run_identity": object()}, "resume": {},

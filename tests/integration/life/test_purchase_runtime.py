@@ -19,7 +19,7 @@ from tests.life.environment_runtime import act, events, finish_activity, reach
 
 
 def at_store(persona, config):
-    persona["initial_location"] = "四季便利"
+    persona["initial_state"]["location"] = "四季便利"
 
 
 def business_events(engine, kind):

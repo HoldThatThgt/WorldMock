@@ -59,9 +59,9 @@ def body(energy=None, deficit=None, *more):
     """运行配置：给定初始能量与欠觉小时数，再叠加别的配置。"""
     def mutate(persona, config):
         if energy is not None:
-            persona["body"]["initial_energy_kcal"] = energy
+            persona["initial_state"]["energy_kcal"] = energy
         if deficit is not None:
-            persona["body"]["initial_sleep_debt_hours"] = deficit
+            persona["initial_state"]["sleep_debt_hours"] = deficit
         for item in more:
             item(persona, config)
     return mutate
@@ -237,8 +237,8 @@ def test_a_meal_at_the_energy_cap_applies_zero_and_registers_no_energy_flow(engi
     """在四季便利同一组里先买饭团、再点名「店里小坐」，两者在同一秒结束：先结束的购买收货把能量补到上限，随后做完的
     这一餐 applied 是 0.0，证据照写，这条事件没有能量分录。"""
     def at_store(persona, config):
-        persona["initial_location"] = "四季便利"
-        persona["body"]["initial_energy_kcal"] = 2400.0
+        persona["initial_state"]["location"] = "四季便利"
+        persona["initial_state"]["energy_kcal"] = 2400.0
 
     root = meal_environment(tmp_path / "meal")
     _store_bite(root, 60)
@@ -577,8 +577,8 @@ def test_relief_members_change_no_prompt_layer(engine_factory, tmp_path):
 def tastes(repeat_fatigue, familiar_attachment, *more):
     """运行配置：人物声明的重样厌倦度与熟店依恋度，再叠加别的配置。"""
     def mutate(persona, config):
-        persona["tastes"]["repeat_fatigue"] = repeat_fatigue
-        persona["tastes"]["familiar_attachment"] = familiar_attachment
+        persona["psychology"]["drives"]["repeat_fatigue"] = repeat_fatigue
+        persona["psychology"]["drives"]["familiar_attachment"] = familiar_attachment
         for item in more:
             item(persona, config)
     return mutate

@@ -114,8 +114,7 @@ def test_recent_days_and_searchable_stay_byte_identical_through_a_day(engine_fac
     stage_day_plan(engine, submitted=True)
     _, night = act(engine, "night", sleep(600))
     while not engine.midnight_rhythm_pending:
-        state = engine.scheduling_state()
-        engine.advance(int(state.next_event_at.timestamp()) - engine.context.state.current_time, state.next_event_at)
+        advance_next(engine, settle_midnight=False)
     cfg = engine.context.config
     bindings = {}
     for stage, cls in (("digest", StubMemoryDigestClient), ("plan_day", StubPlanDayClient)):

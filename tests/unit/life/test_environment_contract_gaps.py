@@ -7,6 +7,7 @@ import shutil
 from types import SimpleNamespace
 
 import pytest
+import tomlkit
 
 from tests.data_paths import ENVIRONMENT_ROOT
 from tests.frozen_inputs import fixture_metadata
@@ -45,9 +46,9 @@ def callback(identity, trigger, effect):
 
 def test_initial_hunger_bills_only_the_awake_time_beyond_two_hours(engine_factory):
     def mutate(persona, config):
-        persona["initial_location"] = "公司"
-        persona["initial_relaxation_need"] = 0.0
-        persona["body"]["initial_energy_kcal"] = 0.0
+        persona["initial_state"]["location"] = "公司"
+        persona["initial_state"]["relaxation_need"] = 0.0
+        persona["initial_state"]["energy_kcal"] = 0.0
 
     engine = engine_factory(mutate=mutate)
     started = engine.context.state.current_time
@@ -69,9 +70,9 @@ def test_closed_local_store_is_observable_and_refuses_purchase_without_world_fai
                     encoding="utf-8", newline="\n")
     refresh_manifest_identity(root / "catalog")
     persona_path = next((root / "personas").glob("*.toml"))
-    persona = persona_path.read_text(encoding="utf-8")
-    persona_path.write_text(persona.replace('initial_location = "家"', 'initial_location = "四季便利"'),
-                            encoding="utf-8", newline="\n")
+    persona_doc = tomlkit.parse(persona_path.read_text(encoding="utf-8"))
+    persona_doc["initial_state"]["location"] = "四季便利"
+    persona_path.write_text(tomlkit.dumps(persona_doc), encoding="utf-8", newline="\n")
     engine = engine_factory(environment_root=root)
     before = dict(engine.context.state.accounts)
     _, result = act(engine, "closed-purchase", purchase("饭团"))

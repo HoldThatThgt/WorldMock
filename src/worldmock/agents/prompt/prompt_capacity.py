@@ -234,11 +234,12 @@ def _rebuild_user_layers(
     snapshot: Mapping[str, Any],
     fold_summary: dict[str, Any],
 ) -> list[dict[str, Any]]:
-    """@brief 按 USER_LAYER_NAMES 顺序重建六层列表，保持静态人设与可查/近三天不变。"""
+    """@brief 按 USER_LAYER_NAMES 顺序重建六层列表，保持静态人设与可查/既往事实/近三天不变。"""
     persona = copy.deepcopy(_layer_by_name(existing, "人设层"))
     new_memory = {
         "layer": "记忆层",
         "可查": copy.deepcopy(old_memory["可查"]),
+        "既往事实": copy.deepcopy(old_memory["既往事实"]),
         "近三天": copy.deepcopy(old_memory["近三天"]),
         "今天": copy.deepcopy(snapshot["memory_layer"]["今天"]),
         "折叠摘要": fold_summary,

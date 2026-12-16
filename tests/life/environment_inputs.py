@@ -143,7 +143,7 @@ def five_episode_environment(destination):
         title = f"测试剧集第{number}集"
         rows.append({"app_ids": ["bilibili"], "content_id": f"c-drama-{episode}", "duration_seconds": 400,
                      "exertion": "light", "pushable": True, "relaxation_relief": "medium",
-                     "series": {"episode": episode, "title": "测试剧集"}, "social_relief": "none",
+                     "social_relief": "none",
                      "summary": f"{title}的测试用合成摘要。",
                      "summary_source": {"kind": "synthetic", "notice": "测试用合成摘要", "url": None}, "title": title})
     write_catalog_rows(root, "content-catalog.jsonl", sorted(rows, key=lambda row: row["content_id"]))

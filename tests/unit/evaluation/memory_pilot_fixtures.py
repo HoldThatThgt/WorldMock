@@ -58,9 +58,9 @@ CONTENTS = (
 CALLBACKS = ({"cap": 1, "initial": 0, "reset_on_goods": ["kit-chestnut", "kit-wings"], "state": "groceries"},
              {"cap": 3, "initial": 3, "reset_on_goods": [], "state": "pantry"},
              {"cap": 1, "initial": 0, "reset_on_goods": ["detergent"], "state": "laundry"})
-#: 九个调用类。
+#: 十个调用类。
 CALL_CLASSES = ("fresh_decision_turn", "turn_with_history", "truncation_retry", "search_session",
-                "assistant_session", "consolidation", "reflection", "plan_day", "memory_digest")
+                "assistant_session", "content_filter", "consolidation", "reflection", "plan_day", "memory_digest")
 #: 冻结的峰时与非峰时价（每百万 token 美元）。
 PRICING = {"off_peak": {"cache_hit_input": 0.003, "cache_miss_input": 0.15, "output": 0.6},
            "peak": {"cache_hit_input": 0.006, "cache_miss_input": 0.3, "output": 1.2}}
@@ -75,10 +75,10 @@ def compact(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
-def memory_layer(today=(), recent=None, earliest="2026-10-08") -> dict:
-    """最终形状的记忆层：layer、可查、近三天、今天。"""
-    return {"layer": "记忆层", "可查": {"最早日期": earliest}, "近三天": recent or dict(EMPTY_RECENT),
-            "今天": list(today)}
+def memory_layer(today=(), recent=None, earliest="2026-10-08", prior_facts=()) -> dict:
+    """最终形状的记忆层：layer、可查、既往事实、近三天、今天。"""
+    return {"layer": "记忆层", "可查": {"最早日期": earliest}, "既往事实": list(prior_facts),
+            "近三天": recent or dict(EMPTY_RECENT), "今天": list(today)}
 
 
 def entry(clock: str, category: str, checked=(), notes=()) -> dict:
@@ -436,7 +436,7 @@ class PilotExportBuilder:
                                             "model_identity": {"profiles": {"default": {"max_react_turns":
                                                                                         self.max_react_turns}},
                                                                "routing": {"action": "default"}}}}
-        quality = {"schema_version": 13, "model_usage": {
+        quality = {"schema_version": 14, "model_usage": {
             "by_call_class": list(self.call_classes.values()), "pricing_snapshot": PRICING,
             "estimated_cost": {"complete": self.complete}}}
         (self.root / "manifest.json").write_text(compact(manifest), encoding="utf-8")

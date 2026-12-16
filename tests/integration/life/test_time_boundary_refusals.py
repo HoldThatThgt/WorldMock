@@ -110,7 +110,7 @@ def test_initial_funds_match_the_real_two_account_injection_and_remain_conserved
     engine_factory, initial_balance
 ):
     def balance(persona, config):
-        persona["initial_balance_fen"] = initial_balance
+        persona["initial_state"]["balance_fen"] = initial_balance
 
     engine = engine_factory(mutate=balance)
     state = engine.context.state

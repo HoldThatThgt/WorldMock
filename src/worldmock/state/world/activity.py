@@ -2,6 +2,7 @@
 
 
 from __future__ import annotations
+from worldmock.exchange_engine.definitions.constants import CONTENT_FILTER_QUEUE_MAX_ITEMS
 from worldmock.foundation.models import FrozenModel, StrictModel
 from typing import Any
 from pydantic import Field, field_serializer, model_validator
@@ -73,6 +74,10 @@ class ActivityState(StrictModel):
     progress_note: str = Field(default="", max_length=500)
     note_updated_at: int | None = Field(default=None, ge=0)
     note_history: list[dict] = Field(default_factory=list)
+    #: 休闲浏览模式下由内容过滤预审并按顺序待播的内容标识队列。
+    approved_queue: tuple[str, ...] = ()
+    #: 当前内容 app 活动播完本条后是否允许顺播已审队列。
+    autoplay_enabled: bool = True
 
     @field_serializer("resource_claims", when_used="json")
     def serialize_resource_claims(self, value: set[str]) -> list[str]:
@@ -97,7 +102,25 @@ class ActivityState(StrictModel):
             _LOGGER.error("Activity conclusion disagrees with its lifecycle")
             raise ValueError("activity concluded_at disagrees with lifecycle status")
         _validate_task_reference(self.task_kind, self.task_ref, self.plan_goal_intent_kind)
+        _validate_approved_queue(self.approved_queue, self.autoplay_enabled)
         return self
+
+
+
+def _validate_approved_queue(approved_queue: tuple[str, ...], autoplay_enabled: bool) -> None:
+    """@brief 核对已审顺播队列每项非空白、无重复、不超上限，且关闭顺播时为空。"""
+    if len(approved_queue) > CONTENT_FILTER_QUEUE_MAX_ITEMS:
+        _LOGGER.error("Activity approved_queue exceeds max length %d", CONTENT_FILTER_QUEUE_MAX_ITEMS)
+        raise ValueError(f"approved_queue must contain at most {CONTENT_FILTER_QUEUE_MAX_ITEMS} items")
+    if any(not item.strip() for item in approved_queue):
+        _LOGGER.error("Activity approved_queue contains a blank content_id")
+        raise ValueError("approved_queue entries must be non-blank strings")
+    if len(set(approved_queue)) != len(approved_queue):
+        _LOGGER.error("Activity approved_queue contains duplicate content_ids")
+        raise ValueError("approved_queue must not contain duplicates")
+    if not autoplay_enabled and approved_queue:
+        _LOGGER.error("Activity approved_queue must be empty when autoplay_enabled is false")
+        raise ValueError("approved_queue must be empty when autoplay_enabled is false")
 
 
 

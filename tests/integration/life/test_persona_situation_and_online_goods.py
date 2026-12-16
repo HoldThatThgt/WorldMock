@@ -22,7 +22,7 @@ from tests.life.environment_runtime import (
 from tests.life.persona_inputs import declare
 from worldmock.agents.prompt.prompt_schemas import PROGRESS_LAYER_SCHEMA, validate_layer
 from worldmock.agents.prompt.tool_groups import compact_tool_layer
-from worldmock.configuration.persona.persona_card import persona_card, persona_card_struct
+from worldmock.configuration.persona.role import compile_persona_role
 from worldmock.recording_engine.export.export import export_run
 from worldmock.recording_engine.validation.validation import validate_export
 from worldmock.resource_engine.catalog.loader import load_catalog
@@ -143,42 +143,26 @@ def _with_assistant_env(tmp_path: Path) -> Path:
     return root
 
 
-def test_midnight_plan_carries_situation_habits_and_media_while_persona_layer_stays_static(tmp_path, engine_factory):
-    """@brief 零点计划人物段注入非空习惯与常用媒介并省去空列表，不再携带已移除的本周事务与近期关注，日内人设层也不含 situation。"""
+def test_midnight_plan_carries_role_prior_facts_and_optional_current_goals(tmp_path, engine_factory):
+    """@brief 零点计划载荷携带统一「人设层」「既往事实」与可选「当前阶段目标」，不再携带已退役的「人物」「日常习惯」「常用媒介」。"""
     assert "本周事务" not in PLAN_DAY_PROMPT and "近期关注" not in PLAN_DAY_PROMPT
 
     engine = engine_factory()
-    planned = plan_inputs(engine.context, engine.observations, engine.midnight_rhythm_pending, 1).payload["人物"]
-    assert "本周事务" not in planned and "近期关注" not in planned
-    assert planned["日常习惯"] == [
-        "下班到家：公园慢跑半小时（19:00–20:00）",
-        "睡前：读几页小说（22:30–23:00）",
-    ]
-    assert planned["常用媒介"] == ["长视频", "短视频"]
-
     persona = engine.context.inputs.persona_by_id[1]
-    struct = persona_card_struct(persona_card(persona))
-    assert "situation" not in struct and "本周事务" not in struct
+    payload = plan_inputs(engine.context, engine.observations, engine.midnight_rhythm_pending, 1).payload
+    assert "人物" not in payload
+    assert payload["人设层"] == compile_persona_role(persona)
+    assert payload["既往事实"] == list(persona.initial_state.prior_facts)
+    assert "当前阶段目标" not in payload
 
-    empty_root = copy_environment(tmp_path / "empty-habits-media")
-    declare(
-        empty_root,
-        habits=[],
-        tastes={
-            "content_genres": ["纪实"],
-            "food_preferences": ["清淡"],
-            "media": [],
-            "repeat_fatigue": persona.tastes.repeat_fatigue,
-            "familiar_attachment": persona.tastes.familiar_attachment,
-        },
-    )
-    empty_engine = engine_factory(environment_root=empty_root)
-    empty_planned = plan_inputs(
-        empty_engine.context, empty_engine.observations, empty_engine.midnight_rhythm_pending, 1,
-    ).payload["人物"]
-    assert "本周事务" not in empty_planned and "近期关注" not in empty_planned
-    assert "日常习惯" not in empty_planned
-    assert "常用媒介" not in empty_planned
+    with_goals_root = copy_environment(tmp_path / "with-current-goals")
+    declare(with_goals_root, **{"initial_state.current_goals": "本周完成方案评审并保持规律作息。"})
+    goals_engine = engine_factory(environment_root=with_goals_root)
+    goals_payload = plan_inputs(
+        goals_engine.context, goals_engine.observations, goals_engine.midnight_rhythm_pending, 1,
+    ).payload
+    assert goals_payload["当前阶段目标"] == "本周完成方案评审并保持规律作息。"
+    assert goals_payload["人设层"] == compile_persona_role(goals_engine.context.inputs.persona_by_id[1])
 
 
 def test_callable_index_online_goods_summarizes_app_shelves_and_is_invariant_across_cities(tmp_path, engine_factory):

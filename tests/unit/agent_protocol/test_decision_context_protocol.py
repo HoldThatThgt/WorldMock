@@ -161,7 +161,7 @@ async def test_each_model_entry_preflights_the_complete_token_request(engine_fac
     """@brief 行动入口达到窗口八成五时在发送前报容量故障。"""
     _, wakeup, sandbox, agent, client, binding = _setup(
         engine_factory, [_action_response()], max_turns=3,
-        mutate=lambda persona, _config: persona.__setitem__("initial_balance_fen", 100),
+        mutate=lambda persona, _config: persona["initial_state"].__setitem__("balance_fen", 100),
     )
     monkeypatch.setattr(prompt_capacity, "model_context_length", lambda model, metadata: 524288)
     monkeypatch.setattr(prompt_capacity, "request_token_count", lambda request: 445645)
@@ -188,7 +188,7 @@ async def test_start_tool_descriptions_say_purpose_only_and_conditions_stay_in_t
     """@brief 开始工具与 search_world 的描述只写用途；动作的时长与未满足条件由工具层字段表达，系统层规则只在系统消息出现。"""
     _, wakeup, sandbox, agent, client, binding = _setup(
         engine_factory, [_action_response()], max_turns=3,
-        mutate=lambda persona, _config: persona.__setitem__("initial_balance_fen", 100),
+        mutate=lambda persona, _config: persona["initial_state"].__setitem__("balance_fen", 100),
     )
     outcome = await agent.decide_wakeup(wakeup, sandbox, binding)
     request = client.requests[0]

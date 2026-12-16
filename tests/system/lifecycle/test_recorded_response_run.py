@@ -52,17 +52,37 @@ class ScriptedModel:
 
     def __init__(self):
         """@brief 脚本从头开始。"""
-        self.decisions, self.answered, self.refuse_second, self.failures = 0, 0, False, []
+        self.decisions, self.answered, self.filter_calls, self.refuse_second, self.failures = 0, 0, 0, False, []
         self.lock = threading.Lock()
 
     def answer(self, body: dict) -> tuple[int, dict]:
         """@brief 一次聊天请求的回答。"""
         names = [tool["function"]["name"] for tool in body.get("tools", [])]
-        kind = "plan_day" if "submit_day_plan" in names else "decision" if "start_main_activity" in names else "other"
+        if "submit_day_plan" in names:
+            kind = "plan_day"
+        elif "submit_content_filter" in names:
+            kind = "content_filter"
+        elif "start_main_activity" in names:
+            kind = "decision"
+        else:
+            kind = "other"
         with self.lock:
             self.answered += 1
             if kind == "plan_day":
                 return 200, _completion("submit_day_plan", {"goals": []}, self.answered)
+            if kind == "content_filter":
+                self.filter_calls += 1
+                payload = json.loads(body["messages"][1]["content"])
+                candidates = payload.get("candidates") or []
+                if not candidates:
+                    args = {"selected_ids": [], "mode": "empty", "reason": "No content."}
+                elif payload.get("channel") == "app_push":
+                    args = {"selected_ids": [candidates[0]["content_id"]], "mode": "push", "reason": "Push."}
+                elif payload.get("intent") is not None:
+                    args = {"selected_ids": [candidates[0]["content_id"]], "mode": "single", "reason": "Single."}
+                else:
+                    args = {"selected_ids": [candidates[0]["content_id"]], "mode": "browse", "reason": "Browse."}
+                return 200, _completion("submit_content_filter", args, self.answered)
             if kind != "decision" or self.decisions >= len(DECISIONS):
                 self.failures.append(f"Scripted model got an unexpected {kind} request")
                 return 400, {"error": {"type": "invalid_request_error", "code": "unexpected", "message": kind}}
@@ -131,8 +151,8 @@ def _environment(root: Path, port: int) -> Path:
     return destination
 
 
-def _assert_restarted_source(root: Path) -> None:
-    """@brief 来源真的是一次重启：第一段失败、第二段完成、一个 branch_created、没有协议纠错、调用数是脚本的。"""
+def _assert_restarted_source(root: Path, filter_calls: int) -> None:
+    """@brief 来源真的是一次重启：第一段失败、第二段完成、一个 branch_created、没有协议纠错、调用数是脚本加内容过滤数。"""
     first, second = _events(root / "one"), _events(root / "two")
     assert any(event["event_type"] == "run_failed" for event in first)
     assert json.loads((root / "two" / "status.json").read_text(encoding="utf-8"))["status"] == "completed"
@@ -140,7 +160,7 @@ def _assert_restarted_source(root: Path) -> None:
                 and event["data"]["kind"] == "branch_created"]) == 1
     assert not any("protocol_feedback" in json.dumps(event["data"]) for event in second
                    if event["event_type"] == "model_response")
-    assert sum(event["event_type"] == "model_request" for event in second) == SCRIPTED_CALLS
+    assert sum(event["event_type"] == "model_request" for event in second) == SCRIPTED_CALLS + filter_calls
 
 
 @pytest.fixture(scope="module")
@@ -163,7 +183,7 @@ def source(tmp_path_factory):
         server.shutdown()
         server.server_close()
     assert model.failures == []
-    _assert_restarted_source(root)
+    _assert_restarted_source(root, model.filter_calls)
     exported = _command("-m", "worldmock.cli", "export", "--run-dir", root / "two", "--output", root / "export")
     assert exported.returncode == 0, exported.stdout + exported.stderr
     return root
@@ -178,7 +198,9 @@ def test_recorded_response_run_reproduces_a_restarted_recording(source, tmp_path
     report = json.loads((work / "report.json").read_text(encoding="utf-8"))
     assert result.returncode == 0, result.stdout + result.stderr + json.dumps(report["divergences"])[:3000]
     assert report["verdict"] == "zero_divergence" and report["divergences"] == []
-    assert report["calls_served"] == SCRIPTED_CALLS and report["restarts_reproduced"] == 1
+    expected_calls = sum(event["event_type"] == "model_request" for event in _events(source / "two"))
+    assert report["calls_served"] == expected_calls and expected_calls >= SCRIPTED_CALLS
+    assert report["restarts_reproduced"] == 1
     source_manifest = json.loads((source / "two" / "manifest.json").read_text(encoding="utf-8"))
     assert report["segments"][1]["run_id"] == source_manifest["run_id"]
     assert report["export"]["check"] == "passed"

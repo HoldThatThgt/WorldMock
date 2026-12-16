@@ -151,7 +151,7 @@ def _build_wakeup_export(root: Path) -> Path:
                             "id": "call-rej",
                             "type": "function",
                             "function": {"name": "start_side_activity",
-                                         "arguments": '{"action":"purchase","target":["纸巾"],"prefer":null}'},
+                                         "arguments": '{"action":"purchase","target":["纸巾"],"detail":null,"prefer":null}'},
                         }],
                     },
                 }],
@@ -161,7 +161,7 @@ def _build_wakeup_export(root: Path) -> Path:
         ("action_requested", t0, "wakeup-1", None, {
             "tool_name": "start_side_activity",
             "tool_call_id": "call-rej",
-            "request": {"action": "purchase", "target": ["纸巾"], "prefer": None},
+            "request": {"action": "purchase", "target": ["纸巾"], "detail": None, "prefer": None},
             "self_note": "先买一包纸巾",
         }),
         ("action_rejected", t0, "wakeup-1", None, {
@@ -370,6 +370,36 @@ def _build_wakeup_export(root: Path) -> Path:
                 },
             },
         }),
+        ("model_request", t0 + 911, "wakeup-2", None, {
+            "phase": "request",
+            "purpose": "content_filter",
+            "call_id": "cf1",
+            "attempt": 1,
+            "request": {
+                "model": "deepseek-chat",
+                "messages": [
+                    {"role": "system", "content": "你是内容过滤器。"},
+                    {"role": "user", "content": '{"channel":"interact","candidates":[]}'},
+                ],
+                "tools": [{"type": "function", "function": {"name": "submit_content_filter"}}],
+            },
+        }),
+        ("model_response", t0 + 912, "wakeup-2", None, {
+            "phase": "response",
+            "purpose": "content_filter",
+            "call_id": "cf1",
+            "response": {
+                "model": "deepseek-chat",
+                "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {
+                    "content": "",
+                    "tool_calls": [{"id": "cf-tc-1", "type": "function", "function": {
+                        "name": "submit_content_filter",
+                        "arguments": '{"selected_ids":[],"mode":"empty","reason":"无合适内容。"}',
+                    }}],
+                }}],
+                "usage": {"prompt_tokens": 90, "completion_tokens": 12, "total_tokens": 102},
+            },
+        }),
         # wakeup-3: 常规无异常唤醒
         ("decision_started", t0 + 1800, "wakeup-3", None, {"wakeup_id": "wakeup-3", "wake_reasons": ["planned_end"]}),
         ("observation", t0 + 1800, "wakeup-3", None, obs_base),
@@ -422,7 +452,7 @@ def _build_wakeup_export(root: Path) -> Path:
         "timezone": "Asia/Shanghai",
     }
     run_manifest = {
-        "schema_version": 10,
+        "schema_version": 11,
         "run_id": "wakeup-audit-run",
         "source_group_id": "wakeup-audit-group",
         "agent_ids": [1],
@@ -431,7 +461,7 @@ def _build_wakeup_export(root: Path) -> Path:
         "lineage": [],
     }
     export_manifest = {
-        "schema_version": 12,
+        "schema_version": 13,
         "run_id": "wakeup-audit-run",
         "source_group_id": "wakeup-audit-group",
         "window": window,
@@ -540,11 +570,15 @@ def test_inspect_wakeup_delta_compaction_subsessions_and_full_audit(tmp_path):
 
     subs = w2["turns"][0]["sub_sessions"]
     sub_kinds = {sub["kind"] for sub in subs}
-    assert sub_kinds == {"search_session", "assistant_session"}
+    assert sub_kinds == {"search_session", "assistant_session", "content_filter"}
     for sub in subs:
         assert sub["turns"]
-        assert sub["fact_guard_result"]["goods_rows"]
-        assert sub["fact_guard_result"]["place_rows"]
+        if sub["kind"] in {"search_session", "assistant_session"}:
+            assert sub["fact_guard_result"]["goods_rows"]
+            assert sub["fact_guard_result"]["place_rows"]
+    cf_sub = next(sub for sub in subs if sub["kind"] == "content_filter")
+    assert cf_sub["label"] == "内容过滤重抽"
+    assert len(w2["turns"]) == 1
     search_sub = next(sub for sub in subs if sub["kind"] == "search_session")
     assert search_sub["turns"][0]["tool_calls"][0]["tool_response"]["goods"][0]["name"] == "纸巾"
 

@@ -18,7 +18,7 @@ from worldmock.foundation.serialization import is_sha256
 from worldmock.state.logging import _LOGGER
 
 #: 运行清单结构版本：顶层字段集合或 ModelIdentity 结构变化时升级，不迁移旧版本。
-RUN_MANIFEST_SCHEMA_VERSION = 10
+RUN_MANIFEST_SCHEMA_VERSION = 11
 
 
 def validate_persona_sha256s_input(value: Any) -> Any:
@@ -80,6 +80,8 @@ class StageProfileIdentity(FrozenModel):
     reflection_validation_max_retries: int = Field(strict=True, ge=0, le=5)
     #: 零点当日计划校验最大重试次数。
     day_plan_validation_max_retries: int = Field(strict=True, ge=0, le=5)
+    #: 按需内容过滤协议校验与事实守卫最大重试次数。
+    content_filter_validation_max_retries: int = Field(strict=True, ge=0, le=5)
     #: 从模型服务端核验并冻结的容量元数据。
     model_metadata: ModelMetadata
     #: 配置与服务端上限取小后的实际有效最大输出令牌数。
@@ -140,9 +142,17 @@ class ModelIdentity(FrozenModel):
 
 def _check_sha256_stages(mapping: dict[str, str], label: str, *, include_assistant: bool) -> None:
     """@brief 按个人助手路由启用状态校验提示与工具指纹键集完整且均为规范 SHA-256。"""
-    expected = {"action", "search", "assistant"} if include_assistant else {"action", "search"}
+    expected = (
+        {"action", "search", "assistant", "content_filter"}
+        if include_assistant
+        else {"action", "search", "content_filter"}
+    )
     if set(mapping) != expected or any(not is_sha256(value) for value in mapping.values()):
-        names = "action, search, and assistant" if include_assistant else "action and search"
+        names = (
+            "action, search, assistant, and content_filter"
+            if include_assistant
+            else "action, search, and content_filter"
+        )
         _LOGGER.error("%s must map %s to valid SHA-256 digests", label, names)
         raise ValueError(f"{label} must map {names} to valid SHA-256 digests")
 

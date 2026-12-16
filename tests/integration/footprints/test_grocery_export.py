@@ -25,7 +25,7 @@ COMPLETION_ERROR = "Activity completion effects must use the current location co
 def _hungry_two_hours(persona, config):
     """两小时的运行，初始能量 1,000。"""
     config["stop_time"] = config["start_time"] + timedelta(hours=2)
-    persona["body"]["initial_energy_kcal"] = 1000.0
+    persona["initial_state"]["energy_kcal"] = 1000.0
 
 
 @pytest.fixture(scope="module")

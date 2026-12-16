@@ -15,6 +15,7 @@ from worldmock.simulation_engine.scheduling.plans import errands
 from worldmock.simulation_engine.observation.layers import progress_layer
 from worldmock.simulation_engine.observation.layers import todo_layer
 from worldmock.configuration.persona import work_schedule
+from worldmock.configuration.persona.role import compile_persona_role
 from worldmock.state.interaction.control_items import control_items
 from worldmock.simulation_engine.scheduling.plans.day_planning import SELF_REPORT_NOTE, plan_date
 from worldmock.simulation_engine.observation.wording.settled_text import (
@@ -62,24 +63,30 @@ def plan_inputs(context: Any, observations: Any, midnight_pending: bool, agent_i
     state, zone = context.state, context.config.timezone
     window = _review_window(state.current_time, zone, midnight_pending)
     agent = state.agents[agent_id]
+    persona = context.persona_by_id[agent_id]
     history = _agent_history(context.store, agent_id)
     experiences = _experience_sentences(context, observations, agent_id, history, window)
     results, result_sources = _result_sentences(context, observations, agent_id, history, window)
     conclusions, conclusion_sources = _conclusion_records(history, window)
     goals, goal_sources = _previous_goals(history, window)
     local = datetime.fromtimestamp(state.current_time, ZoneInfo(zone))
-    payload = {
-        "计划日期": plan_date(state.current_time, zone),
-        "生成时刻": f"{_when(window, state.current_time)}（{work_schedule.WEEKDAY_NAMES[local.weekday()]}）",
-        "回顾时段": f"{_when(window, window.start)} 至 {_when(window, window.end)}",
-        "人物": _persona(context, agent_id),
+    payload: dict[str, Any] = {
+        "人设层": compile_persona_role(persona),
+        "既往事实": list(persona.initial_state.prior_facts),
+    }
+    if persona.initial_state.current_goals is not None:
+        payload["当前阶段目标"] = persona.initial_state.current_goals
+    payload.update({
         "上班安排": _duty_arrangement(context, agent_id),
+        "计划日期": plan_date(state.current_time, zone),
+        "回顾时段": f"{_when(window, window.start)} 至 {_when(window, window.end)}",
+        "生成时刻": f"{_when(window, state.current_time)}（{work_schedule.WEEKDAY_NAMES[local.weekday()]}）",
         "动作结果": results,
         "收尾记录": conclusions,
         "个人事务": errands.plan_rows(agent, _product_names(context), zone),
         "在途订单": _open_order_rows(context, agent_id, window),
         "上一天的目标": goals,
-    }
+    })
     return PlanInputs(payload, experiences, (*result_sources, *conclusion_sources, *goal_sources))
 
 
@@ -101,45 +108,12 @@ def _when(window: DayWindow, epoch: int) -> str:
     return f"{local.month}月{local.day}日 {local:%H:%M}"
 
 
-def _persona(context: Any, agent_id: int) -> dict[str, Any]:
-    """@brief 人设表里的人物档案、日常习惯、常用媒介与背景原文。"""
-    config = context.persona_by_id[agent_id]
-    habits = [f"{item.trigger}：{item.response}（{_hours(item.time_window)}）" for item in config.habits]
-    media = list(config.tastes.media)
-    fields = {
-        "名字": config.name,
-        "背景": config.background_story,
-        "日常习惯": habits or None,
-        "常用媒介": media or None,
-        "健康习惯": config.health_habits,
-        "社交风格": config.social_style,
-        "午饭时段": _hours(config.lunch_window),
-        "下班时段": _hours(config.leave_work_window),
-        "到家时段": _hours(config.arrive_home_window),
-        "晚饭时段": _hours(config.dinner_window),
-        "就寝时段": _hours(config.bedtime_window),
-    }
-    return {key: value for key, value in fields.items() if value is not None}
-
-
-def _hours(window: tuple[float, float] | None) -> str | None:
-    """@brief 自午夜起的小时数窗口写成「HH:MM–HH:MM」（按钟面读，大于 24 的小时数对一天取模）；人设表的值不取整，
-    分钟的取整规则与人设层的时刻写法相同，两处显示同一分钟。"""
-    if window is None:
-        return None
-    parts = []
-    for value in window:
-        minutes = round(value * 60) % (24 * 60)
-        parts.append(f"{minutes // 60:02d}:{minutes % 60:02d}")
-    return "–".join(parts)
-
-
 def _duty_arrangement(context: Any, agent_id: int) -> dict[str, Any] | None:
     """@brief 计划日期当天的上班安排（与环境层 duty 同源，不含 status）；没有工作安排为 None。"""
     config = context.persona_by_id[agent_id]
     day = date.fromisoformat(plan_date(context.state.current_time, context.config.timezone))
     places = {key: item.display_name for key, item in context.catalog.locations.items()}
-    return work_schedule.day_arrangement(config.work_schedule, day, places)
+    return work_schedule.day_arrangement(config.sociology.work_schedule, day, places)
 
 
 def _experience_sentences(

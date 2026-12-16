@@ -6,7 +6,7 @@
 每次提交保留实际限幅差额。人物账户 `agent:{agent_id}` 不得为负，`external:scenario` 为允许有符号余额的外部对手方（多数字人世界共有 N+1 个账户，N 为已加载人物数）。
 购买、交通费和回调支出从人物账户转到外部账户，回调收入反向转账。
 资金事实只在事件信封的 `resource_changes` 中记录，两个账户的资金变化严格守恒。
-固定规则常数随 `exchange_engine/definitions/constants.py` 的 `RULES_VERSION` 绑定（当前版本号唯一维护在[资源引擎](03-resource-engine.md#resource-engine-环境目录文件)），由[资源引擎](03-resource-engine.md)在加载目录清单时核验。
+固定规则常数随 `exchange_engine/definitions/constants.py` 的 `RULES_VERSION` 绑定（当前版本号唯一维护在[资源引擎](03-resource-engine.md#resource-engine-环境目录文件)），由[资源引擎](03-resource-engine.md)在加载目录清单时核验；按需内容过滤与重抽的三个引擎固定常数同样归属 `exchange_engine/definitions/constants.py` 并随 `RULES_VERSION` 冻结：`CONTENT_FILTER_BATCH_SIZE = 12`（每批粗召回上限）、`CONTENT_FILTER_MAX_REROLLS = 3`（整批淘汰时的最大重抽批数，含首批判共至多四批互不相交候选）与 `CONTENT_FILTER_QUEUE_MAX_ITEMS = 5`（休闲浏览顺播短队列上限）。
 
 ```mermaid
 flowchart LR
@@ -28,7 +28,7 @@ flowchart LR
 能量池上限为 2400 千卡，低于 800 千卡饥饿，低于 400 千卡进入更强饥饿档；能量上限和饥饿阈值不随体重变。
 代谢当量是活动强度相对静坐的倍数，1 个代谢当量等于每公斤体重每小时 1 千卡。
 每小时基础代谢等于 `mass_kg` 千卡，每小时额外消耗为 `max(MET - 1, 0) × mass_kg` 千卡；
-`mass_kg` 是对应人物声明文件（`personas/*.toml`）的 `body.mass_kg`。一个共同区间取 `hours = seconds / 3600`，两项各乘一次 `hours`，
+`mass_kg` 是对应人物声明文件（`personas/*.toml`）的 `[physiology].mass_kg`。一个共同区间取 `hours = seconds / 3600`，两项各乘一次 `hours`，
 能量减少两项之和与区间开始时能量的较小值，不低于 0；结算证据里的基础代谢和额外消耗不因能量见底而缩小；结算证据的「结算前」「结算后」怎样记见[记录引擎](05-recording-engine.md)「事件与来源」。
 实际区间只扣一次基础代谢；并行活动使用最高代谢当量，暂停活动不进入区间集合，没有活动时代谢当量取 1.0。
 睡眠的代谢当量 0.95 小于 1，额外消耗为 0，不折减基础代谢：睡一小时和空闲一小时消耗相同。
@@ -47,17 +47,16 @@ flowchart LR
 双过程睡眠模型按实际清醒与睡眠区间更新睡眠压力和睡眠不足，不把活动名推测成睡眠效果。
 睡眠不足就是欠的觉：清醒每小时增加 `sleep_need_hours ÷ (24 − sleep_need_hours)` 小时，睡每小时补 1 小时，限在 0 到 24 小时。
 两条都按实际经过的时长结算，睡过头多睡的那段同样补觉；`sleep_need_hours` 不决定一觉睡多久。
-身体的睡眠需要与睡眠中点读对应人物声明的 `sleep_need_hours` 与 `chronotype_midsleep`，两项必填，没有缺省值。
-饥饿体感在饭点多 0.15：钟面时刻落在对应人物声明的 `lunch_window` 或 `dinner_window` 里、并且能量低于饥饿体感的锚定热量 1200 千卡时加一次，两个时段重叠时也只加一次。
+身体的睡眠需要与睡眠中点读对应人物声明 `[physiology]` 的 `sleep_need_hours` 与 `chronotype_midsleep`，两项必填，没有缺省值。
+饥饿体感在饭点多 0.15：钟面时刻落在对应人物 `[physiology]` 声明的 `lunch_window` 或 `dinner_window` 里、并且能量低于饥饿体感的锚定热量 1200 千卡时加一次，两个时段重叠时也只加一次。
 能量不低于 1200 千卡时饥饿体感为 0，饭点里也是「不饿」；饭点时段的起止仍是结算边界，这样的人跨过起止时饥饿分级不变，不因此得到决策机会。
-时段按钟面读：起点与终点各对 24 取模后比较，取模后起点不小于终点的时段跨过午夜，跨度达到 24 小时的时段全天命中。
-这个判断对任何「两个有限数、起点小于终点」的时段都有定义，所以饭点时段没有 0 到 24 的范围检查，也不要求午饭与晚饭互不重叠。
+两个饭点时段采用 `PersonaConfig` v6 的 `ClockWindow`（两项规范 `"HH:MM"` 钟面时刻，严格满足 `00:00 <= start < end <= 24:00`），经 `foundation/time/calendar.py` 的 `clock_window_hours` 换算为小时区间供身体计算；不要求午饭与晚饭时段互不重叠。
 食品利用率按睡眠不足的既有曲线插值，输入 0、8、16、24 小时分别为
 0.90、0.90、0.85、0.80；能量只有两个进账来源：真实食品收货，和地点内容做完时的完成效果 `food`（见「收货与费用」）；上限仍为 2400 千卡。
 
 ## 放松与社交需要
 
-两项需要均限幅至 `[0, 1]`。清醒时放松需要每小时自然增加 0.08，社交需要每小时自然增长取对应人物声明的 `social_need_growth_per_hour`；
+两项需要均限幅至 `[0, 1]`。清醒时放松需要每小时自然增加 0.08，社交需要每小时自然增长取对应人物声明 `[psychology.drives]` 的 `social_need_growth_per_hour`；
 共同区间只增加一次自然增长。睡眠冻结两项需要，暂停、购买、搜索（`ActivityKind.SEARCH`）与个人助手（`ActivityKind.ASSISTANT`）没有内容缓解效果。
 
 内容的 `relaxation_relief` 和 `social_relief` 独立使用 none、low、medium、high 档，
@@ -129,7 +128,7 @@ $$T_c(t) = \frac{T_0 + T_1}{2} - \frac{T_1 - T_0}{2}\cos\!\left(\pi \cdot \frac{
 
 ## 吃腻与吃顺口
 
-吃腻了、吃顺口了和饿、困一样是身体感觉，由引擎按人物声明 `tastes` 的重样厌倦度 `repeat_fatigue` 与熟店依恋度 `familiar_attachment`（见[配置](08-configuration.md#configuration-人物声明)「人物声明」）算出；对这一份、这家店好不好的评价，以及吃不吃、换不换，仍由人物决定。引擎不拒绝任何一次下单，不因为腻少给热量，也不替人物写看法。
+吃腻了、吃顺口了和饿、困一样是身体感觉，由引擎按人物声明 `[psychology.drives]` 的重样厌倦度 `repeat_fatigue` 与熟店依恋度 `familiar_attachment`（见[配置](08-configuration.md#configuration-人物声明)「人物声明」）算出；对这一份、这家店好不好的评价，以及吃不吃、换不换，仍由人物决定。引擎不拒绝任何一次下单，不因为腻少给热量，也不替人物写看法。
 
 ```mermaid
 flowchart LR

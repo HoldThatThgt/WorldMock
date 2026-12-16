@@ -13,7 +13,7 @@ from worldmock.simulation_engine.commerce.purchase.purchase_phases import ORDERI
 
 def at_store(persona, config):
     """人物从四季便利开始：纸巾当场买，牛肉面走外卖，平台笔记本走快递。"""
-    persona["initial_location"] = "四季便利"
+    persona["initial_state"]["location"] = "四季便利"
 
 
 @pytest.mark.parametrize("kind", ["resume", "replay"])

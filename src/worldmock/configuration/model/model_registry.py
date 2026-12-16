@@ -24,7 +24,7 @@ from worldmock.foundation.errors import IntegrityError
 
 _LOGGER = logging.getLogger(__name__)
 
-ModelStage = Literal["action", "search", "plan_day", "digest"]
+ModelStage = Literal["action", "search", "plan_day", "digest", "content_filter"]
 _PoolKey = tuple[str, str, int, int]
 
 

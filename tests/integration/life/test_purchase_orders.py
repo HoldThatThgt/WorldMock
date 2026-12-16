@@ -28,7 +28,7 @@ FIRST_DAY = "2026-01-05"
 
 
 def at_store(persona, config):
-    persona["initial_location"] = "四季便利"
+    persona["initial_state"]["location"] = "四季便利"
 
 
 def business_events(engine, kind):
@@ -314,7 +314,7 @@ def test_balance_short_at_the_start_buys_none_of_the_orders(engine_factory):
     """开始时余额够付其中两张订单、不够整次：整组拒绝，不留记录和活动。"""
     def mutate(persona, config):
         at_store(persona, config)
-        persona["initial_balance_fen"] = 5000
+        persona["initial_state"]["balance_fen"] = 5000
 
     engine = engine_factory(mutate=mutate)
     before = engine.context.state

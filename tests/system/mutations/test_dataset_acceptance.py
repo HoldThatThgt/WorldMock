@@ -34,5 +34,6 @@ def test_current_source_mutation_is_killed(mutation, dataset_mutation_baseline, 
         or "ValueError" in output
         or "ValidationError" in output
         or "StopIteration" in output
+        or "ProtocolError" in output
         or re.search(r"^E\s+assert\b", output, re.M)
     )

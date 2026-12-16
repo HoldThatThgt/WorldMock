@@ -43,6 +43,7 @@ def _profile_identity(profile, metadata) -> StageProfileIdentity:
         max_react_turns=profile.max_react_turns,
         reflection_validation_max_retries=profile.reflection_validation_max_retries,
         day_plan_validation_max_retries=profile.day_plan_validation_max_retries,
+        content_filter_validation_max_retries=profile.content_filter_validation_max_retries,
         model_metadata=metadata,
         effective_max_tokens=effective_max_tokens(profile.max_output_tokens, metadata),
     )
@@ -57,14 +58,14 @@ def _model_identity_from_fixture() -> ModelIdentity:
     return ModelIdentity(
         profiles=profiles,
         routing=loaded.config.model_routing.model_dump(mode="json"),
-        prompt_sha256s={"action": _SHA_A, "search": _SHA_B},
-        tool_schema_sha256s={"action": _SHA_B, "search": _SHA_C},
+        prompt_sha256s={"action": _SHA_A, "search": _SHA_B, "content_filter": _SHA_C},
+        tool_schema_sha256s={"action": _SHA_B, "search": _SHA_C, "content_filter": _SHA_A},
     )
 
 
 def test_run_manifest_schema_version_and_stage_profile_excludes_credentials():
-    """运行清单结构版本为 10，StageProfileIdentity 冻结端点、压缩阈值、缓存键开关与有效输出上限（不超过服务端上下文容量）且不含凭据字段。"""
-    assert RUN_MANIFEST_SCHEMA_VERSION == 10
+    """运行清单结构版本为 11，StageProfileIdentity 冻结端点、压缩阈值、缓存键开关与有效输出上限（不超过服务端上下文容量）且不含凭据字段。"""
+    assert RUN_MANIFEST_SCHEMA_VERSION == 11
     loaded = load_environment(SOURCE, metadata_loader=fixture_metadata)
     reasoner = loaded.config.models["reasoner"]
     reasoner_meta = loaded.model_metadata["reasoner"]
@@ -138,9 +139,9 @@ def test_model_identity_requires_exact_routed_profiles_and_stage_digests():
         )
 
     for bad_digests in (
-        {"action": _SHA_A},
-        {"action": _SHA_A, "search": "not-sha256"},
-        {"action": _SHA_A, "search": _SHA_B, "assistant": _SHA_C},
+        {"action": _SHA_A, "search": _SHA_B},
+        {"action": _SHA_A, "search": "not-sha256", "content_filter": _SHA_C},
+        {"action": _SHA_A, "search": _SHA_B, "content_filter": _SHA_C, "assistant": _SHA_C},
     ):
         with pytest.raises(ValidationError, match="prompt_sha256s"):
             ModelIdentity(
@@ -152,8 +153,8 @@ def test_model_identity_requires_exact_routed_profiles_and_stage_digests():
 
     loaded = load_environment(SOURCE, metadata_loader=fixture_metadata)
     base_built = build_model_identity(loaded.config, loaded.model_metadata)
-    assert set(base_built.prompt_sha256s) == {"action", "search"}
-    assert set(base_built.tool_schema_sha256s) == {"action", "search"}
+    assert set(base_built.prompt_sha256s) == {"action", "search", "content_filter"}
+    assert set(base_built.tool_schema_sha256s) == {"action", "search", "content_filter"}
 
     with_assistant_cfg = loaded.config.model_copy(
         update={
@@ -163,8 +164,8 @@ def test_model_identity_requires_exact_routed_profiles_and_stage_digests():
         }
     )
     asst_built = build_model_identity(with_assistant_cfg, loaded.model_metadata)
-    assert set(asst_built.prompt_sha256s) == {"action", "search", "assistant"}
-    assert set(asst_built.tool_schema_sha256s) == {"action", "search", "assistant"}
+    assert set(asst_built.prompt_sha256s) == {"action", "search", "assistant", "content_filter"}
+    assert set(asst_built.tool_schema_sha256s) == {"action", "search", "assistant", "content_filter"}
     assert asst_built.prompt_sha256s["action"] != base_built.prompt_sha256s["action"]
     assert asst_built.tool_schema_sha256s["action"] != base_built.tool_schema_sha256s["action"]
 
@@ -172,7 +173,7 @@ def test_model_identity_requires_exact_routed_profiles_and_stage_digests():
         ModelIdentity(
             profiles=asst_built.profiles,
             routing=asst_built.routing,
-            prompt_sha256s={"action": _SHA_A, "search": _SHA_B},
+            prompt_sha256s={"action": _SHA_A, "search": _SHA_B, "content_filter": _SHA_C},
             tool_schema_sha256s=asst_built.tool_schema_sha256s,
         )
 

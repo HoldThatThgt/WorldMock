@@ -42,7 +42,7 @@ PLAN_DAY_TOOL = "submit_day_plan"
 SELF_REPORT_NOTE = "你自己记下的，未经核验"
 #: 零点计划的中文模板（docs/design/06-agent.md「零点计划」）。
 PLAN_DAY_PROMPT = """
-根据一个人的真实档案与背景、当天工作安排、已核验经历、已结算动作结果、明确为主观的收尾记录、
+根据一个人的人设层、既往事实、可选的当前阶段目标、当天工作安排、已核验经历、已结算动作结果、明确为主观的收尾记录、
 未完成个人事务、本人在途订单以及上一天的目标，为他写今天的目标清单。
 只调用一次 submit_day_plan，提交完整的零至八条中文目标，按优先级排列，意图不重复。记录中没有的事情不要编造。
 goal 写今天特别要做的事情，不超过三百字；平常每天的作息习惯不重复列目标。
@@ -80,7 +80,7 @@ def agents_missing_plan(state: WorldState, timezone_name: str) -> list[int]:
 
 #: 零点计划载荷固定键序：静态不变键置前，动态变动键置后，确保稳定前缀。
 _PLAN_KEY_ORDER = (
-    "人物", "上班安排", "计划日期", "回顾时段", "生成时刻",
+    "人设层", "既往事实", "当前阶段目标", "上班安排", "计划日期", "回顾时段", "生成时刻",
     "动作结果", "收尾记录", "个人事务", "在途订单", "上一天的目标", "已核验经历",
 )
 
@@ -140,11 +140,14 @@ def parse_plan_day(raw: dict[str, Any], now: int, timezone_name: str) -> PlanDay
     try:
         request = PlanDayRequest.model_validate_json(arguments)
     except ValidationError as error:
-        raise PlanDayOutputError(_schema_feedback(error)) from error
+        feedback = _schema_feedback(error)
+        _LOGGER.error("Plan day arguments failed schema validation: %s", feedback)
+        raise PlanDayOutputError(feedback) from error
     try:
         generated_plan(request, now, timezone_name)
     except RemindTimeInvalid as error:
         clock = f"{datetime.fromtimestamp(now, ZoneInfo(timezone_name)):%H:%M}"
+        _LOGGER.error("Plan day remind_time is invalid relative to %s: %s", clock, error)
         raise PlanDayOutputError(
             f"every remind_time must be later than the generation time {clock} "
             "and earlier than the next midnight; use null when no reminder is needed") from error
@@ -171,10 +174,12 @@ def registration(state: WorldState, agent_id: int, request: PlanDayRequest,
     date = plan_date(now, timezone_name)
     agent = state.agents[agent_id]
     if date in agent.plan_submitted_dates:
+        _LOGGER.error("Day plan already generated for agent %d on %s", agent_id, date)
         raise ProtocolError("Day plan was already generated for this local day")
     try:
         plan = generated_plan(request, now, timezone_name)
     except ValueError as error:
+        _LOGGER.error("Generated day plan validation failed for agent %d: %s", agent_id, error)
         raise ProtocolError("Generated day plan is invalid") from error
     staged = state.model_copy(deep=True)
     staged.agents[agent_id] = agent.model_copy(

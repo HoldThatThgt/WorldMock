@@ -78,7 +78,10 @@ def runtime(inputs):
 
 
 def pending():
-    return SimpleNamespace(agent_id=1, action_id="buy", wakeup_id="wakeup", requested_event_id="request")
+    return SimpleNamespace(
+        agent_id=1, action_id="buy", wakeup_id="wakeup", requested_event_id="request",
+        request={}, sandbox_preview=False,
+    )
 
 
 def finish(state, activity):

@@ -76,8 +76,7 @@ def _late(persona, config) -> None:
 def _until_midnight(engine) -> None:
     """逐边界推进到下一个零点（零点节律待判），零点任务一个都不跑。"""
     while not engine.midnight_rhythm_pending:
-        state = engine.scheduling_state()
-        engine.advance(int(state.next_event_at.timestamp()) - engine.context.state.current_time, state.next_event_at)
+        advance_next(engine, settle_midnight=False)
 
 
 def _unsorted_life_day(engine_factory):

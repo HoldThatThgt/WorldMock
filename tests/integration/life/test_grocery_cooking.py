@@ -80,7 +80,7 @@ def body(energy=None, *more):
     """运行配置：给定初始能量，再叠加别的配置。"""
     def mutate(persona, config):
         if energy is not None:
-            persona["body"]["initial_energy_kcal"] = energy
+            persona["initial_state"]["energy_kcal"] = energy
         for item in more:
             item(persona, config)
     return mutate
@@ -222,7 +222,8 @@ def test_two_receipts_still_open_cooking_once(engine_factory, tmp_path):
 
 def test_a_refused_group_leaves_the_groceries_untouched(engine_factory, tmp_path):
     """同组的购买余额不足：整组被拒，「做饭」没有开始，状态仍是 1，没有 consume_on_start；之后单独点名照常开始。"""
-    poor = lambda persona, config: persona.update(initial_balance_fen=100)
+    def poor(persona, config):
+        persona["initial_state"]["balance_fen"] = 100
     engine = grocery_engine(engine_factory, tmp_path, poor, initial=1)
     _, results = act_group(engine, "group", do_at("家", "做饭"), purchase("扑克牌"))
     assert [(row.status, row.error_code) for row in results] == [("rejected", "INSUFFICIENT_FUNDS")] * 2
@@ -550,7 +551,7 @@ def _cooking_sentence(engine) -> str:
             continue
         boundary = engine.scheduling_state().next_event_at
         assert int(boundary.timestamp()) <= midnight
-        engine.advance(int(boundary.timestamp()) - engine.context.state.current_time, boundary)
+        advance_next(engine, settle_midnight=False)
     assert engine.midnight_rhythm_pending
     results = plan_inputs(engine.context, engine.observations, engine.midnight_rhythm_pending, 1).payload["动作结果"]
     (sentence,) = [line for line in results if line.startswith("进行做饭")]
@@ -630,8 +631,8 @@ def test_the_kit_sentence_is_the_same_after_reopening_the_store(engine_factory, 
 def tastes(repeat_fatigue="medium", familiar_attachment="medium"):
     """运行配置：人物声明的重样厌倦度与熟店依恋度（新用例没写档位时两档都取中档）。"""
     def mutate(persona, config):
-        persona["tastes"]["repeat_fatigue"] = repeat_fatigue
-        persona["tastes"]["familiar_attachment"] = familiar_attachment
+        persona["psychology"]["drives"]["repeat_fatigue"] = repeat_fatigue
+        persona["psychology"]["drives"]["familiar_attachment"] = familiar_attachment
     return mutate
 
 

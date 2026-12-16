@@ -29,6 +29,8 @@ class ScheduledOutcome:
     wake: str | None = None
     #: 本批实际收货与对应重置证据。
     receipts: tuple[EventDraft, ...] = ()
+    #: 到期内容推送关联的按需内容过滤模型证据草稿。
+    filter_drafts: tuple[EventDraft, ...] = ()
 
 
 def time_trigger_draft(state: WorldState, key: str, scheduled_id: str | None = None,
@@ -48,9 +50,9 @@ def apply_scheduled_effect(state: WorldState, event: ScheduledEvent, context) ->
     if event.kind == ScheduledKind.APP_PUSH:
         from worldmock.simulation_engine.scheduling.callbacks.app_push import issue_app_push
 
-        changed, data = issue_app_push(state, event, context.catalog)
+        changed, data, filter_drafts = issue_app_push(state, event, context)
         wake = "app_push" if "push_id" in data and not _asleep(state, event.agent_id) else None
-        return ScheduledOutcome(changed, data, wake)
+        return ScheduledOutcome(changed, data, wake, filter_drafts=filter_drafts)
     if event.kind == ScheduledKind.WEATHER:
         date = event.data["local_date"]
         city_id = event.data["city_id"]
@@ -81,6 +83,12 @@ def process_scheduled_events(state: WorldState, target: int, context) -> tuple[W
             continue
         outcome = apply_scheduled_effect(state, item, context)
         state = outcome.state
+        for draft in outcome.filter_drafts:
+            drafts.append(
+                draft.model_copy(update={"occurred_at": state.current_time})
+                if draft.occurred_at == 0
+                else draft
+            )
         if item.kind == ScheduledKind.DELIVERY_ARRIVAL and not outcome.data:
             continue
         source = _scheduled_draft(state, item, outcome)

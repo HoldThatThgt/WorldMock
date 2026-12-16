@@ -11,7 +11,7 @@ import pytest
 from tests.life.conftest import do_at, purchase, target_actions
 from tests.life.environment_inputs import meal_environment
 from tests.life.environment_runtime import act, events, finish_activity, reach, until_ended
-from worldmock.configuration.inputs.models import Tastes
+from worldmock.configuration.inputs.models import PsychologyDrivesConfig
 from worldmock.exchange_engine.definitions import constants
 from worldmock.simulation_engine.body.palate import PALATE_CAUSE, Portion, settle_portion
 from worldmock.simulation_engine.commerce.purchase.purchase_offers import quote_goods
@@ -25,7 +25,7 @@ QUOTED_WEATHER_SECONDS = 29
 
 def at_office(persona, config):
     """人物从公司开始，到一心面馆最近，同一篮牛肉面和薯片都在一心面馆成一组。"""
-    persona["initial_location"] = "公司"
+    persona["initial_state"]["location"] = "公司"
 
 
 def replace_constant(monkeypatch, name: str, value) -> None:
@@ -43,9 +43,9 @@ def replace_constant(monkeypatch, name: str, value) -> None:
 def at_store(energy_kcal: float | None = None):
     """人物从四季便利开始（到店当场买），必要时调低初始能量让食品不顶到能量上限。"""
     def mutate(persona, config):
-        persona["initial_location"] = "四季便利"
+        persona["initial_state"]["location"] = "四季便利"
         if energy_kcal is not None:
-            persona["body"]["initial_energy_kcal"] = energy_kcal
+            persona["initial_state"]["energy_kcal"] = energy_kcal
     return mutate
 
 
@@ -155,7 +155,7 @@ def test_food_receipt_applied_is_the_registered_flow_amount(engine_factory):
     """初始能量 987.65 的人物在家买一份食品外卖：收货的 applied 恰是 540.0，等于同一事件登记的分录数额之和，不是补能前后
     两个浮点数相减。两数相减偏不偏随送达时的能量而定，所以换几次决策身份各走一遍，其中至少一次两数相减不等于 540。"""
     def low_energy(persona, config):
-        persona["body"]["initial_energy_kcal"] = 987.65
+        persona["initial_state"]["energy_kcal"] = 987.65
 
     subtracted = []
     for label in ("noodles", "order", "pair"):
@@ -197,7 +197,7 @@ def test_location_meal_energy_follows_the_constant_table(engine_factory, monkeyp
     """把 GOODS_ENERGY_KCAL 的 meal 换成 650：在地点做完供一餐的「测试休息」，完成效果证据的 provided 是 650，实得是
     650 的九成。"""
     def hungry(persona, config):
-        persona["body"]["initial_energy_kcal"] = 1000.0
+        persona["initial_state"]["energy_kcal"] = 1000.0
 
     engine = engine_factory(meal_environment(tmp_path / "meal"), mutate=hungry)
     replace_constant(monkeypatch, "GOODS_ENERGY_KCAL", MappingProxyType({"snack": 250, "meal": 650}))
@@ -228,13 +228,14 @@ def test_taste_rules_read_the_constant_table(monkeypatch):
                      chronotype_midsleep=3.5, social_need=0.3, relaxation_need=0.5, social_need_growth_per_hour=0.05)
     agent = AgentState(agent_id=1, name="测试人物", location_id="store", balance_account_id="agent:1", body=body,
                        body_settled_at=0, next_decision_at=0)
-    tastes = Tastes(content_genres=(), food_preferences=(), media=(), repeat_fatigue="medium",
-                    familiar_attachment="none")
+    drives = PsychologyDrivesConfig(
+        social_need_growth_per_hour=0.05, repeat_fatigue="medium", familiar_attachment="none",
+    )
     portion, now = Portion(kind="goods", key="lemon-tea", store_id=None, quality=None), 1_767_268_800
-    fed, evidence, flows = settle_portion(agent, tastes, portion, now)
+    fed, evidence, flows = settle_portion(agent, drives, portion, now)
     assert (evidence, flows) == (None, [])
     assert fed.taste_table.goods["lemon-tea"].fatigue_stock == 2.0
-    _, evidence, flows = settle_portion(fed, tastes, portion, now)
+    _, evidence, flows = settle_portion(fed, drives, portion, now)
     assert (evidence["verdict"], evidence["provided"]) == ("fatigued", 0.07)
     assert [(flow["cause"], flow["direction"], flow["amount"]) for flow in flows] == [
         (PALATE_CAUSE, "source", pytest.approx(0.07, abs=1e-9))]

@@ -39,6 +39,7 @@ from worldmock.state.decisions.barrier import (
     SearchSessionOutcome,
     SearchTaskSpec,
 )
+from worldmock.state.decisions.content_filter import ContentFilterOutcome, ContentFilterTaskSpec
 from worldmock.state.decisions.results import ActionResult, CounterfactualIntervention, CounterfactualReceipt
 from worldmock.state.decisions.round import SchedulingState
 from worldmock.state.identity import ModelIdentity, RunIdentity
@@ -101,6 +102,18 @@ class LifeEngine:
         """@brief 按 agent_id 升序仲裁并发沙盒结果、回滚冲突者并单事务提交足迹。"""
         return self.barriers.commit_barrier(outcomes)
 
+    def prepare_interact_filters(self, outcomes: Sequence[SandboxOutcome]) -> tuple[ContentFilterTaskSpec, ...]:
+        """@brief 提取非钉住推送的内容 app 主动打开任务并构造确定性粗召回批次。"""
+        return self.barriers.prepare_interact_filters(outcomes)
+
+    def prepare_push_filters(self, target: datetime) -> tuple[ContentFilterTaskSpec, ...]:
+        """@brief 识别目标边界到期的 app_push 并按到达后预览状态构造粗召回过滤任务。"""
+        return self.clock.prepare_push_filters(target)
+
+    def stage_content_filters(self, outcomes: Sequence[ContentFilterOutcome]) -> None:
+        """@brief 校验并暂存本步按需内容过滤结果，供紧随其后的提交或时间推进消费。"""
+        self.barriers.stage_content_filters(outcomes)
+
     def due_searches(self) -> tuple[tuple[SearchTaskSpec, SearchCatalogView], ...]:
         """@brief 返回所有达到计划终点的搜索子任务及其只读目录视图。"""
         return self.barriers.due_searches()
@@ -117,8 +130,8 @@ class LifeEngine:
         """@brief 按双重 Fact Guard 复核个人助手解答、更新会话滑窗并释放副槽位。"""
         return self.barriers.complete_assistants(outcomes)
 
-    def record_failed_evidence(self, agent_id: int, wakeup_id: str, drafts: Sequence[EventDraft]) -> None:
-        """@brief 并发唤醒故障中止前补写未落盘的纯模型与唤醒证据。"""
+    def record_failed_evidence(self, agent_id: int, wakeup_id: str | None, drafts: Sequence[EventDraft]) -> None:
+        """@brief 并发唤醒或推送过滤故障中止前补写未落盘的纯模型与唤醒证据。"""
         self.barriers.record_failed_evidence(agent_id, wakeup_id, drafts)
 
     @property

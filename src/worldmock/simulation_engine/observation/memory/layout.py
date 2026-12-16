@@ -1,15 +1,17 @@
-"""@brief 记忆层的组装：四个键的形状与次序、字数测量以及「今天」条目的无截断递推追加。
+"""@brief 记忆层的组装：五个键的形状与次序、字数测量以及「今天」条目的无截断递推追加。
 
 规则见 docs/design/06-agent.md 与 docs/design/09-io-formats.md「提示层的机器形状」：
-记忆层是 {"layer":"记忆层","可查":…,"近三天":…,"今天":[…]}；「今天」按决策次序只追加，
+记忆层是 {"layer":"记忆层","可查":…,"既往事实":[…],"近三天":…,"今天":[…]}；「今天」按决策次序只追加，
 上下文预算由日内阈值 Compaction 与跨日重置共同控制，不再在记忆层执行硬回填或条数改写。
 """
 
 from __future__ import annotations
 
 import copy
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Any
 
 from worldmock.agents.prompt.narration import render_layer_json
 from worldmock.foundation.time.readable import local_date
@@ -49,10 +51,20 @@ def earliest_date(start_time: datetime, timezone: str) -> str:
     return local_date(int(start_time.timestamp()), timezone)
 
 
-def assemble_layer(earliest: str | None, recent: dict, today: list[dict]) -> dict:
-    """@brief 记忆层对象，键序即渲染顺序：layer、可查、近三天、今天；earliest 为 None 时「可查」是空对象。"""
-    return {"layer": "记忆层", "可查": {} if earliest is None else {"最早日期": earliest},
-            "近三天": recent, "今天": today}
+def assemble_layer(
+    earliest: str | None,
+    prior_facts: Sequence[str],
+    recent: Mapping[str, Any],
+    today: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """@brief 记忆层对象，键序即渲染顺序：layer、可查、既往事实、近三天、今天；earliest 为 None 时「可查」是空对象。"""
+    return {
+        "layer": "记忆层",
+        "可查": {} if earliest is None else {"最早日期": earliest},
+        "既往事实": list(prior_facts),
+        "近三天": recent,
+        "今天": list(today),
+    }
 
 
 def layer_chars(layer: dict) -> int:

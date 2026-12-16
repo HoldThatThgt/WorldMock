@@ -36,7 +36,7 @@ async def test_persona_layer_is_the_card_and_unchanged_by_conclusion_views(engin
     first = render_layer_json(user_layer(json.loads(first_req["messages"][1]["content"]), "人设层"))
     second_user = json.loads(second_req["messages"][1]["content"])
     second = render_layer_json(user_layer(second_user, "人设层"))
-    assert first == second == render_layer_json(persona_layer(profile()["persona_card_struct"], "林舟"))
+    assert first == second == render_layer_json(persona_layer(profile()["persona_role"]))
     assert "喜欢柔软的纸巾" not in second and "她总惦记我吃饭" not in second
 
 
@@ -51,4 +51,4 @@ async def test_progress_layer_must_be_the_last_user_layer(engine_factory, monkey
     with caplog.at_level(logging.ERROR), pytest.raises(RuntimeError,
                                                        match="^Progress layer must be the last user layer$"):
         await decide(engine, "reversed", [ToolResponse("start_main_activity", main_arguments("interact", "家", "测试休息"))])
-    assert "User layers end with 人设层 instead of 进度层" in caplog.text
+    assert "User layers end with 人设层 instead of progress layer" in caplog.text

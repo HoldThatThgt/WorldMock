@@ -36,7 +36,7 @@ def _entry(time, category, verified=(), notes=(), report=(), concluded=()) -> Pu
 
 def _chars(items, recent=None) -> int:
     """以这些项组装的记忆层字数。"""
-    return layer_chars(assemble_layer(EARLIEST, {} if recent is None else recent, list(items)))
+    return layer_chars(assemble_layer(EARLIEST, (), {} if recent is None else recent, list(items)))
 
 
 def _fold(*entries, recent=None) -> TodayFold:
@@ -56,17 +56,17 @@ def _sized(entries, total: int) -> list[PublishedEntry]:
 
 
 def test_memory_layer_has_layer_available_recent_today_in_this_order():
-    """记忆层四个键依次是 layer、可查、近三天、今天，值依次是记忆层、带最早日期的对象、空对象、空列表。"""
-    layer = assemble_layer("2026-10-08", {}, [])
-    assert list(layer) == ["layer", "可查", "近三天", "今天"]
-    assert list(layer.values()) == ["记忆层", {"最早日期": "2026-10-08"}, {}, []]
+    """记忆层五个键依次是 layer、可查、既往事实、近三天、今天，值依次对应构造入参。"""
+    layer = assemble_layer("2026-10-08", ("之前已发过实验室招募动态。",), {}, [])
+    assert list(layer) == ["layer", "可查", "既往事实", "近三天", "今天"]
+    assert list(layer.values()) == ["记忆层", {"最早日期": "2026-10-08"}, ["之前已发过实验室招募动态。"], {}, []]
 
 
 def test_an_absent_earliest_date_gives_an_empty_available_object():
     """只读问答尚无快照时没有最早日期：「可查」是空对象，渲染出的空记忆层逐字固定。"""
-    layer = assemble_layer(None, {}, [])
+    layer = assemble_layer(None, (), {}, [])
     assert layer["可查"] == {}
-    assert render_layer_json(layer) == '{"layer":"记忆层","可查":{},"近三天":{},"今天":[]}'
+    assert render_layer_json(layer) == '{"layer":"记忆层","可查":{},"既往事实":[],"近三天":{},"今天":[]}'
 
 
 @pytest.mark.parametrize("start,expected", [
@@ -80,9 +80,9 @@ def test_earliest_date_is_the_scenario_local_date_of_the_run_start(start, expect
 def test_layer_chars_is_the_length_of_the_rendered_layer_with_its_keys():
     """字数是整层紧凑 JSON 的 len，含键名与标点；它正是记忆层在 user 消息里占的那一段。"""
     recent = {"饮食": [{"日期": "2026-10-07", "星期": "星期三", "回顾": "中午吃了牛肉面。"}]}
-    layer = assemble_layer(EARLIEST, recent, [_entry("07:00", "生活", ["开始测试休息"]).item])
+    layer = assemble_layer(EARLIEST, (), recent, [_entry("07:00", "生活", ["开始测试休息"]).item])
     assert layer_chars(layer) == len(render_layer_json(layer))
-    persona = {"layer": "人设层", "identity": {"name": "林舟"}}
+    persona = {"layer": "人设层", "name": "林舟"}
     progress = {"layer": "进度层", "events": []}
     assert render_layer_json(layer) in user_message([persona, layer, progress])["content"]
 
@@ -95,7 +95,7 @@ def test_entries_are_appended_unchanged_without_retired_backstop():
     fold, previous = TodayFold(), None
     for entry in entries:
         fold_entry(fold, entry, EARLIEST, {})
-        rendered = render_layer_json(assemble_layer(EARLIEST, {}, fold_items(fold)))
+        rendered = render_layer_json(assemble_layer(EARLIEST, (), {}, fold_items(fold)))
         assert previous is None or rendered.startswith(previous[:-2])
         previous = rendered
     assert fold_items(fold) == [entry.item for entry in entries]

@@ -20,15 +20,12 @@ from worldmock.configuration.inputs.warnings import (
 EMPTY = SimpleNamespace(contents={})
 
 
-def _tastes(media: list[str]) -> dict:
-    """只换媒介的口味表：两个必填档位都写 none，它们不参与缺内容警告。"""
-    return {"content_genres": ["悬疑"], "food_preferences": [], "media": media,
-            "repeat_fatigue": "none", "familiar_attachment": "none"}
-
-
-def _habit(trigger: str, response: str) -> dict:
-    """一条习惯签名声明。"""
-    return {"trigger": trigger, "response": response, "time_window": [22.0, 24.0]}
+def _psychology(apps: list[str], coping: str = "拼高达模型") -> dict:
+    """只换 apps 与 coping 的心理区块：不通过内容题材触发缺内容警告。"""
+    return {
+        "adaptations": {"coping": coping},
+        "preferences": {"apps": apps},
+    }
 
 
 def test_the_warning_code_set_is_the_closed_two() -> None:
@@ -36,32 +33,34 @@ def test_the_warning_code_set_is_the_closed_two() -> None:
     assert INPUT_WARNING_CODES == ("CONTENT_EMPTY_WITH_MEDIA_TASTES", "LOCATION_NAME_SUSPICIOUS")
 
 
-def test_empty_content_warns_for_media_and_habits_only() -> None:
-    """没有 app 绑定内容时，人设表的媒介口味与带「看、刷、听」的习惯发警告，内容题材不参与。"""
-    persona = persona_with(agent_id=5, tastes=_tastes(["短视频", "钉钉"]), habits=[_habit("听完以后", "提醒自己早点睡")])
+def test_empty_content_warns_for_apps_and_coping_only() -> None:
+    """没有 app 绑定内容时，人设表的 apps 与带「看、刷、听」的 coping 发警告，内容题材不参与。"""
+    persona = persona_with(agent_id=5, psychology=_psychology(["哔哩哔哩", "钉钉"], "压力大时刷知乎长文"))
     warnings = content_empty_warnings(persona, EMPTY)
     assert [(item["code"], item["agent_id"]) for item in warnings] == [("CONTENT_EMPTY_WITH_MEDIA_TASTES", 5)]
-    assert warnings[0]["details"] == {"media": ["短视频", "钉钉"], "habits": ["提醒自己早点睡"]}
-    assert warnings[0]["message"] == ("No app has bound content, but the persona mentions media use: "
-                                      "media [短视频, 钉钉], habits [提醒自己早点睡].")
+    assert warnings[0]["details"] == {"apps": ["哔哩哔哩", "钉钉"], "coping": ["压力大时刷知乎长文"]}
+    assert warnings[0]["message"] == (
+        "No app has bound content, but the persona mentions media use: "
+        "apps [哔哩哔哩, 钉钉], coping [压力大时刷知乎长文]."
+    )
     bound = SimpleNamespace(contents={"content": SimpleNamespace(app_ids=("douyin",))})
     assert content_empty_warnings(persona, bound) == []
-    quiet = persona_with(tastes=_tastes(["钉钉"]), habits=[])
-    assert content_empty_warnings(quiet, EMPTY)[0]["details"] == {"media": ["钉钉"], "habits": []}
-    assert "habits [none]" in content_empty_warnings(quiet, EMPTY)[0]["message"]
+    quiet = persona_with(psychology=_psychology(["钉钉"], "安静发呆"))
+    assert content_empty_warnings(quiet, EMPTY)[0]["details"] == {"apps": ["钉钉"], "coping": []}
+    assert "coping [none]" in content_empty_warnings(quiet, EMPTY)[0]["message"]
 
 
-@pytest.mark.parametrize("medium", ["音乐", "播客", "游戏", "任意媒体偏好"])
-def test_every_declared_media_preference_warns_when_no_content_is_bound(medium) -> None:
-    """口味里写的媒介本身就是媒体偏好，不由标签或动词词表筛掉。"""
-    warnings = content_empty_warnings(persona_with(tastes=_tastes([medium]), habits=[]), EMPTY)
+@pytest.mark.parametrize("app_name", ["QQ音乐", "小宇宙", "Steam", "任意应用偏好"])
+def test_every_declared_app_preference_warns_when_no_content_is_bound(app_name) -> None:
+    """偏好里写的 apps 本身就是媒体应用偏好，不由标签或动词词表筛掉。"""
+    warnings = content_empty_warnings(persona_with(psychology=_psychology([app_name], "拼高达模型")), EMPTY)
     assert [item["code"] for item in warnings] == ["CONTENT_EMPTY_WITH_MEDIA_TASTES"]
-    assert warnings[0]["details"] == {"media": [medium], "habits": []}
+    assert warnings[0]["details"] == {"apps": [app_name], "coping": []}
 
 
 def test_content_empty_warning_does_not_infer_media_from_other_prose() -> None:
-    """没有媒介口味、习惯里也没有媒体动词时，内容题材与日常习惯不触发缺内容警告。"""
-    persona = persona_with(tastes=_tastes([]), habits=[_habit("睡前", "安静休息")])
+    """没有 apps 且 coping 不含媒体动词时，preferences.content 与其他字段不触发缺内容警告。"""
+    persona = persona_with(psychology=_psychology([], "散步或拼高达模型"))
     assert content_empty_warnings(persona, EMPTY) == []
 
 

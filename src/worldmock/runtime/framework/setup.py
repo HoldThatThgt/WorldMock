@@ -37,6 +37,7 @@ def stage_profile_identity(profile: ModelProfileConfig, metadata: ModelMetadata)
         transport_max_retries=profile.transport_max_retries, max_react_turns=profile.max_react_turns,
         reflection_validation_max_retries=profile.reflection_validation_max_retries,
         day_plan_validation_max_retries=profile.day_plan_validation_max_retries,
+        content_filter_validation_max_retries=profile.content_filter_validation_max_retries,
         compact_trigger_tokens=profile.compact_trigger_tokens, prompt_cache_key=profile.prompt_cache_key,
         model_metadata=metadata, effective_max_tokens=effective,
     )
@@ -48,6 +49,10 @@ def model_identity(config: RunConfig, metadata: Mapping[str, ModelMetadata]) -> 
         assistant_prompt_sha256,
         assistant_tool_schema_sha256,
     )
+    from worldmock.agents.content_filter.filter_prompt import (
+        content_filter_prompt_sha256,
+        content_filter_tool_schema_sha256,
+    )
     from worldmock.agents.life_agent import life_tool_schema_sha256
     from worldmock.agents.prompt.life_prompt import life_prompt_sha256
     from worldmock.agents.search.search_prompt import search_prompt_sha256, search_tool_schema_sha256
@@ -57,8 +62,16 @@ def model_identity(config: RunConfig, metadata: Mapping[str, ModelMetadata]) -> 
         profile_id: stage_profile_identity(config.models[profile_id], metadata[profile_id])
         for profile_id in referenced_profile_ids(config.model_routing)
     }
-    prompts = {"action": life_prompt_sha256(has_assistant), "search": search_prompt_sha256()}
-    tools = {"action": life_tool_schema_sha256(has_assistant), "search": search_tool_schema_sha256()}
+    prompts = {
+        "action": life_prompt_sha256(has_assistant),
+        "search": search_prompt_sha256(),
+        "content_filter": content_filter_prompt_sha256(),
+    }
+    tools = {
+        "action": life_tool_schema_sha256(has_assistant),
+        "search": search_tool_schema_sha256(),
+        "content_filter": content_filter_tool_schema_sha256(),
+    }
     if has_assistant:
         prompts["assistant"] = assistant_prompt_sha256()
         tools["assistant"] = assistant_tool_schema_sha256()
@@ -121,22 +134,25 @@ def _git_output(root: Path, *arguments: str) -> bytes | None:
     try:
         result = subprocess.run(command, capture_output=True, check=False,
                                 env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
-    except OSError:
+    except OSError as error:
+        logger.error("Git command %s failed in %s: %s", arguments, root, error)
         return None
     return result.stdout if result.returncode == 0 else None
 
 
 def creation_inputs(inputs: EnvironmentInputs) -> tuple[tuple[dict[str, Any], ...], list[dict[str, Any]]]:
-    """@brief 由多人物人设表直接构造全部人物卡片，生成真实目录输入警告；不调用模型。"""
-    from worldmock.configuration.persona.persona_card import persona_card, persona_card_struct
-    from worldmock.configuration.persona.persona_text import render_card
+    """@brief 由多人物人设表确定性编译统一静态角色，生成真实目录输入警告；不调用模型。"""
+    from worldmock.configuration.persona.role import compile_persona_role, format_role_markdown
 
     specs = []
     for persona in inputs.personas:
-        card = persona_card(persona)
+        role = compile_persona_role(persona)
         profile = persona.model_dump(mode="json")
-        profile.update({"id": persona.agent_id, "persona_card": render_card(card),
-                        "persona_card_struct": persona_card_struct(card)})
+        profile.update({
+            "id": persona.agent_id,
+            "persona_role": role,
+            "role_markdown": "\n".join(format_role_markdown(role)),
+        })
         specs.append({"id": persona.agent_id, "profile": profile})
     return tuple(specs), input_warnings(inputs)
 

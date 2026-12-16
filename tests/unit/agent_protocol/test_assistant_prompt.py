@@ -6,6 +6,7 @@ import json
 
 import pytest
 
+from tests.profile.conftest import make_role
 from worldmock.agents.assistant import assistant_prompt
 from worldmock.agents.assistant.assistant_prompt import (
     ASSISTANT_SYSTEM_PROMPT,
@@ -70,7 +71,7 @@ def _task(*, in_transit: bool = False, new_chat: bool = False) -> AssistantTaskS
                 "referenced_places": [],
             },
         ),
-        persona_summary="林舟，产品设计师，工作日九点到公司。",
+        persona_role=make_role(),
         environment_snapshot={
             "observed_at": "2026-01-05T08:20:00+08:00",
             "local_date": "2026-01-05",
@@ -108,6 +109,7 @@ def test_assistant_system_and_user_messages_enforce_lightweight_snapshot_and_bla
         "app_name", "thread_turn", "new_chat", "turn_budget", "prior_turns",
         "persona", "environment", "todo", "open_apps", "category_overview", "prompt",
     }
+    assert decoded["persona"] == make_role()
     assert decoded["environment"]["position"] == {"mode": "stay", "place": "家"}
     assert len(decoded["prior_turns"]) == 1 and decoded["prior_turns"][0]["referenced_goods"] == ["饭团"]
     for internal_key in (
@@ -171,8 +173,8 @@ def test_life_prompt_and_layer_schemas_support_dynamic_assistant_surface() -> No
     assert life_prompt_sha256(False) != life_prompt_sha256(True)
     assert life_tool_schema_sha256(False) != life_tool_schema_sha256(True)
 
-    agent_off = LifeAgent(PersonInputs(1, "林舟", "卡片", {}, has_assistant=False))
-    agent_on = LifeAgent(PersonInputs(1, "林舟", "卡片", {}, has_assistant=True))
+    agent_off = LifeAgent(PersonInputs(1, "林舟", make_role(), "身份", has_assistant=False))
+    agent_on = LifeAgent(PersonInputs(1, "林舟", make_role(), "身份", has_assistant=True))
     names_off = [item["function"]["name"] for item in agent_off.turn_tools(16, False)]
     names_on = [item["function"]["name"] for item in agent_on.turn_tools(16, False)]
     assert len(names_off) == 11 and ASSISTANT_TOOL not in names_off

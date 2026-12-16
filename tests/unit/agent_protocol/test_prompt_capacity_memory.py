@@ -5,6 +5,7 @@ import json
 
 import pytest
 
+from tests.profile.conftest import make_role
 from worldmock.agents.prompt import prompt_capacity
 from worldmock.agents.prompt.life_prompt import system_message, user_message
 from worldmock.agents.prompt.narration import render_layer_json
@@ -28,8 +29,8 @@ def _layers() -> list[dict]:
              for index in range(10)]
     records = [{"occurred_at": f"2026-01-05T09:0{index}:00+08:00", "type": "tool_call", "tool": "report_status",
                 "arguments": {"items": [{"activity_name": "测试休息", "summary": "长" * 300}]}} for index in range(4)]
-    built = {"人设层": {"layer": "人设层", "identity": {"name": "林舟"}},
-             "记忆层": assemble_layer("2026-01-05", {}, today),
+    built = {"人设层": make_role(),
+             "记忆层": assemble_layer("2026-01-05", (), {}, today),
              "待办层": {"layer": "待办层", "paused_activities": [], "errands": [], "day_plan": None},
              "工具层": {
                  "layer": "工具层",

@@ -52,13 +52,14 @@ def test_activity_day_names_units_buys_portions_and_sleeps_at_the_office(monkeyp
     starts = _requests(case)
     assert starts[:7] == [
         ("start_main_activity", {"action": "interact", "target": "家", "detail": "测试休息"}),
-        ("start_side_activity", {"action": "purchase", "target": ["牛肉面", "薯片", "薯片"], "prefer": "饿了么"}),
+        ("start_side_activity", {"action": "purchase", "target": ["牛肉面", "薯片", "薯片"],
+                                 "detail": None, "prefer": "饿了么"}),
         ("search_world", {"query": "柠檬茶", "prefer": None}),
         ("start_main_activity", {"action": "travel", "target": "公司", "detail": "驾车"}),
-        ("start_side_activity", {"action": "interact", "target": ["哔哩哔哩"], "prefer": None}),
+        ("start_side_activity", {"action": "interact", "target": ["哔哩哔哩"], "detail": None, "prefer": None}),
         ("start_main_activity", {"action": "interact", "target": "公司", "detail": "季度销售数据整理"}),
         ("start_main_activity", {"action": "sleep", "target": "60", "detail": None})]
-    assert all(set(request) == {"action", "target", "prefer"}
+    assert all(set(request) == {"action", "target", "detail", "prefer"}
                for tool, request in starts if tool == "start_side_activity")
     later = starts[7:]
     assert later[0] == ("start_main_activity", {"action": "travel", "target": "家", "detail": "步行"})
@@ -160,7 +161,7 @@ def test_callback_day_drives_to_the_store_and_restores_the_state(monkeypatch, tm
     starts = _requests(case)
     assert starts[:2] == [
         ("start_main_activity", {"action": "travel", "target": "四季便利", "detail": "驾车"}),
-        ("start_side_activity", {"action": "purchase", "target": ["纸巾", "饭团"], "prefer": None})]
+        ("start_side_activity", {"action": "purchase", "target": ["纸巾", "饭团"], "detail": None, "prefer": None})]
     bought = [row for row in artifact_rows(case / "export", "purchases")
               if row["fact_kind"] == "purchase" and row["action_id"] == action_identity("reset-purchase")]
     assert {(row["goods_id"], row["app_id"], row["store_id"]) for row in bought} == {

@@ -8,6 +8,7 @@ from tests.life.conftest import (
     main_arguments,
     side_arguments,
     stage_day_plan,
+    stage_default_content_filters,
     stub_day_session,
     tool_targets,
     wakeup_for,
@@ -74,7 +75,7 @@ def test_retired_items_shape_is_refused_by_both_start_tools(tool):
     retired = {"items": [{"action": "interact", "target": "抖音"}]}
     error = validate_single_tool_call(LoopToolCall(tool, retired, "call-0"), REQUEST_MODELS)
     assert error.report.error_code == "ARGUMENTS_INVALID"
-    required = ["action", "target", "detail"] if tool == MAIN_TOOL else ["action", "target", "prefer"]
+    required = ["action", "target", "detail"] if tool == MAIN_TOOL else ["action", "target", "detail", "prefer"]
     assert [item.path[4:] for item in error.report.items] == [*((field,) for field in required), ("items",)]
 
 
@@ -88,6 +89,7 @@ def test_valid_readable_target_dispatches_exact_current_typed_request(engine_fac
         result = sandbox.dispatch_world_tool(tool, payload, f"{wakeup.wakeup_id}:action:{index:04d}")
         assert result.accepted and result.terminal_exit
     outcome = sandbox.finish_wakeup(None, stub_day_session(wakeup))
+    stage_default_content_filters(engine, engine.prepare_interact_filters([outcome]))
     engine.commit_barrier([outcome])
     records = engine.context.store.read_agent_events("action_requested", 1)
     assert [(record.data["tool_name"], record.data["request"]) for record in records] == [
@@ -107,9 +109,9 @@ def test_tool_schema_has_current_shape_and_no_per_round_names(engine_factory):
             and SEARCH_TOOL in functions)
     main, side, search = (functions[tool]["parameters"]["properties"] for tool in (MAIN_TOOL, SIDE_TOOL, SEARCH_TOOL))
     assert list(main) == list(StartMainActivityRequest.model_fields) == ["action", "target", "detail"]
-    assert list(side) == list(StartSideActivityRequest.model_fields) == ["action", "target", "prefer"]
+    assert list(side) == list(StartSideActivityRequest.model_fields) == ["action", "target", "detail", "prefer"]
     assert list(search) == list(SearchWorldRequest.model_fields) == ["query", "prefer"]
-    assert functions[SIDE_TOOL]["parameters"]["required"] == ["action", "target", "prefer"]
+    assert functions[SIDE_TOOL]["parameters"]["required"] == ["action", "target", "detail", "prefer"]
     assert main["action"]["enum"] == ["travel", "interact", "sleep"]
     assert side["action"]["enum"] == ["purchase", "interact"]
     assert all("enum" not in json.dumps(fields[key]) for fields in (main, side, search)

@@ -159,7 +159,7 @@ def test_wording_adapter_events_cases_via_indexer(tmp_path):
     export_dir.mkdir()
     assets = _freeze_catalog_assets(export_dir, CASES["catalog"])
     run_manifest = {
-        "schema_version": 10,
+        "schema_version": 11,
         "run_id": "events-wording",
         "source_group_id": "events-wording",
         "agent_ids": [1],
@@ -205,7 +205,7 @@ def test_wording_adapter_events_cases_via_indexer(tmp_path):
         encoding="utf-8",
     )
     export_manifest = {
-        "schema_version": 12,
+        "schema_version": 13,
         "run_id": "events-wording",
         "source_group_id": "events-wording",
         "window": run_manifest["window"],

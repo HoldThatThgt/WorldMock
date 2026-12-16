@@ -68,7 +68,7 @@ def world(activities=(), **changes):
 
 
 _MAIN_SLEEP = {"action": "sleep", "target": "450", "detail": None}
-_SIDE_PURCHASE = {"action": "purchase", "target": ["Food"], "prefer": None}
+_SIDE_PURCHASE = {"action": "purchase", "target": ["Food"], "detail": None, "prefer": None}
 _START_MODELS = ((StartMainActivityRequest, _MAIN_SLEEP), (StartSideActivityRequest, _SIDE_PURCHASE))
 
 
@@ -108,7 +108,7 @@ def test_unknown_or_wrong_case_action_is_refused_by_the_request_model(action):
 def test_repeated_purchase_name_is_two_portions_not_a_rejection():
     """同一个名称（含归一后相同的写法）写两次不再被拒：每个元素是一份，所写原样保留。"""
     request = StartSideActivityRequest.model_validate(
-        {"action": "purchase", "target": ["Food", "Ｆｏｏｄ", "Food"], "prefer": None})
+        {"action": "purchase", "target": ["Food", "Ｆｏｏｄ", "Food"], "detail": None, "prefer": None})
     assert request.target == ["Food", "Ｆｏｏｄ", "Food"]
 
 
@@ -269,15 +269,16 @@ def test_model_identity_accepts_configured_endpoint_and_budgets():
         metadata_url="https://model.example/models", context_window=262144, thinking=True,
         max_output_tokens=4096, max_retries=2, transport_max_retries=3, max_react_turns=8,
         reflection_validation_max_retries=2, day_plan_validation_max_retries=2,
+        content_filter_validation_max_retries=2,
         compact_trigger_tokens=80000, prompt_cache_key=False,
         model_metadata=meta, effective_max_tokens=4096,
     )
     identity = ModelIdentity(
         profiles={"default": profile},
         routing={"action": "default", "search": "default", "plan_day": "default",
-                 "digest": "default", "agent_overrides": {}},
-        prompt_sha256s={"action": "a" * 64, "search": "b" * 64},
-        tool_schema_sha256s={"action": "c" * 64, "search": "d" * 64},
+                 "digest": "default", "content_filter": "default", "agent_overrides": {}},
+        prompt_sha256s={"action": "a" * 64, "search": "b" * 64, "content_filter": "e" * 64},
+        tool_schema_sha256s={"action": "c" * 64, "search": "d" * 64, "content_filter": "f" * 64},
     )
     assert identity.profiles["default"].requested_model == "dataset-model"
     with pytest.raises(ValidationError):

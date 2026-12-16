@@ -135,7 +135,7 @@ def test_search_world_with_order_app_prefer_scopes_to_app(engine_factory):
     activity = engine.context.state.activities[started.activity_id]
     assert activity.data["app_id"] == "meituan" and activity.data["scoped"] is True
     bypass = engine_factory()
-    _, refused = act(bypass, "bad-q", StartSideActivityRequest.model_construct(action="query", target=["美团"], prefer=None))
+    _, refused = act(bypass, "bad-q", StartSideActivityRequest.model_construct(action="query", target=["美团"], detail=None, prefer=None))
     assert (refused.status, refused.error_code) == ("rejected", "ACTION_REQUEST_INVALID")
 
 

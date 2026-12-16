@@ -20,6 +20,8 @@ MEMORY_DIGEST_PURPOSE = "memory_digest"
 SEARCH_SESSION_PURPOSE = "search_session"
 #: 个人助手子会话请求与响应的用途标记。
 ASSISTANT_SESSION_PURPOSE = "assistant_session"
+#: 按需内容过滤与重抽请求与响应的用途标记。
+CONTENT_FILTER_PURPOSE = "content_filter"
 
 #: 行动请求才开放的世界请求工具（start_main_activity）。
 _ACTION_TOOL = START_TOOLS[0]

@@ -197,7 +197,7 @@ def test_shipping_and_delivery_notices_are_written_while_the_person_sleeps_witho
 
 
 def at_store(persona, config):
-    persona["initial_location"] = "四季便利"
+    persona["initial_state"]["location"] = "四季便利"
     config["stop_time"] = config["start_time"] + timedelta(hours=1)
 
 

@@ -13,6 +13,7 @@ import logging
 import pytest
 
 from tests.life.conftest import fixture_goods, memory_digest_response
+from tests.profile.conftest import make_role
 from worldmock.configuration.inputs.models import ModelMetadata
 from worldmock.configuration.model.model_client import REQUEST_KEYS
 from worldmock.simulation_engine.evidence import memory_digest
@@ -82,10 +83,10 @@ def _row(number: str, sources: tuple[str, ...] | None = None, **fields) -> Diges
 
 
 def _inputs(food=(), work=(), life=(), tier="day", counts=None, has_assistant: bool = False) -> DigestInputs:
-    """手工构造的一期输入：日回顾带人物卡片，月、年回顾的类别值带下一级回顾与次数统计（统计行只在用户消息里）。"""
+    """手工构造的一期输入：日回顾带人设层，月、年回顾的类别值带下一级回顾与次数统计（统计行只在用户消息里）。"""
     rows = {"food": tuple(food), "work": tuple(work), "life": tuple(life)}
     lower = {"month": "日回顾", "year": "月回顾"}.get(tier)
-    payload = {"人物卡片": "产品经理，32岁，周末常去五里公园。"} if tier == "day" else {}
+    payload = {"人设层": make_role()} if tier == "day" else {}
     for key, name in _KEYS:
         lines = [row.payload for row in rows[key]]
         payload[name] = lines if tier == "day" else {lower: lines, "次数统计": list((counts or {}).get(key, ()))}
@@ -156,7 +157,7 @@ def test_request_caps_output_and_disables_thinking(output, cap):
     assert request["messages"] == [{"role": "system", "content": DAY_DIGEST_PROMPT}, {"role": "user", "content": content}]
     assert request["tools"] == [memory_digest_tool()] and request["tool_choice"] == "required"
     assert request["max_tokens"] == cap and request["extra_body"] == {"thinking": {"type": "disabled"}}
-    assert content.startswith('{"人物卡片":') and '{"编号":"n1","时刻":"20:00","核验"' in content
+    assert content.startswith('{"人设层":') and '{"编号":"n1","时刻":"20:00","核验"' in content
     assert ": " not in content and ", " not in content
 
 

@@ -429,7 +429,7 @@ def test_quality_v13_display_wording_and_evaluation_tools_handle_assistant_clean
     """@brief quality.json(v13) 独立统计 assistant_session，时间线零英文泄漏，metrics 与 memory_pilot 排除子会话污染。"""
     directory = assistant_export["directory"]
     quality = json.loads((directory / "quality.json").read_text(encoding="utf-8"))
-    assert quality["schema_version"] == 13
+    assert quality["schema_version"] == 14
     assert "assistant_session" in CALL_CLASSES
 
     by_class = {row["call_class"]: row for row in quality["model_usage"]["by_call_class"]}

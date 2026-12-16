@@ -54,7 +54,7 @@ def dingtalk_environment(destination, *contents):
     next(row for row in places if row["location_id"] == "office")["name"] = OFFICE
     write_catalog_rows(root, "location.jsonl", places)
     persona = tomlkit.parse((root / "personas" / "persona_1.toml").read_text(encoding="utf-8"))
-    persona["work_schedule"]["workplace"] = OFFICE
+    persona["sociology"]["work_schedule"]["workplace"] = OFFICE
     (root / "personas" / "persona_1.toml").write_text(tomlkit.dumps(persona), encoding="utf-8", newline="\n")
     add_rows(root, "app-catalog.jsonl", "app_id", {"app_id": "dingtalk", "name": "钉钉", "role": "content"})
     add_rows(root, "content-catalog.jsonl", "content_id", *(contents or (CLOCK,)))
@@ -75,7 +75,7 @@ def example_window(days=7, at_office=False, start_day=12, **settings):
         config["stop_time"] = start + timedelta(days=days)
         config.update(settings)
         if at_office:
-            persona["initial_location"] = OFFICE
+            persona["initial_state"]["location"] = OFFICE
     return mutate
 
 

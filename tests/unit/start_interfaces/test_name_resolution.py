@@ -98,7 +98,7 @@ def test_unknown_object_reports_name_not_found_with_complete_call_candidates(boo
     side = _single(resolve_start(book, SIDE_TOOL, use_app("哔哩")))
     assert side["error_code"] == "NAME_NOT_FOUND" and side["path"][-2:] == ["target", 0]
     assert [item["arguments"] for item in side["candidates"]] == [
-        {"action": "interact", "target": ["哔哩哔哩"], "prefer": None}]
+        {"action": "interact", "target": ["哔哩哔哩"], "detail": None, "prefer": None}]
     assert all(item["tool"] == SIDE_TOOL for item in side["candidates"])
 
 
@@ -118,8 +118,8 @@ def test_ambiguous_object_lists_each_match_as_a_candidate():
         item = _single(resolve_start(goods, SIDE_TOOL, purchase("牛肉面", "柠檬茶", "薯片", prefer=prefer)))
         assert item["error_code"] == "NAME_AMBIGUOUS" and item["path"][-2:] == ["target", 1]
         assert [candidate["arguments"] for candidate in item["candidates"]] == [
-            {"action": "purchase", "target": ["牛肉面", "柠檬 茶", "薯片"], "prefer": prefer},
-            {"action": "purchase", "target": ["牛肉面", "柠檬  茶", "薯片"], "prefer": prefer}]
+            {"action": "purchase", "target": ["牛肉面", "柠檬 茶", "薯片"], "detail": None, "prefer": prefer},
+            {"action": "purchase", "target": ["牛肉面", "柠檬  茶", "薯片"], "detail": None, "prefer": prefer}]
         assert all(candidate["tool"] == SIDE_TOOL for candidate in item["candidates"])
 
 
@@ -152,18 +152,25 @@ def test_object_of_the_other_tool_offers_nothing_here_and_points_to_its_own_tool
     assert {candidate["tool"] for candidate in place["candidates"]} == {MAIN_TOOL}
     app = _single(resolve_start(book, SIDE_TOOL, purchase("牛肉面", "哔哩哔哩")))
     assert app["error_code"] == "ACTION_NOT_OFFERED" and app["allowed_values"] == ["interact"]
-    assert app["candidates"][0]["arguments"] == {"action": "interact", "target": ["哔哩哔哩"], "prefer": None}
+    assert app["candidates"][0]["arguments"] == {
+        "action": "interact", "target": ["哔哩哔哩"], "detail": None, "prefer": None,
+    }
 
 
 def test_side_tool_candidates_always_carry_prefer(book):
-    """副工具的候选恒为 action、target、prefer 三个键并能通过请求模型：购买候选照抄被退回的购买所写的 prefer；
-    购买写了 app 名、打开 app 写了商品名或近名、主工具写了商品名，候选的 prefer 都是 null。"""
+    """副工具的候选恒为 action、target、detail、prefer 四个键并能通过请求模型：购买候选照抄 prefer 且 detail 为 null；
+    打开 app 候选保留所写 interact 的 detail 且 prefer 为 null；跨工具或跨动作候选的 detail 与 prefer 均为 null。"""
     cases = [
         (SIDE_TOOL, purchase("牛肉面", "哔哩哔哩", prefer="饿了么"),
-         [{"action": "interact", "target": ["哔哩哔哩"], "prefer": None}]),
-        (SIDE_TOOL, use_app("柠檬茶"), [{"action": "purchase", "target": ["柠檬茶"], "prefer": None}]),
-        (SIDE_TOOL, use_app("哔哩"), [{"action": "interact", "target": ["哔哩哔哩"], "prefer": None}]),
-        (MAIN_TOOL, do_at("柠檬茶", "测试休息"), [{"action": "purchase", "target": ["柠檬茶"], "prefer": None}]),
+         [{"action": "interact", "target": ["哔哩哔哩"], "detail": None, "prefer": None}]),
+        (SIDE_TOOL, use_app("柠檬茶", detail="随便看看"),
+         [{"action": "purchase", "target": ["柠檬茶"], "detail": None, "prefer": None}]),
+        (SIDE_TOOL, use_app("哔哩"),
+         [{"action": "interact", "target": ["哔哩哔哩"], "detail": None, "prefer": None}]),
+        (SIDE_TOOL, use_app("哔哩", detail="看科技评测"),
+         [{"action": "interact", "target": ["哔哩哔哩"], "detail": "看科技评测", "prefer": None}]),
+        (MAIN_TOOL, do_at("柠檬茶", "测试休息"),
+         [{"action": "purchase", "target": ["柠檬茶"], "detail": None, "prefer": None}]),
     ]
     for tool, request, expected in cases:
         item = _single(resolve_start(book, tool, request))
@@ -175,7 +182,7 @@ def test_side_tool_candidates_always_carry_prefer(book):
     candidates = [candidate["arguments"] for candidate in item["candidates"]]
     assert [arguments["prefer"] for arguments in candidates] == ["不存在的 app", "不存在的 app"]
     for arguments in candidates + [row for _, _, rows in cases for row in rows]:
-        assert list(arguments) == ["action", "target", "prefer"]
+        assert list(arguments) == ["action", "target", "detail", "prefer"]
         assert StartSideActivityRequest.model_validate(arguments).model_dump(mode="json") == arguments
 
 
@@ -288,7 +295,7 @@ def test_goods_sharing_a_name_with_an_order_only_app_is_ambiguous_while_listed()
         item = _single(resolve_start(shared, SIDE_TOOL, request))
         assert item["error_code"] == "NAME_AMBIGUOUS"
         assert [(row["tool"], row["arguments"]) for row in item["candidates"]] == [
-            (SIDE_TOOL, {"action": action, "target": ["美团"], "prefer": None})]
+            (SIDE_TOOL, {"action": action, "target": ["美团"], "detail": None, "prefer": None})]
     alone = NameBook((order_app,), "家", "家")
     assert _single(resolve_start(alone, SIDE_TOOL, purchase("美团"))) == _order_app_item("美团", "purchase")
     assert _single(resolve_start(alone, SIDE_TOOL, use_app("美团"))) == _order_app_item("美团", "interact")

@@ -28,7 +28,7 @@ def test_the_first_observation_names_the_run_start_date_and_has_no_entries_today
     layer = observe_only(engine, "first")["memory_layer"]
     config = engine.context.config
     assert layer["可查"] == {"最早日期": config.start_time.astimezone(ZoneInfo(config.timezone)).date().isoformat()}
-    assert layer["今天"] == [] and list(layer) == ["layer", "可查", "近三天", "今天"]
+    assert layer["今天"] == [] and list(layer) == ["layer", "可查", "既往事实", "近三天", "今天"]
     validate_layer(layer)
 
 
@@ -108,7 +108,8 @@ def _context(day: str):
     """只带人物、此刻与时区的替身上下文：此刻是 day 的 09:00。"""
     moment = int(datetime.fromisoformat(f"{day}T09:00:00+08:00").timestamp())
     return SimpleNamespace(agent_id=1, state=SimpleNamespace(current_time=moment),
-                           config=SimpleNamespace(timezone=ZONE))
+                           config=SimpleNamespace(timezone=ZONE),
+                           persona=SimpleNamespace(initial_state=SimpleNamespace(prior_facts=())))
 
 
 def _fresh(store, context, entries, recent):

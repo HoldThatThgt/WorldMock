@@ -176,7 +176,7 @@ def test_real_unaffordable_purchase_is_an_external_block(engine_factory):
     from tests.life.environment_runtime import act
 
     def empty_balance(persona, config):
-        persona["initial_balance_fen"] = 0
+        persona["initial_state"]["balance_fen"] = 0
 
     engine = engine_factory(mutate=empty_balance)
     _, result = act(engine, "unaffordable-purchase", purchase("柠檬茶"))
@@ -197,7 +197,7 @@ def test_real_rejected_start_group_counts_two_rejected_actions(engine_factory):
     from tests.life.environment_runtime import act_group
 
     def empty_balance(persona, config):
-        persona["initial_balance_fen"] = 0
+        persona["initial_state"]["balance_fen"] = 0
 
     engine = engine_factory(mutate=empty_balance)
     _, results = act_group(engine, "unaffordable-group", travel("公司"), purchase("柠檬茶"))

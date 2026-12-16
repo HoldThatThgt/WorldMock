@@ -61,6 +61,7 @@ def _parent_with_checkpoint(tmp_path):
     "requested_model", "base_url", "context_window", "max_output_tokens", "max_retries",
     "transport_max_retries", "max_react_turns",
     "reflection_validation_max_retries", "day_plan_validation_max_retries",
+    "content_filter_validation_max_retries",
 ])
 def test_creation_rejects_self_consistent_foreign_stage_identity_without_writing(frozen_inputs, tmp_path, caplog, change):
     """即使自洽并通过结构校验，模型、端点、实际容量或预算与环境配置或 run_identity 不一致也拒绝，不写目录。"""
@@ -76,10 +77,10 @@ def test_creation_rejects_self_consistent_foreign_stage_identity_without_writing
 
 
 @pytest.mark.parametrize("field,value", [
-    ("prompt_sha256s", {"action": "a" * 64, "search": "b" * 64}),
-    ("tool_schema_sha256s", {"action": "c" * 64, "search": "d" * 64}),
+    ("prompt_sha256s", {"action": "a" * 64, "search": "b" * 64, "content_filter": "e" * 64}),
+    ("tool_schema_sha256s", {"action": "c" * 64, "search": "d" * 64, "content_filter": "f" * 64}),
     ("routing", {"plan_day": "other", "action": "reasoner", "search": "fast_search",
-                 "memory_digest": "reasoner", "agent_overrides": {}}),
+                 "digest": "reasoner", "content_filter": "fast_search", "agent_overrides": {}}),
 ])
 def test_creation_rejects_foreign_run_model_identity_without_writing(tmp_path, caplog, field, value):
     """supplied 与 identity.model_identity 不一致时按原文拒绝，不创建运行目录。"""
@@ -106,7 +107,7 @@ def test_creation_accepts_actual_config_metadata_and_rejects_retired_keys(tmp_pa
     engine = LifeEngine.create(frozen, tmp_path / "actual-run", identity, actual, {})
     try:
         manifest = engine.context.store.manifest
-        assert manifest["schema_version"] == 10
+        assert manifest["schema_version"] == 11
         assert "stage_model_identity" not in manifest
         assert manifest["model_identity"] == actual.model_dump(mode="json")
         assert manifest["persona_sha256s"] == {str(k): v for k, v in frozen.persona_sha256s.items()}

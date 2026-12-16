@@ -15,6 +15,7 @@ from worldmock.configuration.model import model_client
 from worldmock.foundation.serialization import canonical_json
 from worldmock.recording_engine.storage.store import FootprintStore
 from worldmock.runtime.lifecycle.runner import RunRequest, run_world
+from worldmock.state.model.exchange import CONTENT_FILTER_PURPOSE
 
 
 def _read_run(run_dir):
@@ -37,7 +38,7 @@ def _normalize(events, state):
         event.pop("recorded_at")
         event.pop("wall_elapsed_ms")
         if event["event_type"] == "model_response":
-            event["data"].pop("transport_attempts")
+            event["data"].pop("transport_attempts", None)
     identities = {}
 
     def replace(match):
@@ -104,8 +105,13 @@ async def test_parked_run_settles_like_an_uninterrupted_run(paired_runs):
     assert clean_run["state"] == parked_run["state"]
     clean = [event for event in runs[0][0] if event["event_type"] == "model_response"]
     faulted = [event for event in runs[1][0] if event["event_type"] == "model_response"]
-    assert all(event["data"]["transport_attempts"] == [] for event in clean)
-    attempts = [event["data"]["transport_attempts"] for event in faulted if event["data"]["transport_attempts"]]
+    assert all(
+        ("transport_attempts" not in event["data"])
+        if event["data"].get("purpose") == CONTENT_FILTER_PURPOSE
+        else (event["data"]["transport_attempts"] == [])
+        for event in clean
+    )
+    attempts = [event["data"]["transport_attempts"] for event in faulted if event["data"].get("transport_attempts")]
     assert len(attempts) == 1
     assert [item["attempt"] for item in attempts[0]] == [1, 2, 3, 4, 5, 6]
     assert [item["wait_ms"] for item in attempts[0]] == [2000, 4000, 8000, 16000, 32000, 64000]

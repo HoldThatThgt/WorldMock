@@ -183,7 +183,7 @@ def test_slot_occupancy_is_checked_before_the_sleep_constraint():
 
 def at_store(persona, config):
     """人物从四季便利开始：这里的购买是到店购买。"""
-    persona["initial_location"] = "四季便利"
+    persona["initial_state"]["location"] = "四季便利"
 
 
 def observed_call(observed: dict, request) -> Call:
@@ -267,7 +267,7 @@ def test_assistant_call_claims_second_slot_and_allows_in_transit_or_departure(en
     from worldmock.simulation_engine.actions.admission import assistant_refusal, present_location
     from worldmock.state.interaction.actions import ASSISTANT_TOOL
 
-    assert WORLD_SCHEMA_VERSION == 21
+    assert WORLD_SCHEMA_VERSION == 22
     assistant_call = Call(ASSISTANT_TOOL, "assistant")
     assert assistant_call.slot == "second"
 

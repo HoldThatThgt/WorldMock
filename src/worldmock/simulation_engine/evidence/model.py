@@ -14,9 +14,9 @@ _LOGGER = logging.getLogger(__name__)
 FAILED_EVIDENCE_TYPES = frozenset({"decision_started", "observation", "model_request", "model_response"})
 
 
-def validate_failed_evidence(agent_id: int, wakeup_id: str,
+def validate_failed_evidence(agent_id: int, wakeup_id: str | None,
                              drafts: Sequence[EventDraft]) -> tuple[EventDraft, ...]:
-    """@brief 核验模型失败前传回的纯证据草稿同属该人物与唤醒且不夹带状态事件。"""
+    """@brief 核验模型失败前传回的纯证据草稿同属该人物与唤醒（或无唤醒推送过滤）且不夹带状态事件。"""
     checked = tuple(drafts)
     for draft in checked:
         if draft.agent_id != agent_id or draft.wakeup_id != wakeup_id:
@@ -28,7 +28,7 @@ def validate_failed_evidence(agent_id: int, wakeup_id: str,
     return checked
 
 
-def record_failed_evidence(context: EngineContext, agent_id: int, wakeup_id: str,
+def record_failed_evidence(context: EngineContext, agent_id: int, wakeup_id: str | None,
                            drafts: Sequence[EventDraft]) -> None:
     """@brief 仅在故障退出前追加失败模型或唤醒证据（子会话占位时间戳对齐当前世界时钟），不改变已提交世界版本。"""
     if agent_id not in context.state.agents:

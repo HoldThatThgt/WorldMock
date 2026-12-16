@@ -26,8 +26,10 @@ def validate_activity_targets(state: WorldState, catalog, persona_by_id) -> None
 
 
 def _target_is_valid(activity, catalog, owners: Mapping) -> bool:
-    """@brief 互动核对内容绑定，出行核对路线，搜索核对限定 app 与查询载荷。"""
+    """@brief 互动核对内容绑定与顺播队列，出行核对路线，搜索核对限定 app 与查询载荷。"""
     if activity.agent_id not in owners or activity.location_id not in catalog.locations:
+        return False
+    if not _queue_is_valid(activity, catalog):
         return False
     if activity.kind == ActivityKind.TRAVEL:
         return _travel_target_is_valid(activity, catalog)
@@ -62,6 +64,23 @@ def _target_is_valid(activity, catalog, owners: Mapping) -> bool:
     if type(index) is not int or index < 0 or (pinned is not None and (not isinstance(pinned, str) or not pinned)):
         return False
     return _played_is_valid(data["played"], activity, catalog)
+
+def _queue_is_valid(activity, catalog) -> bool:
+    """@brief 核验活动顺播队列与自动顺播标志：非内容 app 恒为空队列且启停为真，内容 app 仅含所属应用已登记内容。"""
+    is_content_app = activity.kind == ActivityKind.INTERACT and activity.data.get("app_id") is not None
+    if not is_content_app:
+        return activity.approved_queue == () and activity.autoplay_enabled is True
+    if not activity.autoplay_enabled and activity.approved_queue:
+        return False
+    app_id = activity.data.get("app_id")
+    if not isinstance(app_id, str):
+        return False
+    for cid in activity.approved_queue:
+        queued = catalog.contents.get(cid)
+        if queued is None or app_id not in queued.app_ids:
+            return False
+    return True
+
 
 def _content_binding(content, activity, catalog) -> bool:
     """@brief app 绑定与当前活动开始地点类型分别验证，不能借用另一侧候选。"""

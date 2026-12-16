@@ -44,14 +44,13 @@ from worldmock.agents.protocol.engine_handle import SandboxHandle
 from worldmock.agents.protocol.life_feedback import HostIssue, ProtocolFeedback, host_feedback, merged_feedback
 from worldmock.configuration.inputs.models import PersonaConfig
 from worldmock.configuration.model.model_registry import ResolvedModelBinding
-from worldmock.configuration.persona.persona_card import persona_card, persona_card_struct
-from worldmock.configuration.persona.persona_text import render_card
+from worldmock.configuration.persona.role import compile_persona_role, format_role_markdown
 from worldmock.foundation.errors import ProtocolError
 from worldmock.recording_engine.projections.activities.experiences import validate_verified_experiences
 from worldmock.state.decisions.barrier import AgentWakeupInput, SandboxOutcome, ToolDispatchResult
 from worldmock.state.decisions.day_session import DaySessionState
 from worldmock.state.decisions.suspended import SuspendedLoopState
-from worldmock.state.interaction.actions import ASSISTANT_TOOL, SEARCH_TOOL, START_TOOLS
+from worldmock.state.interaction.actions import ASSISTANT_TOOL, START_TOOLS
 from worldmock.state.interaction.errors import ErrorItem, host_report
 from worldmock.state.interaction.requests import QUERY_MODELS, REQUEST_MODELS
 
@@ -111,22 +110,28 @@ class PersonInputs:
     agent_id: int
     #: 人物姓名。
     name: str
-    #: 渲染后的人设卡片文本。
-    persona_card: str
-    #: 结构化人设层字典。
-    persona_card_struct: dict[str, Any]
+    #: 统一静态 Role 字典（生活决策、零点计划、日回顾与个人助手逐字节共享）。
+    persona_role: dict[str, Any]
+    #: MEMORY.md 身份段使用的紧凑中文文本。
+    role_markdown: str
     #: 当前环境是否安装了个人助手应用。
     has_assistant: bool = False
 
 
 def person_inputs(persona: PersonaConfig, *, has_assistant: bool = False) -> PersonInputs:
-    """@brief 从人物档案构造冻结的提示卡片、结构化人设信息与个人助手显隐开关。"""
-    card = persona_card(persona)
+    """@brief 从人物档案编译统一静态 Role、MEMORY.md 身份段文本与个人助手显隐开关。
+
+    @param persona 已校验的人物配置
+    @param has_assistant 当前环境是否启用个人助手应用
+    @return 冻结的 PersonInputs 实例
+    """
+    role = compile_persona_role(persona)
+    markdown = "\n".join(format_role_markdown(role))
     return PersonInputs(
         persona.agent_id,
         persona.name,
-        render_card(card),
-        persona_card_struct(card),
+        role,
+        markdown,
         has_assistant=has_assistant,
     )
 
@@ -206,7 +211,7 @@ class _WakeupRunner:
         """@brief 初始化日初全新上下文或同日续行、搜索恢复与个人助手恢复的连续消息前缀。"""
         session = self.wakeup.day_session
         if session is None:
-            persona = persona_layer(self.inputs.persona_card_struct, self.inputs.name)
+            persona = persona_layer(self.inputs.persona_role)
             layers = tuple(life_user_layers(self.wakeup.observation, persona))
             meta = tuple(_progress_meta(self.wakeup.observation, last_progress_layer(layers)))
             messages = [system_message(self.inputs.has_assistant), user_message(layers)]
@@ -243,11 +248,14 @@ class _WakeupRunner:
         delta = self.wakeup.boundary_delta_payload or {}
         if len(pending_calls) == 1:
             return [tool_message(pending_calls[0], delta, render_layer_json)]
-        boundary = delta.get("boundary")
-        observed_at = boundary.get("observed_at") if isinstance(boundary, Mapping) else None
-        if not observed_at:
-            observed_at = self.wakeup.observation.get("environment_layer", {}).get("observed_at")
-        ack = {"ok": True, "result": {"status": "settled", "observed_at": observed_at}}
+        if delta.get("ok") is False:
+            ack: dict[str, Any] = {"ok": False, "result": delta["result"]}
+        else:
+            boundary = delta.get("boundary")
+            observed_at = boundary.get("observed_at") if isinstance(boundary, Mapping) else None
+            if not observed_at:
+                observed_at = self.wakeup.observation.get("environment_layer", {}).get("observed_at")
+            ack = {"ok": True, "result": {"status": "settled", "observed_at": observed_at}}
         head = [tool_message(call_id, ack, render_layer_json) for call_id in pending_calls[:-1]]
         return [*head, tool_message(pending_calls[-1], delta, render_layer_json)]
 
@@ -314,11 +322,11 @@ class _WakeupRunner:
         return feedback
 
     def _subject_feedback(self, arguments: Mapping[str, Any]) -> ProtocolFeedback | None:
-        """@brief 校验 conclude_activity 的 relationship 看法主体是否出自卡片关系或观察已有看法。"""
+        """@brief 校验 conclude_activity 的 relationship 看法主体是否出自统一 Role 关系或观察已有看法。"""
         items = arguments.get("items") or ()
         if not any(view.get("type") == "relationship" for item in items for view in item.get("views") or ()):
             return None
-        known = known_persons(self.inputs.persona_card_struct, _existing_relationship_names(self.wakeup.observation))
+        known = known_persons(self.inputs.persona_role, _existing_relationship_names(self.wakeup.observation))
         allowed = tuple(sorted(known))
         issues: list[HostIssue] = []
         for item_idx, item in enumerate(items):

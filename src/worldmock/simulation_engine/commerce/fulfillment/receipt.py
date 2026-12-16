@@ -69,7 +69,7 @@ def _eat_portion(owner: AgentState, order: DeliveryState, quality: GoodsQuality 
                  context) -> AgentState:
     """@brief 吃下收到的这一份：商品一行，有实际卖出分店时另写分店一行；胃口结论记进证据，那一笔接在原有分录之后。"""
     portion = Portion(kind="goods", key=order.goods_id, store_id=order.store_id, quality=quality)
-    owner, palate, flows = settle_portion(owner, context.persona_by_id[owner.agent_id].tastes, portion,
+    owner, palate, flows = settle_portion(owner, context.persona_by_id[owner.agent_id].psychology.drives, portion,
                                           order.received_at)
     evidence["palate"] = palate
     evidence["resource_flows"].extend(flows)
