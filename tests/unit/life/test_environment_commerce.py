@@ -678,3 +678,49 @@ def test_delivery_notice_reports_exact_time_for_weather_and_late_payment(facts, 
     from worldmock.recording_engine.projections.presentation.display_wording import delivery_delay_phrase
 
     assert delivery_delay_phrase(facts) == text
+
+
+def test_takeout_arriving_while_asleep_stages_arrived_blocks_receipt_and_settles_after_wake(environment):
+    """Issue #26：睡中送达的外卖仅暂存 arrived 并照发已送达通知、不触发进食；睡中调 settle_receipt 被拒；醒后补结保留 arrived_at。"""
+    from worldmock.state.world.activity import ActivityState
+    from worldmock.state.world.kinds import ActivityKind, ActivityStatus
+
+    state, activity, _ = paid_purchase(environment, ("beef-noodles",))
+    (order,) = activity_orders(state, activity)
+    due_at = order.arrival_due_at()
+    sleep_act = ActivityState(
+        activity_id="act-sleep", agent_id=1, location_id="home", kind=ActivityKind.SLEEP,
+        status=ActivityStatus.ACTIVE, started_at=state.current_time, planned_end_at=due_at + 1800,
+        last_settled_at=state.current_time, elapsed_seconds=0,
+        planned_duration_seconds=due_at + 1800 - state.current_time, resource_claims={"first"},
+        origin_action_id="a-sleep", origin_wakeup_id="w-sleep", origin_request_event_id="e-sleep",
+        data={"action": "sleep", "declared_duration_seconds": 1800, "oversleep_seconds": 0},
+    )
+    asleep_due = state.model_copy(
+        update={"current_time": due_at, "activities": {**state.activities, sleep_act.activity_id: sleep_act}},
+        deep=True,
+    )
+    before_kcal = asleep_due.agents[1].body.energy_kcal
+    staged = deliver_order(asleep_due, runtime(environment).context, order.order_id)
+    assert staged.order.status == "arrived" and staged.order.arrived_at == due_at and staged.order.received_at is None
+    assert staged.receipts == () and staged.state.agents[1].body.energy_kcal == before_kcal
+    arrival = SimpleNamespace(event_id="arrival-asleep", occurred_at=due_at, data={
+        "orders": [staged.order.public_snapshot()]})
+    (notice,) = delivered_notices(staged.state, arrival, environment.catalog)
+    assert notice.data["title"] == "订单已送达" and notice.caused_by == ["arrival-asleep"]
+    with pytest.raises(BusinessRuleError, match="RECIPIENT_ASLEEP"):
+        settle_receipt(staged.state, runtime(environment).context, order.order_id)
+    wake_at = due_at + 1800
+    done_sleep = sleep_act.model_copy(
+        update={"status": ActivityStatus.COMPLETED, "ended_at": wake_at, "last_settled_at": wake_at},
+    )
+    awake = staged.state.model_copy(
+        update={"current_time": wake_at, "activities": {**staged.state.activities, done_sleep.activity_id: done_sleep}},
+        deep=True,
+    )
+    received = settle_receipt(awake, runtime(environment).context, order.order_id)
+    assert received.order.status == "delivered"
+    assert received.order.arrived_at == due_at and received.order.received_at == wake_at
+    assert received.state.agents[1].body.energy_kcal > before_kcal
+    (receipt_event,) = [item for item in received.receipts if item.data.get("kind") == "goods_received"]
+    assert receipt_event.data["recipient_asleep"] is False and receipt_event.occurred_at == wake_at

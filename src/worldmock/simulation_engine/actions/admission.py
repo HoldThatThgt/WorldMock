@@ -358,7 +358,7 @@ def _location_refusal(context: Context, row: Mapping[str, Any]) -> Refusal | Non
 
 
 def _sleep_call_refusal(context: Context, row: Mapping[str, Any]) -> Refusal | None:
-    """@brief 睡眠准入：先验地点资格、营业与房晚，再在写入超过小憩上限的分钟数时核验困意或跨日净欠觉。"""
+    """@brief 睡眠准入：先验地点资格、营业与房晚，再在超过小憩上限时核验困意、欠觉或生物夜迟滞。"""
     place_refusal = _sleep_place_refusal(context)
     if place_refusal is not None:
         return place_refusal
@@ -368,12 +368,14 @@ def _sleep_call_refusal(context: Context, row: Mapping[str, Any]) -> Refusal | N
     hour = hour_of_day(context.state.current_time, context.inputs.config.timezone)
     body = context.state.agents[context.agent_id].body
     current = sleepiness(body.sleep_pressure, hour, body.chronotype_midsleep)
-    if long_sleep_allowed(current, body.sleep_deficit_hours, body.sleep_need_hours):
+    if long_sleep_allowed(
+        current, body.sleep_deficit_hours, body.sleep_need_hours, hour, body.chronotype_midsleep,
+    ):
         return None
     return Refusal(
         "ACTIVITY_PRECONDITION_UNMET",
-        f"Long sleep over {AWAKE_NAP_MAX_MINUTES} minutes requires feeling tired or having prior-day sleep debt; "
-        "the body is currently wide awake with no sleep debt.",
+        f"Long sleep over {AWAKE_NAP_MAX_MINUTES} minutes requires feeling tired, having prior-day sleep debt, "
+        "or being in your nocturnal sleep window before reaching wakefulness; the body is currently wide awake.",
         f"Do other activities until tired, or take a short nap of at most {AWAKE_NAP_MAX_MINUTES} minutes.",
         ("sleepiness",),
     )

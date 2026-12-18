@@ -43,7 +43,8 @@ def _after_a_long_day(persona, config):
 
 def _at_midnight(persona, config):
     """运行从周一 00:00 开始：人物惯常 07:45 起床（睡眠中点 4.0、每日睡眠需要 7.5 小时），运行开始前的假定睡眠是
-    周日 00:15 到 07:45，也就是照常的前一晚。"""
+    周日 00:15 到 07:45，也就是照常的前一晚，入睡前已累积一整个清醒日的睡眠不足。"""
+    persona["initial_state"]["sleep_debt_hours"] = 8.0
     config["start_time"] = datetime.fromisoformat("2026-01-05T00:00:00+08:00")
     config["stop_time"] = datetime.fromisoformat("2026-01-07T00:00:00+08:00")
 
@@ -157,16 +158,16 @@ def test_short_sleep_after_a_long_day_oversleeps_once_and_recovers_by_the_time_a
 
     observed = _observe_and_conclude(engine, "woke", result.activity_id)
     assert _activity_row(observed, woke.name)["state"] == "已做约 4 小时，比打算的多睡了 27 分钟"
-    after, again = act(engine, "again", sleep(60), action_id=oversleep_identity(engine, "again"))
+    after, again = act(engine, "again", sleep(45), action_id=oversleep_identity(engine, "again"))
     assert "睡觉 07:00–11:07，多睡27分钟" in _verified_lines(after)
     assert again.status == "in_progress", again.error_code
     second = engine.context.state.activities[again.activity_id]
-    assert second.data["oversleep_seconds"] == 0 and second.planned_duration_seconds == 3600
+    assert second.data["oversleep_seconds"] == 0 and second.planned_duration_seconds == 2700
     _sleep_through(engine, again.activity_id)
     observed = _observe_and_conclude(engine, "woke-again", again.activity_id)
-    assert _activity_row(observed, second.name)["state"] == "已做约 1 小时"
+    assert _activity_row(observed, second.name)["state"] == "已做约 45 分钟"
     final = engine.observations.build_wakeup_observation(engine.context.state.agents[1])[0]
-    assert "睡觉 11:07–12:07" in _verified_lines(final)
+    assert "睡觉 11:07–11:52" in _verified_lines(final)
 
 
 def test_the_same_short_sleep_wakes_on_time_when_the_draw_misses(engine_factory):
@@ -335,7 +336,7 @@ def test_wake_up_records_session_open_and_runs_a_category_callback_once(engine_f
     person = engine.context.state.agents[1]
     assert person.pending_wake_reasons == ["session_open"] and person.callback_states == {"wakes": 50}
     assert not [row for row in events(engine, "environment_event") if row.data.get("kind") == "callback_effect"]
-    _, result = act(engine, "nap", sleep(50))
+    _, result = act(engine, "nap", sleep(45))
     assert result.status == "in_progress", result.error_code
     before = engine.context.state.agents[1].callback_states["wakes"]
     planned_end = engine.context.state.activities[result.activity_id].planned_end_at
@@ -400,3 +401,93 @@ def test_sleep_ending_exactly_at_local_midnight_wakes_with_session_open_after_th
     assert [name for name in person.pending_wake_reasons if name != "felt_band_change"] == [
         "planned_end", "reconsideration_interval", "session_open", "no_active_activity"]
     assert person.day_plan is not None and person.day_plan.day_end == midnight + 86400
+
+
+def test_overdeclared_night_sleep_wakes_naturally_at_borbely_threshold_and_blocks_morning_resleep(engine_factory):
+    """Issue #26：常规生物夜带 6.8h 日内不足账于 23:00 写满 720 分钟，睡中在不足账归零且 S(t) <= L(t) 处自然醒，
+    终局说法为「自然醒」、含 planned_end 与 session_open；醒后立即尝试再长睡 420 分钟被拒。"""
+    def normal_evening(persona, config):
+        persona["physiology"]["chronotype_midsleep"] = 4.0
+        persona["physiology"]["sleep_need_hours"] = 7.5
+        persona["initial_state"]["sleep_debt_hours"] = 6.8
+        config["start_time"] = datetime.fromisoformat("2026-01-05T23:00:00+08:00")
+        config["stop_time"] = datetime.fromisoformat("2026-01-07T12:00:00+08:00")
+
+    engine = engine_factory(mutate=normal_evening)
+    stage_day_plan(engine, submitted=True)
+    start = engine.context.state.current_time
+    _, started = act(engine, "long-night", sleep(720))
+    assert started.status == "in_progress", started.error_code
+    planned_end = engine.context.state.activities[started.activity_id].planned_end_at
+    while engine.context.state.activities[started.activity_id].status == "active":
+        assert engine.scheduling_state().ready_agent_ids == ()
+        advance_next(engine)
+    woke = engine.context.state.activities[started.activity_id]
+    assert woke.status == "completed" and woke.boundary_type == "natural_wake"
+    assert woke.ended_at < planned_end
+    assert 7 * 3600 <= woke.elapsed_seconds <= 9 * 3600
+    person = engine.context.state.agents[1]
+    assert person.body.sleep_deficit_hours == 0.0
+    assert {"planned_end", "session_open"} <= set(person.pending_wake_reasons)
+    from worldmock.simulation_engine.activities.lifecycle.activity_control import ending_phrase
+    assert ending_phrase(woke) == "自然醒"
+    _observe_and_conclude(engine, "conclude-natural", started.activity_id)
+    _, resleep = act(engine, "resleep-morning", sleep(420))
+    assert resleep.status == "rejected" and resleep.error_code == "ACTIVITY_PRECONDITION_UNMET"
+    assert resleep.data["unmet"] == ["sleepiness"]
+
+
+def test_takeout_arriving_during_sleep_defers_eating_until_wake_and_validates_export(engine_factory, tmp_path):
+    """Issue #26：睡前下外卖并睡着，外卖睡中送达仅落盘 arrived 与「订单已送达」、零能量进账且零 goods_received；
+    醒来当刻自动补结 goods_received（recipient_asleep=False、起因指向 delivery_arrival）、能量增加、事务办成并通过导出认证。"""
+    from tests.footprints.recording import export_completed
+    from worldmock.recording_engine.validation.validation import validate_export
+
+    def short_takeout_window(persona, config):
+        config["start_time"] = datetime.fromisoformat("2026-01-05T08:00:00+08:00")
+        config["stop_time"] = datetime.fromisoformat("2026-01-05T10:00:00+08:00")
+
+    engine = engine_factory(mutate=short_takeout_window)
+    stage_day_plan(engine, submitted=True)
+    _, bought = act(engine, "buy-noodles", purchase("牛肉面"))
+    assert bought.status == "in_progress", bought.error_code
+    finish_activity(engine, bought, "buy-noodles")
+    (order,) = engine.context.state.deliveries.values()
+    stage_errands(engine, 1, [note(engine.context.state).model_copy(
+        update={"product_id": order.goods_id, "quantity": 1, "name": "买牛肉面"},
+    )])
+    _, slept = act(engine, "nap-wait", sleep(45))
+    assert slept.status == "in_progress", slept.error_code
+    slept_at = engine.context.state.current_time
+    sleep_end = engine.context.state.activities[slept.activity_id].planned_end_at
+    assert slept_at < order.arrival_due_at() < sleep_end
+    energy_at_sleep_start = engine.context.state.agents[1].body.energy_kcal
+
+    while engine.context.state.current_time < order.arrival_due_at():
+        advance_next(engine)
+    mid_order = engine.context.state.deliveries[order.order_id]
+    assert mid_order.status == "arrived" and mid_order.arrived_at == order.arrival_due_at()
+    assert mid_order.received_at is None
+    assert engine.context.state.agents[1].body.energy_kcal < energy_at_sleep_start
+    assert engine.scheduling_state().ready_agent_ids == ()
+    assert not [ev for ev in events(engine, "environment_event") if ev.data.get("kind") == "goods_received"]
+
+    while engine.context.state.activities[slept.activity_id].status == "active":
+        advance_next(engine)
+    assert engine.context.state.current_time == sleep_end
+    final_order = engine.context.state.deliveries[order.order_id]
+    assert final_order.status == "delivered"
+    assert final_order.arrived_at == order.arrival_due_at() < final_order.received_at == sleep_end
+    (arrival_ev,) = [ev for ev in events(engine, "environment_event") if ev.data.get("kind") == "delivery_arrival"]
+    (receipt_ev,) = [ev for ev in events(engine, "environment_event") if ev.data.get("kind") == "goods_received"]
+    assert receipt_ev.occurred_at == sleep_end and receipt_ev.data["recipient_asleep"] is False
+    assert receipt_ev.caused_by == [arrival_ev.event_id] and receipt_ev.data["applied"] > 0
+    assert engine.context.state.agents[1].errands == {}
+    (completed_errand,) = [
+        ev for ev in events(engine, "environment_event") if ev.data.get("kind") == "errand_completed"
+    ]
+    assert completed_errand.occurred_at == sleep_end
+
+    export_dir = tmp_path / "export-deferred-takeout"
+    export_completed(engine, export_dir)
+    validate_export(export_dir)

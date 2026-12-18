@@ -44,7 +44,7 @@ async def test_host_accepts_card_or_existing_relationship_and_rejects_unknown_su
     observed, requests, _, _ = await decide(engine, "subject-check", [
         ToolResponse("conclude_activity", _conclude_args("从未认识的陌生人"), "call-unknown"),
         ToolResponse("conclude_activity", _conclude_args("旧友"), "call-known"),
-        ToolResponse(MAIN_TOOL, main_arguments("sleep", "60"), "call-sleep"),
+        ToolResponse(MAIN_TOOL, main_arguments("sleep", "45"), "call-sleep"),
     ])
     assert {row["person"] for row in observed["persona_views"]["relationships"]} == {"旧友"}
     assert len(requests) == 3
@@ -60,7 +60,7 @@ async def test_host_accepts_card_or_existing_relationship_and_rejects_unknown_su
                             "importance": 0.5, "keywords": ["关系"]}]}], "errands": []}
     _, reqs2, _, _ = await decide(engine2, "card-ok", [
         ToolResponse("conclude_activity", args_card, "call-card"),
-        ToolResponse(MAIN_TOOL, main_arguments("sleep", "60"), "call-sleep2"),
+        ToolResponse(MAIN_TOOL, main_arguments("sleep", "45"), "call-sleep2"),
     ])
     assert len(reqs2) == 2
     assert engine2.context.state.activities[started2.activity_id].status == "completed"

@@ -123,16 +123,14 @@ class InteractivityRuntime:
         app_id, catalog = request.app_id, self.context.catalog
         app = catalog.apps[app_id]
         contents = eligible_contents(catalog, state, request)
-        detail = pending.request.get("detail")
-        if detail is None:
-            pinned = pinned_push_content(contents, state, request)
-            if pinned is not None:
-                content, push_id = pinned
-                position = _position(agent, content)
-                return (
-                    app.name, _remaining(content, position),
-                    _content_data(content, app_id, position, push_id), (), False,
-                )
+        pinned = pinned_push_content(contents, state, request)
+        if pending.request.get("detail") is None and pinned is not None:
+            content, push_id = pinned
+            position = _position(agent, content)
+            return (
+                app.name, _remaining(content, position),
+                _content_data(content, app_id, position, push_id), (), False,
+            )
         reps = _eligible_representatives(contents, agent)
         if pending.sandbox_preview:
             if not reps:
@@ -141,7 +139,10 @@ class InteractivityRuntime:
             first = reps[0]
             position = _position(agent, first)
             return app.name, _remaining(first, position), _content_data(first, app_id, position, None), (), False
-        return self._staged_app_plan(agent, app, reps, pending)
+        label, duration, data, queue, autoplay = self._staged_app_plan(agent, app, reps, pending)
+        if pinned is not None and data["content_id"] == pinned[0].content_id:
+            data = {**data, "pinned_by_push_id": pinned[1]}
+        return label, duration, data, queue, autoplay
 
     def _staged_app_plan(
         self,

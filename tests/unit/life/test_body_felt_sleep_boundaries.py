@@ -184,14 +184,17 @@ def test_sleepiness_grades_match_the_visible_felt_level_at_each_boundary(value, 
 
 def test_negative_slept_duration_cannot_be_used_to_construct_sleep_pressure():
     with pytest.raises(ValueError, match="slept_hours cannot be negative"):
-        initial_sleep_pressure(8, -0.01, 4)
+        initial_sleep_pressure(8, -0.01, 4, 8.0)
 
 
-@pytest.mark.parametrize("hour,hours,expected", [
-    (4, 0, 0.55), (8, 8, 0.61 * math.exp(-8 / 4.2)), (32, 8, 0.61 * math.exp(-8 / 4.2)),
+@pytest.mark.parametrize("hour,hours,need", [
+    (4, 0, 8.0), (8, 8, 8.0), (32, 8, 8.0), (8.95, 7.5, 7.5),
 ])
-def test_initial_sleep_pressure_uses_actual_sleep_duration_and_periodic_day_phase(hour, hours, expected):
-    assert initial_sleep_pressure(hour, hours, 4) == pytest.approx(expected)
+def test_initial_sleep_pressure_uses_actual_sleep_duration_and_periodic_day_phase(hour, hours, need):
+    from worldmock.simulation_engine.body.sleep import sleep_onset_threshold, sleep_time_constant_hours
+
+    expected = sleep_onset_threshold(hour - hours, 4) * math.exp(-hours / sleep_time_constant_hours(need))
+    assert initial_sleep_pressure(hour, hours, 4, need) == pytest.approx(expected)
 
 
 @pytest.mark.parametrize("hours", [(), (0, 0), (8, 0)])

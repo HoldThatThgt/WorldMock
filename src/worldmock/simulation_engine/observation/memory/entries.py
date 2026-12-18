@@ -517,13 +517,14 @@ def _world_drafts(scope: _Scope) -> list[_Draft]:
 
 
 def _arrival_drafts(event: Event) -> list[_Draft]:
-    """@brief 一次送达事件里本人订单的送达行与待取行；订单状态只能是 delivered 或 ready_for_pickup。"""
+    """@brief 一次送达事件里本人订单的送达行与待取行；订单状态只能是 delivered、arrived 或 ready_for_pickup。"""
     orders = [order for order in event.data.get("orders", []) if order["agent_id"] == event.agent_id]
-    if any(order["status"] not in {"delivered", "ready_for_pickup"} for order in orders):
-        raise _fail("Delivery arrival order status is not delivered or ready_for_pickup")
+    if any(order["status"] not in {"delivered", "arrived", "ready_for_pickup"} for order in orders):
+        raise _fail("Delivery arrival order status is not delivered, arrived, or ready_for_pickup")
     drafts = []
-    for group, (kind, status) in enumerate((("delivery", "delivered"), ("pickup", "ready_for_pickup")), start=1):
-        chosen = tuple(order for order in orders if order["status"] == status)
+    groups = (("delivery", {"delivered", "arrived"}), ("pickup", {"ready_for_pickup"}))
+    for group, (kind, statuses) in enumerate(groups, start=1):
+        chosen = tuple(order for order in orders if order["status"] in statuses)
         if chosen:
             drafts.append(_Draft(kind, (event.event_seq, group, 0, ""), (event.event_id,), (), (event, chosen)))
     return drafts
@@ -769,12 +770,12 @@ def _meal_tail(scope: _Scope, activity_id: str) -> str:
 
 
 def _outcome(activity: ActivityState) -> str:
-    """@brief 终局段：到达、按计划结束与结束使用为空，提前结束、失败与睡过头各有写法。"""
+    """@brief 终局段：到达、自然醒、按计划结束与结束使用为空，提前结束、失败与睡过头各有写法。"""
     phrase = activity_control.ending_phrase(activity)
     if phrase in {"提前结束", "失败"}:
         return f"，{phrase}"
     if phrase.startswith("比打算的多睡了"):
-        return f"，多睡{activity.data['oversleep_seconds'] // 60}分钟"
+        return f"，多睡{activity_control.oversleep_seconds_actual(activity) // 60}分钟"
     return ""
 
 

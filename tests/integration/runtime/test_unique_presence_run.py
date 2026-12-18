@@ -61,7 +61,7 @@ async def test_progress_and_conclusion_requests_preserve_public_activity_name(en
         ToolResponse("conclude_activity", {
             "items": [{"activity_name": activity.name, "summary": "看完了。", "memories": [], "views": []}],
             "errands": []}),
-        ToolResponse(MAIN_TOOL, main_arguments("sleep", "60"), "call-sleep")])
+        ToolResponse(MAIN_TOOL, main_arguments("sleep", "45"), "call-sleep")])
     assert result.status == "completed"
     for value in public_messages(requests[0]):
         assert_public(value)

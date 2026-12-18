@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from worldmock.foundation.errors import ProtocolError
+from worldmock.foundation.errors import IntegrityError, ProtocolError
 from worldmock.foundation.randomness import random_stream
 from worldmock.foundation.time.readable import _datetime, local_date
 from worldmock.recording_engine.events.models import RESOURCE_FLOWS_FIELD, EventDraft
@@ -36,6 +36,8 @@ from worldmock.simulation_engine.body.body import (
     next_shared_body_boundary_seconds,
     settle_shared_body,
 )
+from worldmock.simulation_engine.body.sleep import AWAKE_NAP_MAX_MINUTES, is_naturally_awake
+from worldmock.simulation_engine.commerce.fulfillment.receipt import settle_receipt
 from worldmock.simulation_engine.commerce.purchase.purchase_phases import (
     advance_phases,
     foreground_events,
@@ -70,7 +72,10 @@ from worldmock.simulation_engine.scheduling.clock.rhythm import (
     awake_duty_edge_times,
     decide_engine_rhythm,
     hold_body_settlements,
+    is_asleep,
+    local_hour,
     settle_engine_rhythm,
+    sleep_wake_at,
 )
 from worldmock.simulation_engine.scheduling.plans import day_planning, errands, reminders
 from worldmock.simulation_engine.world.context import EngineContext
@@ -88,6 +93,7 @@ from worldmock.state.interaction.requests import PlanDayRequest
 from worldmock.state.planning.events import ScheduledEvent, ScheduledKind
 from worldmock.state.planning.schedule import DayPlan, expired_plan_agent_ids, wake_categories
 from worldmock.state.world.kinds import ActivityKind, ActivityStatus
+from worldmock.state.world.orders import DeliveryState
 from worldmock.state.world.world import WorldState, active_activities
 
 _LOGGER = logging.getLogger(__name__)
@@ -232,6 +238,8 @@ class TimeAdvanceCoordinator:
             drafts, results = self._advance_activities(staged, target_epoch)
             staged, background, arrivals = self._process_scheduled(staged, target_epoch)
             drafts.extend(background)
+            staged, deferred = self._settle_woken_deliveries(staged, drafts)
+            drafts.extend(deferred)
             staged, credited = errands.settle(staged, drafts)
             drafts.extend(credited)
             boundary = RhythmBoundary(target_epoch, interval, arrivals, drafts)
@@ -479,6 +487,17 @@ class TimeAdvanceCoordinator:
             changed, content, flows = runtime.settle_completion(changed, activity, content)
             state.agents, state.activities, state.sessions = changed.agents, changed.activities, changed.sessions
             merged = {key: value for key, value in (("content", content), (RESOURCE_FLOWS_FIELD, flows)) if value}
+        elif activity.kind == ActivityKind.SLEEP and activity.status == ActivityStatus.ACTIVE:
+            body = state.agents[activity.agent_id].body
+            hour = local_hour(target, self.context.config.timezone)
+            if (activity.elapsed_seconds >= AWAKE_NAP_MAX_MINUTES * 60
+                    and is_naturally_awake(body.sleep_pressure, body.sleep_deficit_hours, hour,
+                                           body.chronotype_midsleep)):
+                state.activities[activity.activity_id] = activity.model_copy(
+                    update={"status": ActivityStatus.COMPLETED, "boundary_type": "natural_wake",
+                            "ended_at": target, "next_interaction_at": None},
+                    deep=True,
+                )
         changed = state.activities[activity.activity_id]
         if changed.status == ActivityStatus.ACTIVE and changed.next_interaction_at == target:
             state.activities[activity.activity_id] = schedule_feedback(
@@ -498,6 +517,40 @@ class TimeAdvanceCoordinator:
                  "agent_id": item.agent_id, "event_kind": item.kind.value, "scheduled_id": item.scheduled_id},
             )
         return state, drafts, arrivals
+
+    def _settle_woken_deliveries(
+        self, state: WorldState, drafts: list[EventDraft],
+    ) -> tuple[WorldState, list[EventDraft]]:
+        """@brief 睡中已送达暂存（arrived）的外卖在人物醒来当刻按到达先后统一结算收货与进食。"""
+        waiting = sorted(
+            (order for order in state.deliveries.values()
+             if order.status == "arrived" and not is_asleep(state, order.agent_id)),
+            key=lambda item: (item.arrived_at, item.order_id),
+        )
+        emitted: list[EventDraft] = []
+        for order in waiting:
+            cause_id = self._arrival_cause_id(order, drafts)
+            outcome = settle_receipt(state, self.context, order.order_id)
+            state = outcome.state
+            for receipt in outcome.receipts:
+                if receipt.data.get("kind") == "goods_received":
+                    receipt.caused_by = [cause_id]
+                emitted.append(receipt)
+        return state, emitted
+
+    def _arrival_cause_id(self, order: DeliveryState, drafts: list[EventDraft]) -> str:
+        """@brief 查回暂存外卖对应的真实 delivery_arrival 事件身份作为睡醒补结收货的唯一起因。"""
+        for event in drafts:
+            if (event.event_type == "environment_event" and event.data.get("kind") == "delivery_arrival"
+                    and any(row["order_id"] == order.order_id for row in event.data.get("orders", ()))):
+                return event.event_id
+        after = self.context.store.last_event_seq_before(order.arrived_at)
+        for event in self.context.store.read_agent_events("environment_event", order.agent_id, after=after):
+            if (event.data.get("kind") == "delivery_arrival"
+                    and any(row["order_id"] == order.order_id for row in event.data.get("orders", ()))):
+                return event.event_id
+        _LOGGER.error("Deferred delivery receipt has no committed arrival event: %s", order.order_id)
+        raise IntegrityError("Deferred delivery receipt has no committed arrival event")
 
     def _truncate(self, state: WorldState, now: int) -> list[EventDraft]:
         """@brief 在实验终点截断仍进行或暂停的活动并保留实际进度。"""
@@ -549,10 +602,14 @@ class TimeAdvanceCoordinator:
         return min(candidates)
 
     def _body_boundary_at(self, agent_id: int) -> int | None:
-        """@brief 按同人活动集合预测首个共同身体边界（含体感跨档与餐时窗口），空闲仍使用静息。"""
+        """@brief 按同人活动集合预测首个共同身体边界（含体感跨档、餐时窗口与睡中自然醒），空闲仍使用静息。"""
         agent = self.context.state.agents[agent_id]
         activities = active_activities(self.context.state, agent_id)
         current = self.context.state.current_time
+        sleeping = next((item for item in activities if item.kind == ActivityKind.SLEEP), None)
+        if sleeping is not None:
+            wake_at = sleep_wake_at(self.context.state, agent, self.context.config.timezone)
+            return wake_at if wake_at is not None and wake_at < sleeping.planned_end_at else None
         body_cfg = self.context.bodies[agent_id]
         clock = BoundaryClock(projection.hour_of_day(current, self.context.config.timezone),
                               meal_windows_by_agent(self.context.inputs.personas)[agent_id])

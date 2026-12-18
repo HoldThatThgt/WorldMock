@@ -4,7 +4,7 @@ from datetime import timedelta
 
 import pytest
 
-from tests.life.conftest import action_identity, advance_until_ready, conclude_request, purchase
+from tests.life.conftest import action_identity, advance_until_ready, conclude_request, purchase, use_app
 from tests.life.current_world import stage_moment
 from tests.life.environment_inputs import catalog_rows, copy_environment, write_catalog_rows
 from tests.life.environment_runtime import act, events, finish_activity, reach
@@ -169,6 +169,8 @@ def test_two_stores_on_one_content_app_pay_once_and_deliver_two_trips_with_two_f
     trips = scheduled_arrivals(engine)
     assert sorted(row.scheduled_id for row in trips) == [f"delivery-{order.order_id}" for order in orders]
     assert all(row.caused_by == [payment.event_id] for row in trips)
+    _, watching = act(engine, "wait-for-trips", use_app("哔哩哔哩"))
+    assert watching.status == "in_progress"
     reach(engine, max(row.due_at for row in trips))
     arrivals = business_events(engine, "delivery_arrival")
     assert sorted([row["order_id"] for row in arrival.data["orders"]] for arrival in arrivals) == [

@@ -3,7 +3,16 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from tests.life.conftest import SEARCH_TOOL, action_identity, advance_next, progress_calls, purchase, search_world
+from tests.life.conftest import (
+    SEARCH_TOOL,
+    action_identity,
+    advance_next,
+    conclude_pending,
+    progress_calls,
+    purchase,
+    search_world,
+    use_app,
+)
 from tests.life.current_world import stage_moment
 from tests.life.environment_inputs import catalog_rows, copy_environment, write_catalog_rows
 from tests.life.environment_runtime import act, events, observe_only, reach, until_ended
@@ -52,6 +61,9 @@ def test_rainy_lunch_from_menu_to_receipt(engine_factory, tmp_path):
     (pending,) = engine.context.state.deliveries.values()
     assert (pending.status, pending.total_price_fen, pending.expected_at) == ("pending", 5100, noon + 27 * 60)
     assert all(event.data.get("kind") != "goods_received" for event in events(engine))
+    conclude_pending(engine)
+    _, watching = act(engine, "wait-for-lunch", use_app("哔哩哔哩"))
+    assert watching.status == "in_progress"
     reach(engine, noon + 30 * 60)
     arrived = observe_only(engine, "lunch-arrived")["progress_layer"]["events"]
     (delivery,) = [row for row in arrived if row["type"] == "delivery"]

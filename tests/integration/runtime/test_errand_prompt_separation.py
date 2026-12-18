@@ -22,7 +22,7 @@ async def test_errand_arguments_never_become_memory_or_progress_parameters(engin
     arguments = {"items": [{"activity_name": name, "summary": "聊完了。", "memories": [memory],
                            "views": []}], "errands": errands}
     run = await host_run(engine, tmp_path / "agent")
-    await run.decide_turns(("conclude_activity", arguments), (MAIN_TOOL, main_arguments("sleep", "60")))
+    await run.decide_turns(("conclude_activity", arguments), (MAIN_TOOL, main_arguments("sleep", "45")))
     notes = engine.context.store.read_agent_events("memory_updated", 1)
     assert len(notes) == 1
     assert memory["text"] in json.dumps(notes[0].data, ensure_ascii=False)

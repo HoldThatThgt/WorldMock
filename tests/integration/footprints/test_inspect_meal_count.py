@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from scripts import inspect_run
-from tests.life.conftest import advance_until_ready, do_at, purchase
+from tests.life.conftest import advance_until_ready, conclude_pending, do_at, purchase, use_app
 from tests.life.environment_inputs import meal_environment, set_content
 from tests.life.environment_runtime import act, events, every_five_minutes, finish_activity, reach, until_ended
 
@@ -76,6 +76,10 @@ def test_meal_count_adds_location_meals_to_food_receipts(engine_factory, tmp_pat
     (order,) = engine.context.state.deliveries.values()
     rest = _start_rest(engine)
     until_ended(engine, rest.activity_id)
+    if engine.context.state.current_time < order.arrival_due_at():
+        conclude_pending(engine)
+        _, watching = act(engine, "wait-for-noodles", use_app("哔哩哔哩"))
+        assert watching.status == "in_progress"
     reach(engine, order.arrival_due_at())
     [received] = [row for row in events(engine, "environment_event") if row.data.get("kind") == "goods_received"]
     done = _finished(engine, rest.activity_id)

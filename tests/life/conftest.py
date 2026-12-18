@@ -725,11 +725,13 @@ def layer_start(observed: dict, name: str, action: str, detail: str | None = Non
     kind = tool_targets(observed)[name]["kind"]
     if kind == "location":
         if action == "sleep":
+            from worldmock.simulation_engine.body.sleep import AWAKE_NAP_MAX_MINUTES
+
             awake_capped = (
                 observed["environment_layer"]["body"]["sleepiness"] == "清醒"
                 and "至多小憩" in (row.get("note") or "")
             )
-            return sleep(120) if awake_capped else sleep()
+            return sleep(AWAKE_NAP_MAX_MINUTES) if awake_capped else sleep()
         return (travel if action == "travel" else do_at)(name, row["detail"])
     return purchase(name) if action == "purchase" else use_app(name)
 

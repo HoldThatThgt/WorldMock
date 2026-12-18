@@ -161,7 +161,11 @@ def test_invalid_food_cannot_produce_a_resource_change(parameters, calories):
 @pytest.mark.parametrize("hours", [0.0, 0.25, 1.0, 8.0, 24.0])
 def test_pressure_functions_are_exact_exponential_processes(hours):
     assert sleep.pressure_after_awake(0.3, hours) == pytest.approx(1 - 0.7 * math.exp(-hours / 18.2))
-    assert sleep.pressure_after_sleep(0.3, hours) == pytest.approx(0.3 * math.exp(-hours / 4.2))
+    assert sleep.pressure_after_sleep(0.3, hours, 8.0) == pytest.approx(0.3 * math.exp(-hours / 4.2))
+    for need in (7.0, 7.5, 9.0):
+        tau_s = 4.2 * (need / 8.0)
+        assert sleep.sleep_time_constant_hours(need) == pytest.approx(tau_s)
+        assert sleep.pressure_after_sleep(0.3, hours, need) == pytest.approx(0.3 * math.exp(-hours / tau_s))
 
 
 @pytest.mark.parametrize("need", [7.0, 7.5, 9.0])
@@ -172,11 +176,12 @@ def test_awake_debt_and_sleep_recovery_follow_personal_need(need):
     assert sleep.deficit_after_sleep(0, 1) == 0
 
 
-@pytest.mark.parametrize("function", [sleep.pressure_after_awake, sleep.pressure_after_sleep,
-                                     sleep.deficit_after_awake, sleep.deficit_after_sleep])
+@pytest.mark.parametrize("function", [sleep.pressure_after_awake, sleep.deficit_after_awake, sleep.deficit_after_sleep])
 def test_negative_sleep_process_duration_is_rejected(function):
     with pytest.raises(ValueError):
         function(0.2, -1)
+    with pytest.raises(ValueError):
+        sleep.pressure_after_sleep(0.2, -1, 7.5)
 
 
 @pytest.mark.parametrize("need", [6.999, 9.001])
@@ -194,6 +199,17 @@ def test_circadian_thresholds_are_periodic_and_have_a_positive_gap(hour):
     assert low == pytest.approx(sleep.wake_threshold(hour + 24))
     assert sleep.sleepiness(low, hour) == 0
     assert sleep.sleepiness(high, hour) == pytest.approx(1)
+
+
+def test_daan_asymmetric_circadian_wave_anchors_trough_at_midsleep_and_peak_in_evening_wake_maintenance_zone():
+    """Daan-Beersma-Borbély 非对称昼夜波形：睡眠中点取波谷 0.55，最高清醒阻力峰 0.79 落在中点前约 8h 的禁睡维持带。"""
+    mid = 5.2
+    assert sleep.sleep_onset_threshold(mid, mid) == pytest.approx(0.55, abs=1e-6)
+    assert sleep.wake_threshold(mid, mid) == pytest.approx(0.05, abs=1e-6)
+    peak_hour = (mid - 7.984) % 24.0
+    assert sleep.sleep_onset_threshold(peak_hour, mid) == pytest.approx(0.79, abs=1e-4)
+    assert sleep.sleep_onset_threshold(21.2, mid) > sleep.sleep_onset_threshold(17.2, mid)
+    assert sleep.sleep_onset_threshold(22.5, mid) > sleep.sleep_onset_threshold(17.2, mid)
 
 
 def test_future_body_boundary_is_strictly_future_and_sleep_does_not_offer_one(parameters):

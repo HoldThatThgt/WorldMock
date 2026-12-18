@@ -66,8 +66,8 @@ class DeliveryState(StrictModel):
     arrived_at: int | None = Field(default=None, ge=0)
     #: 本人实际收货完成时刻（UTC 纪元秒）。
     received_at: int | None = Field(default=None, ge=0)
-    #: 履约状态（已取消、待履约、到站待取或已送达）。
-    status: Literal["cancelled", "pending", "ready_for_pickup", "delivered"]
+    #: 履约状态（已取消、待履约、睡中已送达、到站待取或已送达）。
+    status: Literal["cancelled", "pending", "arrived", "ready_for_pickup", "delivered"]
     #: 配送路径地点序列；即时电子履约为空元组。
     path: tuple[str, ...]
     #: 关联配送行程标识；非外卖为空。
@@ -113,9 +113,9 @@ class DeliveryState(StrictModel):
     def validate_receipt_time(self) -> "DeliveryState":
         """@brief 未支付和取消无收货，已送达具有真实付款及收货时刻。"""
         shape = (self.arrived_at is not None, self.received_at is not None)
-        required = {"cancelled": (False, False), "pending": (False, False),
+        required = {"cancelled": (False, False), "pending": (False, False), "arrived": (True, False),
                     "ready_for_pickup": (True, False), "delivered": (True, True)}
-        paid_required = self.status in {"ready_for_pickup", "delivered"}
+        paid_required = self.status in {"arrived", "ready_for_pickup", "delivered"}
         invalid_payment = (paid_required and self.paid_at is None
                            or self.status == "cancelled" and self.paid_at is not None)
         if shape != required[self.status] or invalid_payment:
@@ -130,6 +130,9 @@ class DeliveryState(StrictModel):
         if self.received_at is not None and self.received_at < self.arrived_at:
             _LOGGER.error("Order receipt precedes arrival")
             raise ValueError("Order receipt precedes arrival")
+        if self.status == "arrived" and self.fulfillment != FulfillmentKind.DELIVERY:
+            _LOGGER.error("Only delivery orders may wait in arrived status")
+            raise ValueError("Only delivery orders may wait in arrived status")
         if self.status == "ready_for_pickup" and self.fulfillment != FulfillmentKind.STATION_PICKUP:
             _LOGGER.error("Only station pickup orders may be ready for pickup")
             raise ValueError("Only station pickup orders may be ready for pickup")

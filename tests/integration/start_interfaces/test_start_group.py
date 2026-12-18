@@ -263,13 +263,13 @@ def test_sleep_with_a_side_call_is_refused_with_its_own_fix(engine_factory):
     """睡眠与副调用同组：整组拒绝，改法是单独提交主工具，两条调用都负责。"""
     engine = engine_factory()
     before = _frozen(engine)
-    _, (main, side) = act_group(engine, "sleepy", sleep(60), use_app("哔哩哔哩"))
+    _, (main, side) = act_group(engine, "sleepy", sleep(45), use_app("哔哩哔哩"))
     assert _frozen(engine) == before
     assert main.error_code == side.error_code == "RESOURCE_CONFLICT"
     assert main.data["reason"] == "Sleep requires the second activity slot to be empty." + _SUFFIX
     assert main.data["fix"] == "Submit start_main_activity alone to sleep." and main.data["next_step"] is None
     assert main.data["unmet"] == [] and [item["path"][1] for item in main.data["items"]] == [0, 1]
-    assert [item["written"] for item in main.data["items"]] == ["60", ["哔哩哔哩"]]
+    assert [item["written"] for item in main.data["items"]] == ["45", ["哔哩哔哩"]]
 
 
 def test_sleep_with_slot_two_occupied_is_refused_with_its_own_next_step(engine_factory):
@@ -277,7 +277,7 @@ def test_sleep_with_slot_two_occupied_is_refused_with_its_own_next_step(engine_f
     engine = engine_factory()
     _, video = act(engine, "video", use_app("哔哩哔哩"))
     assert video.status == "in_progress" and advance_until_ready(engine)
-    _, result = act(engine, "sleepy", sleep(60))
+    _, result = act(engine, "sleepy", sleep(45))
     assert result.status == "rejected" and result.error_code == "RESOURCE_CONFLICT"
     assert result.message == "Sleep requires the second activity slot to be empty."
     assert result.data["next_step"] == "Conclude or pause the second activity first."
@@ -423,17 +423,17 @@ def test_rejected_start_group_is_remembered_once_and_corrected_only_on_its_own_t
     """被拒的开始组在进度层 rejected_today 里每条负责的调用一行，同一决策的两条拒绝只计一次；之后受理副工具的一条
     调用，只有明细路径指向副调用的那一行记下改正后的写法。"""
     engine = engine_factory()
-    _, (main, side) = act_group(engine, "sleepy", sleep(60), use_app("哔哩哔哩"))
+    _, (main, side) = act_group(engine, "sleepy", sleep(45), use_app("哔哩哔哩"))
     assert (main.status, side.status) == ("rejected", "rejected")
     observed, video = act(engine, "video", use_app("抖音"))
     reason = "Sleep requires the second activity slot to be empty."
     remembered = sorted(observed["progress_layer"]["rejected_today"], key=lambda row: str(row["written"]))
     assert [(row["written"], row["why"], row["times"], row["accepted_as"]) for row in remembered] == [
-        ("60", reason, 1, None), (["哔哩哔哩"], reason, 1, None)]
+        ("45", reason, 1, None), (["哔哩哔哩"], reason, 1, None)]
     assert video.status == "in_progress", video.error_code
     later = engine.observations.build_wakeup_observation(engine.context.state.agents[1])[0]["progress_layer"]["rejected_today"]
     corrected = {str(row["written"]): (row["times"], row["accepted_as"]) for row in later}
-    assert corrected == {"60": (1, None), str(["哔哩哔哩"]): (1, ["抖音"])}
+    assert corrected == {"45": (1, None), str(["哔哩哔哩"]): (1, ["抖音"])}
 
 
 

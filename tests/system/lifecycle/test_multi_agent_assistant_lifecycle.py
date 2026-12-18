@@ -509,8 +509,18 @@ async def _run_simultaneous_subsessions(tmp_path: Path, label: str, delays: dict
                 return _as_model_response(_tool_completion(SEARCH_TOOL, {
                     "query": "柠檬茶", "prefer": "美团",
                 }, "a2-search", model=self._model))
+            phases, _, tail = _current_activity_phases(request)
+            called = {tc["function"]["name"] for m in tail if m.get("role") == "assistant"
+                      for tc in m.get("tool_calls", ())}
+            pending = [name for name, ph in phases.items() if ph == "刚结束"]
+            if pending and "conclude_activity" not in called:
+                return _as_model_response(_tool_completion("conclude_activity", {
+                    "items": [{"activity_name": n, "summary": "收尾完成。", "memories": [], "views": []}
+                              for n in pending],
+                    "errands": [],
+                }, f"conclude-{aid}-{idx}", model=self._model))
             return _as_model_response(_tool_completion(
-                "start_main_activity", main_arguments("sleep", "60"), f"sleep-{aid}-{idx}", model=self._model,
+                "start_main_activity", main_arguments("sleep", "45"), f"sleep-{aid}-{idx}", model=self._model,
             ))
 
         async def close(self) -> None:
@@ -620,7 +630,7 @@ class _ReplayableChainBackend:
             # 第 3 轮（测试休息结束唤醒）：父运行在此处返回 HTTP 400 模拟中断；resume 子运行从上一检查点继续，先收尾测试休息再追问 ChatGPT(new_chat=False)
             # 第 4 轮（追问恢复）：调 ask_assistant(Claude, new_chat=True)
             # 第 5 轮（Claude 恢复）：调 search_world
-            # 第 6 轮（搜索恢复）：睡 60 分钟直至一小时窗口正常结束
+            # 第 6 轮（搜索恢复）：睡 45 分钟直至一小时窗口正常结束
             phases, _, tail = _current_activity_phases(body)
             called = {tc["function"]["name"] for m in tail if m.get("role") == "assistant"
                       for tc in m.get("tool_calls", ())}
@@ -656,7 +666,7 @@ class _ReplayableChainBackend:
                     "query": "柠檬茶", "prefer": "美团",
                 }, "act-5-search", model=model)
             return 200, _tool_completion(
-                "start_main_activity", main_arguments("sleep", "60"), f"act-sleep-{self.action_turn}", model=model,
+                "start_main_activity", main_arguments("sleep", "45"), f"act-sleep-{self.action_turn}", model=model,
             )
 
 

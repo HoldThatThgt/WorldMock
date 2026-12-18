@@ -111,7 +111,7 @@ def _default_sleep(state, agent_id: int, timezone_name: str):
     hour = hour_of_day(state.current_time, timezone_name)
     body = state.agents[agent_id].body
     current = sleepiness(body.sleep_pressure, hour, body.chronotype_midsleep)
-    if long_sleep_allowed(current, body.sleep_deficit_hours, body.sleep_need_hours):
+    if long_sleep_allowed(current, body.sleep_deficit_hours, body.sleep_need_hours, hour, body.chronotype_midsleep):
         return sleep()
     return sleep(AWAKE_NAP_MAX_MINUTES)
 

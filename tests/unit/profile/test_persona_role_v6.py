@@ -337,8 +337,8 @@ def test_compile_sleep_style_covers_chronotype_and_need_bands_without_digits() -
     assert compile_sleep_style(5.2, 7.0) == (
         "作息偏晚睡晚起，傍晚到前半夜精神清醒，常在凌晨入睡、上午晚些起床；日常睡眠时长偏短，睡够即可恢复精力"
     )
-    assert compile_sleep_style(23.5, 7.5) == "作息偏早睡早起，入夜较早犯困，清晨醒得早；日常睡眠时长适中"
-    assert compile_sleep_style(4.0, 7.5) == "作息居中规律，常在午夜前后入睡、早晨起床；日常睡眠时长适中"
+    assert compile_sleep_style(23.5, 7.5) == "作息偏早睡早起，入夜较早犯困，清晨醒得早；日常睡眠时长适中，睡够即醒不必多睡"
+    assert compile_sleep_style(4.0, 7.5) == "作息居中规律，常在午夜前后入睡、早晨起床；日常睡眠时长适中，睡够即醒不必多睡"
     assert compile_sleep_style(6.5, 8.5) == (
         "作息明显偏晚，前半夜到凌晨仍清醒，常在深更入睡、临近中午起床；日常需要较充足的睡眠时长才能睡饱"
     )

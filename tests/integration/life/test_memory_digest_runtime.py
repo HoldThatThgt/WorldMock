@@ -218,7 +218,7 @@ def test_day_digest_payload_numbers_category_parts_of_full_entries(engine_factor
             {"编号": "n2", "时刻": "08:10", "核验": ["开始购买柠檬茶"]},
             {"编号": "n3", "时刻": "08:12", "核验": ["买柠檬茶1份，17元，预计08:28送到家"], "自述": ["购买柠檬茶：收尾。"]},
             {"编号": "n4", "时刻": "15:42", "核验": ["08:29 送达柠檬茶。天气使配送多用了1分钟22秒，比下单预计晚41秒",
-                                           "08:29 三杯咖啡 · 柠檬茶：这份品质好"]}],
+                                           "三杯咖啡 · 柠檬茶：这份品质好"]}],
         "工作": [],
         "生活": [
             {"编号": "n5", "时刻": "08:00", "核验": ["开始测试闲聊、搜索柠檬茶"], "自述": ["进展·测试闲聊：继续。"]},
@@ -442,11 +442,11 @@ def _month_end(persona, config):
 
 
 def _resting(engine, label) -> None:
-    """当天 22:00 之前在家没事做时做一次「测试休息」，其余照 settle_decision（22:00 起在家睡觉过夜）。"""
+    """当天 23:00 之前在家没事做时做一次「测试休息」，其余照 settle_decision（23:00 起在家睡觉过夜）。"""
     state = engine.context.state
     busy = [item for item in state.activities.values()
             if item.status in {"active", "paused"} or item.concluded_at is None]
-    bedtime = _at(f"{local_date(state.current_time, ZONE)}T22:00:00")
+    bedtime = _at(f"{local_date(state.current_time, ZONE)}T23:00:00")
     if not busy and state.current_time < bedtime:
         _, rest = act(engine, label, do_at("家", "测试休息"))
         assert rest.status == "in_progress", rest.error_code
@@ -455,7 +455,7 @@ def _resting(engine, label) -> None:
 
 
 def _evening(engine, until: int | None = None) -> None:
-    """20:00 起在家：测试闲聊与买柠檬茶同组开始，之后 22:00 之前没事做就做「测试休息」，22:00 起睡觉跨过零点；停在 until
+    """20:00 起在家：测试闲聊与买柠檬茶同组开始，之后 23:00 之前没事做就做「测试休息」，23:00 起睡觉跨过零点；停在 until
     或下一个零点。"""
     stage_day_plan(engine, submitted=True)
     _, started = act_group(engine, "pair", do_at("家", "测试闲聊"), purchase("柠檬茶"))

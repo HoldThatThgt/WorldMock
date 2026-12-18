@@ -94,7 +94,7 @@ def test_current_location_lists_every_unit_then_sleep_with_eight_keys(engine_fac
         {"action": "interact", "detail": "测试休息", "available": True, "reason": None, "price": None,
          "duration": "约 15 分钟", "quantity": None, "note": None},
         {"action": "sleep", "detail": None, "available": True, "reason": None, "price": None,
-         "duration": None, "quantity": None, "note": "现在不欠觉；此刻清醒，至多小憩 120 分钟"}]}
+         "duration": None, "quantity": None, "note": "现在不欠觉；此刻清醒，至多小憩 45 分钟"}]}
     assert all(list(row) == _ROW_KEYS for target in observed["tool_layer"]["targets"] for row in target["actions"])
     validate_layer(observed["tool_layer"])
     binding = next(row for row in observed["interaction_bindings"] if row["object"] == "家")
@@ -129,7 +129,7 @@ def test_compact_rendering_groups_units_and_round_trips(engine_factory):
          "targets": [{"name": "家", "detail": "测试闲聊", "duration": "约 10 分钟"},
                      {"name": "家", "detail": "测试休息", "duration": "约 15 分钟"}]},
         {"kind": "location", "action": "sleep", "shared": {
-            "state": "全天营业", "available": True, "note": "现在不欠觉；此刻清醒，至多小憩 120 分钟"},
+            "state": "全天营业", "available": True, "note": "现在不欠觉；此刻清醒，至多小憩 45 分钟"},
          "targets": [{"name": "家"}]}]
     assert expand_tool_layer(compact)["targets"] == layer["targets"]
     validate_layer(compact)

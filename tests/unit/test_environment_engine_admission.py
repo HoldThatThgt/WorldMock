@@ -296,7 +296,7 @@ def test_assistant_call_claims_second_slot_and_allows_in_transit_or_departure(en
     eng = engine_factory(MULTI_AGENT_ENVIRONMENT_ROOT)
     submit_barrier(eng, {
         1: (ASSISTANT_TOOL, ask_assistant("ChatGPT", "出发前顺手问一句")),
-        2: (MAIN_TOOL, sleep(60)),
+        2: (MAIN_TOOL, sleep(45)),
     })
     observed = observe_only(eng, "leave-while-asking")
     leave_call = observed_call(observed, travel("公司", "步行"))
@@ -334,7 +334,7 @@ def test_due_assistant_blocks_engine_clock_advance_and_host_step(engine_factory)
     engine = engine_factory(MULTI_AGENT_ENVIRONMENT_ROOT)
     receipt, _ = submit_barrier(engine, {
         1: (ASSISTANT_TOOL, ask_assistant("ChatGPT", "帮我看看今天上午怎么安排")),
-        2: (MAIN_TOOL, sleep(60)),
+        2: (MAIN_TOOL, sleep(45)),
     })
     assert receipt.committed_agent_ids == (1, 2)
     while not engine.due_assistants():
@@ -381,7 +381,7 @@ def test_assistant_fact_guard_footprint_isolation_and_quality_classification(eng
             pending = pending_names(w2.observation)
             if pending:
                 sb2.dispatch_world_tool("conclude_activity", conclude_request(*pending), f"{w2.wakeup_id}:action:0001")
-            sb2.dispatch_world_tool(MAIN_TOOL, sleep(60), f"{w2.wakeup_id}:action:0002")
+            sb2.dispatch_world_tool(MAIN_TOOL, sleep(45), f"{w2.wakeup_id}:action:0002")
             engine.commit_barrier([sb2.finish_wakeup(None, stub_day_session(w2))])
         else:
             advance_next(engine)
@@ -408,7 +408,7 @@ def test_assistant_fact_guard_footprint_isolation_and_quality_classification(eng
             )
             outcomes.append(sb.finish_wakeup(suspended, stub_day_session(w)))
         else:
-            sb.dispatch_world_tool(MAIN_TOOL, sleep(60), f"{w.wakeup_id}:action:0002")
+            sb.dispatch_world_tool(MAIN_TOOL, sleep(45), f"{w.wakeup_id}:action:0002")
             outcomes.append(sb.finish_wakeup(None, stub_day_session(w)))
     engine.commit_barrier(outcomes)
 

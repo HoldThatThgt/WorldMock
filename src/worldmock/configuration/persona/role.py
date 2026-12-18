@@ -51,7 +51,7 @@ _LATE_CHRONOTYPE_CLAUSE: str = "作息明显偏晚，前半夜到凌晨仍清醒
 
 #: 每日睡眠需要量的三档定性时长子句，不含任何数字。
 _SHORT_NEED_CLAUSE: str = "日常睡眠时长偏短，睡够即可恢复精力"
-_MODERATE_NEED_CLAUSE: str = "日常睡眠时长适中"
+_MODERATE_NEED_CLAUSE: str = "日常睡眠时长适中，睡够即醒不必多睡"
 _LONG_NEED_CLAUSE: str = "日常需要较充足的睡眠时长才能睡饱"
 
 #: 统一静态 Role 生理层作息习惯的十二项封闭定性中文句元组。

@@ -100,7 +100,7 @@ def _settle_other_wakeup(engine, wakeup):
     if has_active:
         sb.dispatch_world_tool("continue_activity", {"reason": None}, f"{wakeup.wakeup_id}:auto-cont")
     else:
-        sb.dispatch_world_tool(MAIN_TOOL, sleep(120), f"{wakeup.wakeup_id}:auto-slp")
+        sb.dispatch_world_tool(MAIN_TOOL, sleep(45), f"{wakeup.wakeup_id}:auto-slp")
     return sb.finish_wakeup(None, stub_day_session(wakeup))
 
 
@@ -435,7 +435,7 @@ def test_assistant_slot_admission_duration_stream_navigation_and_early_cancellat
             ToolInvocation(1, "w-bad", "w-bad:action:0001", ASSISTANT_TOOL,
                            {"app": "ChatGPT", "prompt": "你好", "new_chat": "bad"}, "a" * 64, "ev-bad", obs_sleep, None),
         )
-    act(sleep_eng, "sleep-now", sleep(60), MAIN_TOOL)
+    act(sleep_eng, "sleep-now", sleep(45), MAIN_TOOL)
     with pytest.raises(BusinessRuleError, match="RESOURCE_CONFLICT"):
         start_assistant(
             sleep_eng.context,
@@ -560,7 +560,7 @@ def test_assistant_threads_12_turn_fifo_midnight_persistence_new_chat_and_extern
             if pend:
                 sb.dispatch_world_tool("conclude_activity", conclude_request(*pend), f"{wk.wakeup_id}:end")
             if not any(a.status == ActivityStatus.ACTIVE for a in engine.context.state.activities.values()):
-                sb.dispatch_world_tool(MAIN_TOOL, sleep(60), f"{wk.wakeup_id}:sleep")
+                sb.dispatch_world_tool(MAIN_TOOL, sleep(45), f"{wk.wakeup_id}:sleep")
             else:
                 sb.dispatch_world_tool("continue_activity", {"reason": None}, f"{wk.wakeup_id}:cont")
             engine.commit_barrier([sb.finish_wakeup(None, stub_day_session(wk))])
@@ -790,7 +790,7 @@ def test_assistant_context_view_queries_transit_anchoring_and_secondary_fact_gua
     stage_day_plan(transit_eng, agent_id=2)
     _, [trip_aid, _] = submit_barrier(transit_eng, {
         1: (MAIN_TOOL, travel("乙城枢纽", "驾车")),
-        2: (MAIN_TOOL, sleep(120)),
+        2: (MAIN_TOOL, sleep(45)),
     })
     trip = action_result(transit_eng, trip_aid)
     assert trip.status == "in_progress"

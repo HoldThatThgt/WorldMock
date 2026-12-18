@@ -38,9 +38,8 @@ def _evening(persona, config):
 
 
 def _sleep_through(engine, activity_id: str) -> None:
-    """逐边界推进到睡眠的计划结束；零点边界照运行宿主的零点推进先生成当日计划。"""
-    planned_end = engine.context.state.activities[activity_id].planned_end_at
-    while engine.context.state.current_time < planned_end:
+    """逐边界推进到睡眠结束；零点边界照运行宿主的零点推进先生成当日计划。"""
+    while engine.context.state.activities[activity_id].status == "active":
         advance_next(engine)
 
 

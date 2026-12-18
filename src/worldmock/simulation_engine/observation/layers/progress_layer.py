@@ -39,7 +39,7 @@ from worldmock.simulation_engine.observation.wording.settled_text import receipt
 from worldmock.simulation_engine.observation.targets.tool_layer import LayerContext
 
 #: 订单仍在途的状态（相关记录受保护）。
-OPEN_ORDER_STATUSES = frozenset({"pending", "ready_for_pickup"})
+OPEN_ORDER_STATUSES = frozenset({"pending", "arrived", "ready_for_pickup"})
 #: 被进度层消费的两种个人事务事件（人物可见）→ 记录类型；其余四种事务事件只供审计与指标，不进进度层。
 _ERRAND_RECORDS = {REMINDED_KIND: "errand_reminder", COMPLETED_KIND: "errand_completed"}
 #: 记忆事实的环境事件种类：它们的事实写进记忆层「今天」的条目，进度层只写序号大于已发布界的。
@@ -268,10 +268,11 @@ def _delivery_records(context: LayerContext, event: Event) -> list[_Record]:
         if order["agent_id"] != context.agent_id:
             continue
         messages = {"pending": "等待送达",
+                    "arrived": f"已送到{places[order['destination_id']]}",
                     "ready_for_pickup": f"已到{places[order['destination_id']]}，请本人领取",
                     "delivered": f"已送到{places[order['destination_id']]}"}
-        if not records and order["status"] == "delivered":
-            messages["delivered"] += delivery_delay_phrase(event.data)
+        if not records and order["status"] in {"arrived", "delivered"}:
+            messages[order["status"]] += delivery_delay_phrase(event.data)
         record = {"occurred_at": iso_time(event.occurred_at, zone), "type": "delivery",
                   "order": order_label(order, names, (zone, now)),
                   "status": order["status"], "message": messages[order["status"]]}

@@ -31,6 +31,8 @@ from tests.life.conftest import (  # noqa: E402
 from worldmock.agents.life_agent import LifeAgent, person_inputs  # noqa: E402
 from worldmock.agents.memory.workspace import agent_workspace  # noqa: E402
 from worldmock.agents.prompt import prompt_capacity  # noqa: E402
+from worldmock.agents.prompt.life_prompt import user_layer  # noqa: E402
+from worldmock.agents.prompt.tool_groups import expand_tool_layer  # noqa: E402
 from worldmock.configuration.inputs.environment import load_environment  # noqa: E402
 from worldmock.configuration.model.model_registry import ModelRegistry  # noqa: E402
 from worldmock.foundation.errors import BusinessRuleError  # noqa: E402
@@ -87,6 +89,25 @@ def test_model_registry_routes_distinct_models_per_agent_and_stage() -> None:
     )
 
 
+def _pending_names(messages: list[dict]) -> list[str]:
+    """@brief 从当前日会话消息折算尚未收尾的「刚结束」活动名称。"""
+    user_idx = max(i for i, m in enumerate(messages) if m["role"] == "user")
+    tool_layer = expand_tool_layer(user_layer(json.loads(messages[user_idx]["content"]), "工具层"))
+    phases = {row["name"]: row["phase"] for row in tool_layer["targets"] if row.get("kind") == "activity"}
+    for msg in messages[user_idx + 1:]:
+        if msg.get("role") != "tool":
+            continue
+        deltas = json.loads(msg["content"]).get("changes", {}).get("工具层", {}).get("group_deltas", {})
+        for row in deltas.get("removed", ()):
+            if row.get("kind") == "activity":
+                phases.pop(row["name"], None)
+        for key in ("added", "updated"):
+            for row in deltas.get(key, ()):
+                if row.get("kind") == "activity":
+                    phases[row["name"]] = row["phase"]
+    return [name for name, phase in phases.items() if phase == "刚结束"]
+
+
 async def _run_with_delays(tmp_path: Path, name: str, delays: dict[str, float],
                            monkeypatch) -> tuple[list[dict], str, str]:
     """按给定各模型请求人工网络延迟执行真实多人物 RunHost，返回规范事件序列、random_state 与快照哈希。"""
@@ -126,8 +147,15 @@ async def _run_with_delays(tmp_path: Path, name: str, delays: dict[str, float],
                 if profile.requested_model == "test-model" and idx == 0:
                     return _ModelResponse("a1-sw", SEARCH_TOOL, json.dumps({"query": "柠檬茶", "prefer": "美团"},
                                                                            ensure_ascii=False))
+                pending = _pending_names(request["messages"])
+                if pending:
+                    return _ModelResponse(f"c-{profile.requested_model}-{idx}", "conclude_activity", json.dumps({
+                        "items": [{"activity_name": n, "summary": "睡醒了。", "memories": [], "views": []}
+                                  for n in pending],
+                        "errands": [],
+                    }, ensure_ascii=False))
                 return _ModelResponse(f"m-{profile.requested_model}-{idx}", MAIN_TOOL,
-                                      json.dumps(main_arguments("sleep", "60"), ensure_ascii=False))
+                                      json.dumps(main_arguments("sleep", "45"), ensure_ascii=False))
 
             async def close(self) -> None:
                 return None
@@ -197,7 +225,7 @@ async def test_cross_agent_conflict_rolls_back_agent_2_without_corrupting_memory
                                                             ensure_ascii=False))
     sleep_2_initial = _ModelResponse("c-2-bad", MAIN_TOOL, json.dumps(main_arguments("interact", "家", "测试休息"),
                                                                        ensure_ascii=False))
-    sleep_2_retry = _ModelResponse("c-2-retry", MAIN_TOOL, json.dumps(main_arguments("sleep", "60"),
+    sleep_2_retry = _ModelResponse("c-2-retry", MAIN_TOOL, json.dumps(main_arguments("sleep", "45"),
                                                                       ensure_ascii=False))
 
     class _RouterModel:

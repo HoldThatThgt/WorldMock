@@ -32,7 +32,7 @@ def todo_layer(context: LayerContext, store: FootprintStore) -> dict:
 
 
 def open_orders(state: WorldState, agent_id: int) -> tuple[DeliveryState, ...]:
-    """@brief 本人的在途订单：已付款、还没收到（pending 或 ready_for_pickup）的商品履约记录，按预计到达与订单身份升序；
+    """@brief 本人的在途订单：已付款、还没收到（pending、arrived 或 ready_for_pickup）的商品履约记录，按预计到达与订单身份升序；
     待办层与零点计划共用。"""
     return tuple(sorted((order for order in state.deliveries.values()
                          if order.agent_id == agent_id and order.paid_at is not None

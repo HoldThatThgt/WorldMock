@@ -179,6 +179,8 @@ def test_takeaway_arrival_is_caused_by_its_payment_and_the_receipt_by_that_arriv
     (scheduled,) = [row for row in engine.context.state.pending_events if row.kind == "delivery_arrival"]
     assert scheduled.scheduled_id == f"delivery-{order.order_id}" and scheduled.due_at == order.arrival_due_at()
     assert scheduled.caused_by == [payment.event_id]
+    _, watching = act(engine, "wait-for-takeaway", use_app("哔哩哔哩"))
+    assert watching.status == "in_progress"
     reach(engine, order.arrival_due_at())
     (arrival,) = business_events(engine, "delivery_arrival")
     assert arrival.occurred_at == order.arrival_due_at() and arrival.caused_by == [payment.event_id]

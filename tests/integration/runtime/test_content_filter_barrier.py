@@ -78,6 +78,11 @@ def _replace_app_contents(root: Path, app_rows: list[dict[str, Any]]) -> None:
         seen_apps.update(app_ids)
     merged = sorted([*location_rows, *placeholders, *app_rows], key=lambda item: item["content_id"])
     write_catalog_rows(root, "content-catalog.jsonl", merged)
+    for persona_file in (root / "personas").glob("*.toml"):
+        raw = persona_file.read_text(encoding="utf-8")
+        persona_file.write_text(
+            raw.replace("sleep_debt_hours = 0.0", "sleep_debt_hours = 10.0"), encoding="utf-8", newline="\n",
+        )
 
 
 def _tool_reply(tool_calls: list[tuple[str, str, Any]], *, model: str = "test-model") -> Any:
@@ -405,6 +410,80 @@ def test_pinned_push_fast_path_bypasses_content_filter(tmp_path: Path) -> None:
         assert dy_acts[0].approved_queue == ()
         # 整个过程仅 09:00 推送时调用过 1 次 content_filter，打开抖音未再调用。
         assert len(filter_client.calls) == 1
+    finally:
+        drive(host.close())
+
+
+def test_opening_pending_push_with_detail_recalls_consumes_and_certifies_push_opened(tmp_path: Path) -> None:
+    """@brief Issue #26：带非空 detail 打开存在未释放推送的应用时，本应用推送不被 reserved 剔除，选中后标记 opened、播完释放并通过导出认证。"""
+    from worldmock.recording_engine.projections.activities.app_usage import project_app_usage
+    from worldmock.recording_engine.validation.invariants import validate_footprint_facts
+    from worldmock.simulation_engine.activities.lifecycle.sessions import current_session
+
+    root = copy_environment(tmp_path / "detail-push-env")
+    _replace_app_contents(root, [
+        _short_row("c-dy-pin", "douyin", "75mm中长焦校园扫街构图教学", pushable=True),
+        _short_row("c-dy-other", "douyin", "日常随手拍合集", pushable=True),
+    ])
+
+    action_client = _ScriptedActionClient([
+        _tool_reply([("tc-sleep", MAIN_TOOL, sleep(65))]),
+    ])
+    filter_client = StubContentFilterClient(responses=[
+        content_filter_response("push", ["c-dy-pin"], "推送校园扫街构图教学。"),
+        content_filter_response("single", ["c-dy-pin"], "命中人物指定的推送构图教学。"),
+    ])
+    host, run_dir = _start_host(tmp_path, root, action_client, filter_client, run_name="detail-push-run")
+    try:
+        while len(filter_client.calls) == 0:
+            drive(host.step())
+        assert len(filter_client.calls) == 1
+        sleep_id = next(iter(host.engine.context.state.activities))
+        while host.engine.context.state.activities[sleep_id].status == ActivityStatus.ACTIVE:
+            drive(host.step())
+        sleep_name = host.engine.context.state.activities[sleep_id].name
+
+        # 带着非空 detail 去点开刚收到的抖音推送，验证不会因 reserved 自锁失败。
+        action_client._script = [
+            _tool_reply([(
+                "tc-conc", "conclude_activity",
+                {"items": [{"activity_name": sleep_name, "summary": "睡醒了", "memories": [], "views": []}],
+                 "errands": []},
+            )]),
+            _tool_reply([("tc-open-dy-detail", SIDE_TOOL, use_app("抖音", detail="看推送里的75mm中长焦校园扫街构图教学"))]),
+        ]
+        drive(host.step())
+
+        assert len(filter_client.calls) == 2
+        interact_payload = json.loads(filter_client.calls[1]["messages"][1]["content"])
+        assert interact_payload["candidates"][0]["content_id"] == "c-dy-pin"
+        dy_acts = [
+            item for item in host.engine.context.state.activities.values()
+            if item.data.get("app_id") == "douyin"
+        ]
+        assert len(dy_acts) == 1
+        assert dy_acts[0].data["content_id"] == "c-dy-pin"
+        assert dy_acts[0].data["pinned_by_push_id"] is not None
+        assert dy_acts[0].autoplay_enabled is False
+        assert dy_acts[0].approved_queue == ()
+
+        # 播完该条后推送释放（单步推进可能已自动播完），导出 app_usage 必含 push_opened 且通过 validate_export 认证。
+        while host.engine.context.state.activities[dy_acts[0].activity_id].status == ActivityStatus.ACTIVE:
+            drive(host.step())
+        sess_after = current_session(host.engine.context.state, 1)
+        assert sess_after is not None and sess_after.app_pushes["douyin"].status == "released"
+
+        export_dir = tmp_path / "exported-detail-push"
+        export_run(host.engine.context.store, host.engine.context.store.last_event_seq, export_dir)
+        events = [json.loads(line) for line in (export_dir / "events.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+        activities = [json.loads(line) for line in (export_dir / "activities.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+        purchases = [json.loads(line) for line in (export_dir / "purchases.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+        usage_rows = [json.loads(line) for line in (export_dir / "app-usage.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+        assert project_app_usage(events) == usage_rows
+        validate_footprint_facts(
+            events, activities, purchases, usage_rows, host.engine.context.state.model_dump(mode="json"),
+        )
+        assert any(row["fact_kind"] == "push_opened" and row["content_id"] == "c-dy-pin" for row in usage_rows)
     finally:
         drive(host.close())
 

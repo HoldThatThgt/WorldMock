@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from tests.life.conftest import purchase, search_world, target_actions, tool_targets, travel, use_app
+from tests.life.conftest import do_at, purchase, search_world, target_actions, tool_targets, travel, use_app
 from tests.life.current_world import stage_moment
 from tests.life.environment_runtime import act, act_group, conclude_app_use, events, finish_activity, observe_only, reach
 from tests.life.phone_records import foreground, moment, paying_label, phone_environment, phone_window
@@ -200,6 +200,9 @@ def test_coffee_decision_is_refused_then_bought_with_prefer(engine_factory, tmp_
         "iced-americano", "cafe", "luckin", moment(9, 1))
     details = public_result(bought.model_dump(mode="json"), engine.context.inputs)["details"]
     assert [row["channel"] for row in details["purchases"]] == ["瑞幸咖啡"]
+    finish_activity(engine, bought, "coffee-buy-done")
+    _, resting = act(engine, "wait-for-coffee", do_at("家", "测试休息"))
+    assert resting.status == "in_progress"
     reach(engine, moment(9, 1))
     assert engine.context.state.deliveries[order.order_id].received_at == moment(9, 1)
     assert not [item for item in engine.context.state.activities.values()

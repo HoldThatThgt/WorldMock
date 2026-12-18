@@ -96,8 +96,9 @@ def _settling(state, agent_id: int, context) -> tuple[str, object]:
         hour = hour_of_day(state.current_time, context.inputs.config.timezone)
         body = state.agents[agent_id].body
         current = sleepiness(body.sleep_pressure, hour, body.chronotype_midsleep)
-        request = sleep() if long_sleep_allowed(current, body.sleep_deficit_hours, body.sleep_need_hours) else sleep(
-            AWAKE_NAP_MAX_MINUTES)
+        request = (sleep() if long_sleep_allowed(current, body.sleep_deficit_hours, body.sleep_need_hours,
+                                                 hour, body.chronotype_midsleep)
+                   else sleep(AWAKE_NAP_MAX_MINUTES))
     else:
         request = travel(context.catalog.locations[home_id].display_name)
     return tool_of(request), request

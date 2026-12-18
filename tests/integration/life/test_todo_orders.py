@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from tests.integration.life.test_grocery_cooking import _six_days, _until_free
-from tests.life.conftest import do_at, purchase, travel
+from tests.life.conftest import conclude_pending, do_at, purchase, travel, use_app
 from tests.life.environment_runtime import act, finish_activity, observe_only, reach, until_ended
 from worldmock.agents.prompt.prompt_schemas import validate_layer
 from worldmock.foundation.time.readable import iso_time
@@ -50,6 +50,9 @@ def test_a_paid_delivery_is_an_order_in_transit_until_it_arrives(engine_factory)
     (row,) = _orders(engine, "paid")
     assert list(row) == ["order", "status", "destination", "expected_at"]
     assert row == _row(engine, paid, "家") and row["status"] == "pending"
+    conclude_pending(engine)
+    _, watching = act(engine, "wait-for-takeaway", use_app("哔哩哔哩"))
+    assert watching.status == "in_progress"
     reach(engine, paid.arrival_due_at())
     assert engine.context.state.deliveries[order.order_id].status == "delivered"
     assert _orders(engine, "delivered") == []

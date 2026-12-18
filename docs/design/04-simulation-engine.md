@@ -164,7 +164,7 @@ flowchart LR
   - 否则校验 `agent.callback_states[location.sleep_consumes_state] >= 1`：不足时以 `ACTIVITY_PRECONDITION_UNMET` 拒绝，沿用共享 `state_unavailable_reason`（按 `goods_id` 升序汇总该状态 `reset_on_goods` 与 `gain_on_goods` 的并集商品名以 ` or ` 连接）；
   - 扣减成立开始睡眠时，在同一事务内将该状态减 `1`（写出 `ConsumeOnStartResult(content_id=None)`，由 `AgentSandbox` 与 `BarrierMerger` 共用的 `_start_effects` 按实际动作绑定 `CallbackCause("action", "sleep", ...)` 与锚点 `<action_id>:consume`），并按本地钟面 `06:00` 日切规则写入 `lodging_stays[location_id] = checkout_epoch`：入住当地时刻在 `00:00` 至 `05:59` 之间设 `checkout_epoch` 为**当日 `12:00:00`**，在 `06:00` 及以后设为**次日 `12:00:00`**。
   - 入住有效期内即使睡着跨越 `12:00:00` 也照常睡到计划结束、不打断当次睡眠；在 `12:00:00` 及之后再次新开睡眠时有效期已过，须重新核验并扣减 `1` 点状态。
-- **生理困意与跨日欠觉边界（清醒期小憩上限）**：上述地点条件均成立后，若所写时长超过 `120` 分钟，而按观察同源本地时刻算出的困意仍处「清醒」档（`sleepiness < 0.80`）且跨日净欠觉 `max(0, sleep_deficit_hours - sleep_need_hours) < 0.25` 小时，则以 `ACTIVITY_PRECONDITION_UNMET` 拒绝（`unmet` 为 `sleepiness`），引导人物先做其他活动待犯困后再长睡，或至多小憩 `120` 分钟；`10` 至 `120` 分钟的小憩在「清醒」期照常放行（因此可睡且营业中的地点在工具层 `sleep` 行仍保持 `available: true`）。一旦困意进入「有点乏」及以上（`sleepiness >= 0.80`）或存在至少一刻钟跨日净欠觉（`>= 0.25` 小时），完整开放 `10` 至 `720` 分钟。
+- **生理困意、生物夜迟滞与非生物夜小憩上限**：上述地点条件均成立后，若所写时长超过 `45` 分钟（`AWAKE_NAP_MAX_MINUTES = 45`），按观察同源本地时刻核验长睡资格（`long_sleep_allowed`）：当困意进入「有点乏」及以上（`sleepiness >= 0.80`）、存在至少一刻钟跨日净欠觉（`max(0, sleep_deficit_hours - sleep_need_hours) >= 0.25` 小时），或本地时刻处于锚定每日睡眠需要量的生物夜睡眠窗口 `[chronotype_midsleep - (sleep_need_hours / 2 + 1.25h), chronotype_midsleep + sleep_need_hours / 2]`（`BIOLOGICAL_NIGHT_ONSET_BUFFER_H = 1.25`，`in_biological_night(hour, sleep_need_hours, midsleep_hour)`）且困意仍在迟滞维持下界之上（`sleepiness >= 0.15`，`NOCTURNAL_HYSTERESIS_MIN = 0.15`）时，完整开放 `10` 至 `720` 分钟；否则以 `ACTIVITY_PRECONDITION_UNMET` 拒绝（`unmet` 为 `sleepiness`），引导人物先做其他活动待犯困后再长睡，或至多小憩 `45` 分钟。惯常入睡前 `2` 至 `3` 小时的禁睡维持带仍严格由 `sleepiness >= 0.80` 门控；`10` 至 `45` 分钟的小憩照常放行（因此可睡且营业中的地点在工具层 `sleep` 行仍保持 `available: true`）。
 
 ```mermaid
 stateDiagram-v2
@@ -179,7 +179,7 @@ stateDiagram-v2
     ExpiredStay --> ActiveStay: "再次新开 sleep 需状态 >= 1 并重新扣 1 点设新退房界"
 ```
 
-睡眠只在自己的计划结束时结束，计划结束在受理时定下：开始时刻加写的时长，再加多睡的时长。
+睡眠在计划结束或睡中自然醒边界结束。计划结束在受理时定下：开始时刻加写的时长，再加多睡的时长；睡中若已睡满至少 `45` 分钟、睡眠不足账归零（`sleep_deficit_hours <= 0`）且 Borbély 睡眠压力降至当前时刻的醒来阈值及以下（`S(t) <= L(t)`，`is_naturally_awake`），则在早于计划结束的首个满足整秒（`natural_wake_seconds`）自然醒来并结束该睡眠活动（`status = "completed"`、`boundary_type = "natural_wake"`，终局说法为「自然醒」，仍以 `planned_end` 与 `session_open` 唤醒人物）。睡过头的时长说明仅在最终实际睡眠时长超过所写时长至少 1 分钟时展示。
 会不会睡过头按这一觉开始的那一刻判定：受理时从开始时刻往回数 24 小时，合计本人在这 24 小时里睡了多久。
 刚开始的这一觉不算在内，写多长都不影响判定；此前每段已结束的睡眠只计落在窗口内的那一截。
 窗口早于运行开始时，按人设假定人物在惯常起床时刻
@@ -385,10 +385,10 @@ stateDiagram-v2
 - **全集单元基底筛选（`content_select.eligible_contents`）**：先由 `content_prerequisite.content_units` 基于目录完整系列 `catalog.contents_by_series` 与绑定到该 app 的全部独立内容组装完整单元；淘汰声明了 `repeatable: false` 且最小完成轮数不小于 `1` 的已耗尽单元；在未耗尽单元上经 `unit_target_episode` 与 `representative(unit, agent)` 求唯一待播代表集 `target_episode`（完成轮数最少者中集号最小、集号相同时 `content_id` 最小的一集），仅保留此刻 `not prerequisite_unmet(target_episode, stay, local_moment)` 的合格代表集。
 - **钉住推送直通（零模型调用）**：打开内容 app 且 `detail is None` 并命中 `pinned_push_content(contents, state, request)`（其中 `contents` 为 `eligible_contents(catalog, state, request)` 返回的合格内容元组）时，不经 `content_filter` 模型直接播放该已审推送条目，设置 `approved_queue = ()`、`autoplay_enabled = False`，播完该条即停等待收尾。
 - **确定性粗召回与分批（`content_filter_recall.recall_batches`）**：其余非钉住 `interact` 打开与到期 `app_push` 由 `LifeEngine.prepare_interact_filters` / `prepare_push_filters` 调用 `recall_batches(catalog, state, request, query)` 生成 `ContentFilterTaskSpec`：
-  - 预留排除经 `content_select.reserved_content_ids(state, request)` 统一计算（含本人其他进行中或暂停的 `interact` 活动当前内容，以及当前会话内任意 app 未释放推送）；`app_push` 通道硬排除全部预留且硬要求 `target_episode.pushable is True`；`interact` 通道在存在非预留代表集时排除预留且**不限制 `pushable`**（保证删除动态、查日历等 `pushable: false` 功能操作可被召回）。
+  - 预留排除按通道区分：`app_push` 与顺播 `_autoplay` 经 `content_select.reserved_content_ids(state, request)` 排除本人其他进行中或暂停的 `interact` 活动当前内容及当前会话内任意 app 未释放推送，`app_push` 通道硬排除全部预留且硬要求 `target_episode.pushable is True`；`interact` 主动打开通道经 `content_select.interact_reserved_content_ids(state, request)` 仅排除本人其他进行中或暂停的 `interact` 活动及其他 app 的未释放推送，**保留当前打开应用 `request.app_id` 自身的未释放推送进入候选池并参与词面召回**（在存在非预留代表集时排除其余预留且不限制 `pushable`，保证带 `detail` 点看本应用推送与 `pushable: false` 功能操作均可被召回）。
   - 词面相关性提升（仅 `interact` 通道且 `query_text = (intent or "").strip() or (self_note or "").strip()` 非空时）：提取 CJK 双字切片与小写 ASCII 词元计算命中分（命中 `title`/`series.title` 权重 `2`，命中 `summary` 权重 `1`，长度不少于 `2` 的词元精确命中 `title` 额外加 `3`）。
   - 确定性随机打散与互不相交切批：按稳定键 `f"{seed_key}:{target.content_id}"` 取 `random_stream(state.random_state, key).random()`（`interact` 的 `seed_key` 为 `f"content-filter:{action_id}"`，`app_push` 的 `seed_key` 为 `f"content-filter:{scheduled_id}:{app_id}"`），按 `(-lex_score, 0 if position > 0 else 1, 0 if completed_rounds == 0 else 1, rng_score, target.content_id)` 升序截取前 `(1 + CONTENT_FILTER_MAX_REROLLS) * CONTENT_FILTER_BATCH_SIZE = 48` 条，每批 `CONTENT_FILTER_BATCH_SIZE = 12` 条切为 `1..4` 个互不相交候选批次，并附 `build_persona_brief(persona)`、`initial_state.prior_facts`、`build_recent_memory(context, agent_id, moment, max_chars=1200)` 与可选 `config.world_context` 交给 `RunHost` 并发运行 `ContentFilterRunner`。
-- **主线程 `Fact Guard` 二次核验与模式落盘**：`RunHost` 经 `LifeEngine.stage_content_filters` 将过滤结果暂存至 `EngineContext.staged_content_filters`（瞬态暂存，绝不序列化进 `WorldState`，并在 `commit_barrier` 与 `advance` 的 `finally` 中清空）。主线程权威重放 `InteractivityRuntime.start`（`ToolInvocation.sandbox_preview = False`）时弹出 `staged_content_filters["interact:{action_id}"]`：缺失暂存先记英文错误日志再抛 `ProtocolError`（零静默回退）；`mode == "empty"` 时抛 `ContentFilterEmptyError(app.name)` 交 `BarrierMerger` 走干净业务拒绝（见下文）；`mode in ("single", "browse")` 时二次核验 `staged.app_id == app_id` 且全部 `selected_ids` 属于当刻合法代表集，`single` 置 `approved_queue = ()`、`autoplay_enabled = False`，`browse` 置 `approved_queue = tuple(selected_ids[1:])`（至多 `CONTENT_FILTER_QUEUE_MAX_ITEMS = 5` 条含首条）、`autoplay_enabled = True`。
+- **主线程 `Fact Guard` 二次核验与模式落盘**：`RunHost` 经 `LifeEngine.stage_content_filters` 将过滤结果暂存至 `EngineContext.staged_content_filters`（瞬态暂存，绝不序列化进 `WorldState`，并在 `commit_barrier` 与 `advance` 的 `finally` 中清空）。主线程权威重放 `InteractivityRuntime.start`（`ToolInvocation.sandbox_preview = False`）时弹出 `staged_content_filters["interact:{action_id}"]`：缺失暂存先记英文错误日志再抛 `ProtocolError`（零静默回退）；`mode == "empty"` 时抛 `ContentFilterEmptyError(app.name)` 交 `BarrierMerger` 走干净业务拒绝（见下文）；`mode in ("single", "browse")` 时二次核验 `staged.app_id == app_id` 且全部 `selected_ids` 属于当刻合法代表集，`single` 置 `approved_queue = ()`、`autoplay_enabled = False`，`browse` 置 `approved_queue = tuple(selected_ids[1:])`（至多 `CONTENT_FILTER_QUEUE_MAX_ITEMS = 5` 条含首条）、`autoplay_enabled = True`；若当次 `selected_ids[0]` 恰命中当前应用未释放的 `pinned_push_content`，同样绑定 `pinned_by_push_id = push_id` 并经 `open_app_push` 标记为已打开（足迹记录 `push_opened`、播完释放推送），与 `detail is None` 直通路径保持一致。
 内容 app 的打开与顺播完全由上述按需过滤与已审队列驱动，不采用无语义盲抽或无限连播；活动名为「进行<app 名>（M月D日 HH:MM 起）」。
 
 内容前提 `prerequisite` 的登记见[资源引擎](03-resource-engine.md)。判定只有一处，`content_prerequisite.prerequisite_unmet`：输入是内容行、停留地点和本地时刻，输出不满足的成员名，空即满足；它不读随机流，不改世界。
@@ -743,12 +743,12 @@ stateDiagram-v2
 载荷是这一趟的记录身份，起因是所属订单的付款事件。`delivery_events` 跳过到店（`PICKUP`）与即时电子履约（`INSTANT`），仅为外卖与快递排程。到期时只写这一条 `order_notification`，不写别的事件，不求值回调，
 不唤醒人物，也不算进人物下一次决策时刻的候选；人物睡着时照写，到期时刻晚于运行截止的不发。
 一次购买的排程序号从现有最大序号加一开始，先按趟的顺序分给各趟的发货排程，再按同样的顺序分给各趟的到达排程，
-所以同一秒到期时发货通知先于到达处理。外卖送达时先写人物可见的到达事件和收货，再写「订单已送达」。
+所以同一秒到期时发货通知先于到达处理。外卖送达时先写人物可见的到达事件，若人物清醒则同刻结算收货，再写「订单已送达」；若人物正在睡眠，到达只将记录置为 `arrived`（写入 `arrived_at`，`received_at` 保持为空）并发出「订单已送达」，不唤醒人物、不结算进食与收货（`settle_receipt` 拒绝在睡眠中执行），待该人物睡醒当刻在同一时间推进边界内按 `(arrived_at, order_id)` 顺序自动结算收货（`status` 置为 `delivered`、`received_at` 为醒来时刻、`recipient_asleep = false`，`goods_received` 的起因指向先前的 `delivery_arrival` 事件）；若运行在人物醒来前截止，记录保持 `arrived` 状态且不产生收货。
 快递到站不发「订单已送达」，沿用到站取件通知，照发「订单已下单」「支付成功」「订单已发货」。
 即时电子履约（`FulfillmentKind.INSTANT`）订单有下单 app 而无物流：只发「订单已下单」（`ORDER_PLACED`）与「支付成功」（`payment_notification`），不发「订单已发货」与「订单已送达」，并在付款同次事务中当秒完成收货。
 到店当场买的订单只有「支付成功」，由支付 app 发；抽到直付时一条通知都没有。
-付款后到店订单与即时电子履约订单当秒收货（`status` 立即置为 `delivered`），外卖在到期时真实送达，快递先到`home_location.city_id` 内最近驿站，再由本人到站后在本站开始一件事时领取。
-已付款、状态为 `pending`（外卖或快递在路上）或 `ready_for_pickup`（快递已到驿站、等本人领取）的商品履约记录是本人的在途订单；
+付款后到店订单与即时电子履约订单当秒收货（`status` 立即置为 `delivered`），外卖在到期时真实送达（清醒当刻收货、睡中暂存 `arrived` 并在睡醒当刻收货），快递先到`home_location.city_id` 内最近驿站，再由本人到站后在本站开始一件事时领取。
+已付款、状态为 `pending`（外卖或快递在路上）、`arrived`（外卖在睡中已送达、待醒来收货）或 `ready_for_pickup`（快递已到驿站、等本人领取）的商品履约记录是本人的在途订单；
 未付款的 `pending` 记录是进行中购买的报价，不算在途；即时电子履约记录在付款当秒即收货，不留在途订单中。待办层的 `orders` 与零点计划的「在途订单」都用同一个函数按这一条选出，
 见[人物](06-agent.md)「进度、待办与记忆」与「零点计划」。
 外卖商品履约记录的 `trip_id` 写成 `<店铺>-><收货地>:delivery`；后缀 `delivery` 不是出行方式身份，与数据集定义了哪些出行方式无关。
@@ -792,7 +792,7 @@ stateDiagram-v2
 | 11 | `app_push` | `reminder_due` | 不能 |
 
 人物醒着时命中的原因都保留。人物睡着时只保留能叫醒睡着的人的行，`planned_end` 一行还要求结束的是睡眠本身。
-所以睡眠只在自己的计划结束时结束：日计划提醒、个人事务提醒、推送、外卖送达、快递到站、班次起止、
+所以睡眠只在自己的计划结束或睡中自然醒边界结束：日计划提醒、个人事务提醒、推送、外卖送达、快递到站、班次起止、
 重估间隔和进度播报都不叫醒睡着的人，人物也不能暂停或提前结束进行中的睡眠。
 睡着时到点的提醒不交付，醒后同一本地日内补交付。
 `planned_end` 所说的活动做完，包括做完自己结束的搜索（`ActivityKind.SEARCH`）与个人助手咨询（`ActivityKind.ASSISTANT`）：两者做完那一秒分别由 `complete_searches` 或 `complete_assistants` 写回 `concluded_at`、不留待收尾，同样记 `planned_end` 并分别以 `mode = "resume_search"` 或 `mode = "resume_assistant"`（挂起已被穿插唤醒消费时为 `regular`）恢复唤醒继续决策。

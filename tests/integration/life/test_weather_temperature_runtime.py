@@ -82,10 +82,10 @@ def test_declared_temperature_updates_environment_layer_delta_without_altering_b
         hot.context.catalog, hot.context.state, "test-city")
     assert obs_cold_08["environment_layer"]["temperature_c"] < 0 < obs_hot_08["environment_layer"]["temperature_c"]
 
-    # 两边执行完全一致的两段 120 分钟小憩推进至 12:00，天气字符串同为“晴”，仅气温上升产生 environment_layer 差量。
-    for idx in range(2):
-        _, res_cold = act(cold, f"cold-nap-{idx}", sleep(120))
-        _, res_hot = act(hot, f"hot-nap-{idx}", sleep(120))
+    # 两边执行完全一致的六段 45 分钟小憩推进至 12:30，天气字符串同为“晴”，仅气温上升产生 environment_layer 差量。
+    for idx in range(6):
+        _, res_cold = act(cold, f"cold-nap-{idx}", sleep(45))
+        _, res_hot = act(hot, f"hot-nap-{idx}", sleep(45))
         finish_activity(cold, res_cold, f"cold-wake-{idx}")
         finish_activity(hot, res_hot, f"hot-wake-{idx}")
 
@@ -205,11 +205,11 @@ def test_midnight_weather_events_and_weather_jsonl_export_roundtrip(engine_facto
         refresh_manifest_identity(root / "catalog")
 
     def overnight(_persona, config):
-        config["start_time"] = datetime.fromisoformat("2026-01-05T22:00:00+08:00")
+        config["start_time"] = datetime.fromisoformat("2026-01-05T23:00:00+08:00")
         config["stop_time"] = datetime.fromisoformat("2026-01-06T06:00:00+08:00")
 
     engine = engine_factory(root, mutate=overnight)
-    _, slept = act(engine, "sleep-night", sleep(480))
+    _, slept = act(engine, "sleep-night", sleep(420))
     finish_activity(engine, slept, "woke-up")
     run_to_end(engine)
     point = final_checkpoint(engine)

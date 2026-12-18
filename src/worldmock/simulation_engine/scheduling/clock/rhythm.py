@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 from worldmock.recording_engine.events.models import EventDraft, validate_decision_rhythm
 from worldmock.simulation_engine.scheduling.clock import duty_edges
 from worldmock.simulation_engine.scheduling.plans import errands, reminders
-from worldmock.simulation_engine.body import felt
+from worldmock.simulation_engine.body import felt, sleep
 from worldmock.simulation_engine.activities.lifecycle.activities import shared_activity_factors, schedule_feedback
 from worldmock.simulation_engine.activities.lifecycle.activity_control import finished_at
 from worldmock.simulation_engine.body.body import (
@@ -168,6 +168,22 @@ def decide_engine_rhythm(context, staged: WorldState, boundary: RhythmBoundary) 
     return changed
 
 
+def sleep_wake_at(state: WorldState, agent, timezone_name: str) -> int | None:
+    """@brief 进行中睡眠的实际预计醒点：取计划结束与 Borbély 自然醒边界中较早的一刻；未在睡眠时返回 None。"""
+    sleeping = next((item for item in active_activities(state, agent.agent_id)
+                     if item.kind == ActivityKind.SLEEP), None)
+    if sleeping is None:
+        return None
+    now = state.current_time
+    remaining = sleeping.planned_end_at - now
+    if remaining <= 0:
+        return sleeping.planned_end_at
+    seconds = sleep.natural_wake_seconds(
+        agent.body, lambda offset: local_hour(now + offset, timezone_name), sleeping.elapsed_seconds, remaining,
+    )
+    return sleeping.planned_end_at if seconds is None else now + seconds
+
+
 def next_decision_at(context, state: WorldState, agent) -> int:
     """@brief 下一决策只取实际活动、身体、预排、提醒和班次边界。"""
     activities = active_activities(state, agent.agent_id)
@@ -176,8 +192,11 @@ def next_decision_at(context, state: WorldState, agent) -> int:
     clock = BoundaryClock(local_hour(state.current_time, context.config.timezone),
                           meal_windows_by_agent(context.persona_by_id.values())[agent.agent_id])
     seconds = next_shared_body_boundary_seconds(agent.body, factors, body_cfg, clock)
+    planned_end = sleep_wake_at(state, agent, context.config.timezone)
+    if planned_end is None:
+        planned_end = min((item.planned_end_at for item in activities), default=None)
     candidate = next_decision_time(NextDecisionQuery(now=state.current_time,
-        planned_end=min((item.planned_end_at for item in activities), default=None),
+        planned_end=planned_end,
         felt_band_crossing_times=() if seconds is None else (state.current_time + seconds,),
         scheduled_arrival_times=tuple(item.due_at for item in state.pending_events
                                      if item.agent_id == agent.agent_id and item.kind != ScheduledKind.ORDER_SHIPPED),

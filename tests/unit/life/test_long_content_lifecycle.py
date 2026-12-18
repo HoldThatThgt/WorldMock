@@ -69,7 +69,7 @@ def test_pause_and_resume_keep_the_full_long_content_remainder_without_counting_
     activity = engine.context.state.activities[started.activity_id]
     _, paused = act(engine, "pause-long", pause_request(activity.name), "pause_activity")
     assert paused.status == "completed"
-    _, sleeping = act(engine, "sleep-while-paused", sleep(120))
+    _, sleeping = act(engine, "sleep-while-paused", sleep(45))
     assert sleeping.status == "in_progress"
     finish_activity(engine, sleeping, "sleep-finished")
     paused_activity = engine.context.state.activities[started.activity_id]

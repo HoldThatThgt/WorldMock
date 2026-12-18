@@ -1,8 +1,9 @@
 """@brief 两过程睡眠与睡眠不足账的纯函数库（修订合同 2026-09-18）。
 
 sleep_pressure 按 Daan、Beersma 与 Borbély（1984）两过程模型演化：清醒时
-以 18.2h 时间常数趋近 1，睡眠时以 4.2h 时间常数衰减；入睡阈值 H 与醒来
-阈值 L 以 0.12 振幅绕昼夜相位摆动，困意为 (S−L)/(H−L) 截断到 [0, 1.2]。
+以 18.2h 时间常数趋近 1，睡眠时按每日睡眠需要量相对 8h 基准等比标定的时间常数
+4.2×(sleep_need_hours/8.0)h 衰减；入睡阈值 H 与醒来阈值 L 采用 Daan 等（1984）
+归一化五次谐波非对称昼夜波形绕昼夜相位摆动，困意为 (S−L)/(H−L) 截断到 [0, 1.2]。
 sleep_deficit_hours 为独立账本：清醒按 sleep_need_hours/(24−sleep_need_hours)
 每小时累积、睡眠每小时恢复 1h，钳制在 [0, 24]，并驱动食品
 利用效率曲线。食品利用率只读取 WorldMock 固定身体常数。
@@ -13,17 +14,28 @@ from __future__ import annotations
 from worldmock.foundation.models import FrozenModel
 from worldmock.exchange_engine.definitions.body_constants import BODY_CONSTANTS
 import bisect
+from collections.abc import Callable
+import logging
 import math
 from enum import StrEnum
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, Field
+
+if TYPE_CHECKING:
+    from worldmock.state.world.agent import BodyState
+
+_LOGGER = logging.getLogger(__name__)
 
 #: 清醒过程时间常数（文献常数：两过程模型 Daan/Beersma/Borbély 1984，
 #: 标准值取 npj Biological Timing and Sleep 2025 综述）。
 AWAKE_TIME_CONSTANT_H = 18.2
 
-#: 睡眠过程时间常数（文献常数：同上，S 过程衰减标准值）。
+#: 睡眠过程基准时间常数（文献常数：同上，对应 8.0h 每日睡眠需要量的 S 过程衰减基准值）。
 SLEEP_TIME_CONSTANT_H = 4.2
+
+#: 睡眠衰减基准时间常数对应的参考每日睡眠需要量（小时）。
+REFERENCE_SLEEP_NEED_H = 8.0
 
 #: 入睡阈值 H(t) 基线（文献常数：两过程模型标准值）。
 SLEEP_ONSET_THRESHOLD_BASE = 0.67
@@ -33,6 +45,15 @@ WAKE_THRESHOLD_BASE = 0.17
 
 #: 两条阈值的昼夜摆动振幅（文献常数：两过程模型标准值）。
 THRESHOLD_AMPLITUDE = 0.12
+
+#: Daan、Beersma 与 Borbély（1984）式 (3) 五次谐波非对称昼夜项系数。
+_DAAN_HARMONICS: tuple[float, ...] = (0.97, 0.22, 0.07, 0.03, 0.001)
+
+#: 五次谐波昼夜项正峰值相位（弧度，对应阈值最低点锚定到 chronotype_midsleep）。
+_DAAN_PEAK_PHASE_RAD = 1.045057524025314
+
+#: 五次谐波昼夜项正峰值幅值，用于归一化到 [-1, 1] 保持 H(t) 与 L(t) 振幅不变。
+_DAAN_PEAK_VALUE = 1.003726120616440
 
 #: 默认自由日睡眠中点（experiment_assumption：MCTQ 口径默认 04:00）。
 DEFAULT_CHRONOTYPE_MIDSLEEP_H = 4.0
@@ -61,11 +82,20 @@ DEFICIT_RECOVERY_PER_SLEEP_H = 1.0
 #: 睡眠不足账上下限（experiment_assumption：规格冻结钳制区间 [0, 24]）。
 SLEEP_DEFICIT_MAX_H = 24.0
 
-#: 清醒且无跨日净欠觉时单次小憩上限（分钟）。
-AWAKE_NAP_MAX_MINUTES = 120
+#: 非生物夜清醒且无跨日净欠觉时单次小憩上限（分钟）。
+AWAKE_NAP_MAX_MINUTES = 45
 
 #: 跨日净欠觉提示与放开清醒期长睡的门槛（小时，一刻钟）。
 NET_SLEEP_DEBT_NOTICE_MIN_H = 0.25
+
+#: 生物夜睡眠窗相对惯常入睡点（midsleep - sleep_need/2）的弹性前导缓冲（小时），避免侵入傍晚禁睡维持带。
+BIOLOGICAL_NIGHT_ONSET_BUFFER_H = 1.25
+
+#: 生物夜双阈值迟滞维持下界：高于醒来阈值 L(t)+0.075 时允许整块入睡与续睡。
+NOCTURNAL_HYSTERESIS_MIN = 0.15
+
+#: 睡中自然醒边界扫描粗步长（秒）：每 5 分钟探测一次后二分到整秒。
+NATURAL_WAKE_SCAN_STEP_SECONDS = 300
 
 
 class SleepinessGrade(StrEnum):
@@ -78,28 +108,31 @@ class SleepinessGrade(StrEnum):
     CANNOT_STAY_AWAKE = "cannot_stay_awake"
 
 
-def _circadian_cos(hour: float, midsleep_hour: float) -> float:
-    """@brief 昼夜相位余弦 cos(2π(hour−t_min)/24h)，周期 24h 取模保持数值稳定。"""
-    return math.cos(2.0 * math.pi * ((hour - midsleep_hour) % 24.0) / 24.0)
+def _circadian_wave(hour: float, midsleep_hour: float) -> float:
+    """@brief Daan-Beersma-Borbély (1984) 归一化五次谐波非对称昼夜波形 C(t) ∈ [-1, 1]。"""
+    phi = _DAAN_PEAK_PHASE_RAD + 2.0 * math.pi * ((hour - midsleep_hour) % 24.0) / 24.0
+    raw = sum(weight * math.sin(index * phi) for index, weight in enumerate(_DAAN_HARMONICS, start=1))
+    return min(1.0, max(-1.0, raw / _DAAN_PEAK_VALUE))
 
 
 def sleep_onset_threshold(hour: float,
                           midsleep_hour: float = DEFAULT_CHRONOTYPE_MIDSLEEP_H) -> float:
-    """@brief 入睡阈值 H(t) = 0.67 − 0.12·cos(2π(t−t_min)/24h)。
+    """@brief 入睡阈值 H(t) = 0.67 − 0.12·C(t)，采用非对称五次谐波昼夜项。
 
     hour 为自当日零点起的小时数（允许越界，按 24h 周期解释）；midsleep_hour
-    为阈值最低点时刻，取人物 chronotype_midsleep，默认 04:00；返回 [0.55, 0.79]。
+    为阈值最低点时刻，取人物 chronotype_midsleep，默认 04:00；返回 [0.55, 0.79]，
+    最高清醒阻力峰落在 midsleep_hour 前约 8.0h 的禁睡维持带。
     """
-    return SLEEP_ONSET_THRESHOLD_BASE - THRESHOLD_AMPLITUDE * _circadian_cos(hour, midsleep_hour)
+    return SLEEP_ONSET_THRESHOLD_BASE - THRESHOLD_AMPLITUDE * _circadian_wave(hour, midsleep_hour)
 
 
 def wake_threshold(hour: float,
                    midsleep_hour: float = DEFAULT_CHRONOTYPE_MIDSLEEP_H) -> float:
-    """@brief 醒来阈值 L(t) = 0.17 − 0.12·cos(2π(t−t_min)/24h)。
+    """@brief 醒来阈值 L(t) = 0.17 − 0.12·C(t)，采用与 H(t) 同源的非对称昼夜项。
 
     参数语义同 sleep_onset_threshold；返回 [0.05, 0.29]，与 H(t) 恒差 0.5。
     """
-    return WAKE_THRESHOLD_BASE - THRESHOLD_AMPLITUDE * _circadian_cos(hour, midsleep_hour)
+    return WAKE_THRESHOLD_BASE - THRESHOLD_AMPLITUDE * _circadian_wave(hour, midsleep_hour)
 
 
 def sleepiness(pressure: float, hour: float,
@@ -130,34 +163,44 @@ def pressure_after_awake(pressure: float, hours: float) -> float:
     return 1.0 - (1.0 - pressure) * math.exp(-hours / AWAKE_TIME_CONSTANT_H)
 
 
-def pressure_after_sleep(pressure: float, hours: float) -> float:
-    """@brief 睡眠推进：S(t+dt) = S(t)·exp(−dt/4.2h)，指数衰减趋近 0。"""
+def sleep_time_constant_hours(sleep_need_hours: float) -> float:
+    """@brief 按每日睡眠需要量相对 8h 文献基准等比标定睡眠压力衰减时间常数 τ_s。"""
+    validate_sleep_need_hours(sleep_need_hours)
+    return SLEEP_TIME_CONSTANT_H * (sleep_need_hours / REFERENCE_SLEEP_NEED_H)
+
+
+def pressure_after_sleep(pressure: float, hours: float, sleep_need_hours: float) -> float:
+    """@brief 睡眠推进：S(t+dt) = S(t)·exp(−dt/τ_s(sleep_need))，指数衰减趋近 0。"""
     if hours < 0:
+        _LOGGER.error("Sleep duration cannot be negative: %s", hours)
         raise ValueError("sleep duration cannot be negative")
-    return pressure * math.exp(-hours / SLEEP_TIME_CONSTANT_H)
+    tau_s = sleep_time_constant_hours(sleep_need_hours)
+    return pressure * math.exp(-hours / tau_s)
 
 
 def initial_sleep_pressure(hour: float, slept_hours: float,
-                           midsleep_hour: float = DEFAULT_CHRONOTYPE_MIDSLEEP_H) -> float:
+                           midsleep_hour: float, sleep_need_hours: float) -> float:
     """@brief 由场景起点时刻与已睡时长反推初始 sleep_pressure，不假定零。
 
-    假设人物在入睡阈值穿越时刻入睡（S = H(入睡时刻)），此后按睡眠过程
-    衰减：S(起点) = H(起点 − 已睡时长)·exp(−已睡时长/4.2h)。已睡时长为
-    零时返回 H(起点)，即人物恰在入睡阈值上。
+    假设人物在入睡阈值穿越时刻入睡（S = H(入睡时刻)），此后按个人睡眠衰减
+    时间常数 τ_s(sleep_need) 衰减。已睡时长为零时返回 H(起点)。
 
     :param hour: 场景起点自当日零点起的小时数。
     :param slept_hours: 起点前已连续睡眠的小时数（>= 0）。
-    :param midsleep_hour: 人物 chronotype_midsleep，默认 04:00。
+    :param midsleep_hour: 人物 chronotype_midsleep。
+    :param sleep_need_hours: 人物每日基础睡眠需要量（小时 [7, 9]）。
     """
     if slept_hours < 0:
+        _LOGGER.error("Initial slept_hours cannot be negative: %s", slept_hours)
         raise ValueError("slept_hours cannot be negative")
     onset = sleep_onset_threshold(hour - slept_hours, midsleep_hour)
-    return pressure_after_sleep(onset, slept_hours)
+    return pressure_after_sleep(onset, slept_hours, sleep_need_hours)
 
 
 def validate_sleep_need_hours(sleep_need_hours: float) -> float:
     """@brief 校验睡眠需要量在允许区间 [7, 9] 内，非法值抛 ValueError。"""
     if not SLEEP_NEED_MIN_H <= sleep_need_hours <= SLEEP_NEED_MAX_H:
+        _LOGGER.error("sleep_need_hours out of bounds [7, 9]: %s", sleep_need_hours)
         raise ValueError(f"sleep_need_hours must be within [7, 9], got {sleep_need_hours}")
     return sleep_need_hours
 
@@ -190,16 +233,90 @@ def net_sleep_debt_hours(deficit_hours: float, sleep_need_hours: float = DEFAULT
     return max(0.0, deficit_hours - sleep_need_hours)
 
 
+def in_biological_night(
+    hour: float,
+    sleep_need_hours: float,
+    midsleep_hour: float,
+) -> bool:
+    """@brief 判定本地时刻是否落在锚定每日睡眠需要量的生物夜睡眠窗口内。"""
+    validate_sleep_need_hours(sleep_need_hours)
+    offset = ((hour - midsleep_hour + 12.0) % 24.0) - 12.0
+    half_need = sleep_need_hours / 2.0
+    return -(half_need + BIOLOGICAL_NIGHT_ONSET_BUFFER_H) <= offset <= half_need
+
+
 def long_sleep_allowed(
     sleepiness_value: float,
     deficit_hours: float,
-    sleep_need_hours: float = DEFAULT_SLEEP_NEED_H,
+    sleep_need_hours: float,
+    hour: float,
+    midsleep_hour: float,
 ) -> bool:
-    """@brief 判定此刻生理上是否放开超过小憩上限的长睡：进入「有点乏」及以上（>=0.80），或跨日净欠觉至少一刻钟。"""
-    return (
-        sleepiness_value >= GRADE_TIRED_MIN
-        or net_sleep_debt_hours(deficit_hours, sleep_need_hours) >= NET_SLEEP_DEBT_NOTICE_MIN_H
+    """@brief 判定此刻生理上是否放开超过小憩上限的长睡：进入有点乏及以上、存在跨日净欠觉，或处于生物夜迟滞维持带。"""
+    if sleepiness_value >= GRADE_TIRED_MIN:
+        return True
+    if net_sleep_debt_hours(deficit_hours, sleep_need_hours) >= NET_SLEEP_DEBT_NOTICE_MIN_H:
+        return True
+    if in_biological_night(hour, sleep_need_hours, midsleep_hour):
+        return sleepiness_value >= NOCTURNAL_HYSTERESIS_MIN
+    return False
+
+
+def is_naturally_awake(
+    pressure: float,
+    deficit_hours: float,
+    hour: float,
+    midsleep_hour: float = DEFAULT_CHRONOTYPE_MIDSLEEP_H,
+) -> bool:
+    """@brief 判定睡眠中的身体是否已满足自然醒条件：睡眠不足账已归零且睡眠压力降至醒来阈值及以下。"""
+    return deficit_hours <= 0.0 and pressure <= wake_threshold(hour, midsleep_hour)
+
+
+def natural_wake_seconds(
+    body: BodyState,
+    hour_at: Callable[[int], float],
+    elapsed_seconds: int,
+    remaining_seconds: int,
+) -> int | None:
+    """@brief 预测进行中睡眠早于计划终点触发自然醒的首个正整秒偏移；不早醒时返回 None。"""
+    start = max(
+        1,
+        AWAKE_NAP_MAX_MINUTES * 60 - elapsed_seconds,
+        math.ceil(body.sleep_deficit_hours / DEFICIT_RECOVERY_PER_SLEEP_H * 3600.0),
     )
+    if start >= remaining_seconds:
+        return None
+    if _awake_after(body, hour_at, start):
+        return start
+    previous, limit = start, remaining_seconds - 1
+    while previous < limit:
+        step = min(previous + NATURAL_WAKE_SCAN_STEP_SECONDS, limit)
+        if _awake_after(body, hour_at, step):
+            return _bisect_natural_wake(body, hour_at, previous, step)
+        previous = step
+    return None
+
+
+def _awake_after(body: BodyState, hour_at: Callable[[int], float], seconds: int) -> bool:
+    """@brief 按与身体共同结算同源的衰减公式判断继续睡给定秒数后是否达到自然醒。"""
+    hours = seconds / 3600.0
+    return is_naturally_awake(
+        pressure_after_sleep(body.sleep_pressure, hours, body.sleep_need_hours),
+        deficit_after_sleep(body.sleep_deficit_hours, hours),
+        hour_at(seconds),
+        body.chronotype_midsleep,
+    )
+
+
+def _bisect_natural_wake(body: BodyState, hour_at: Callable[[int], float], low: int, high: int) -> int:
+    """@brief 在已确认跨过自然醒阈值的区间 (low, high] 内二分定位首个满足整秒。"""
+    while high - low > 1:
+        middle = (low + high) // 2
+        if _awake_after(body, hour_at, middle):
+            high = middle
+        else:
+            low = middle
+    return high
 
 
 class EfficiencyCurvePoint(FrozenModel):

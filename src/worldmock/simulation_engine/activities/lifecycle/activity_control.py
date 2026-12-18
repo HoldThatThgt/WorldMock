@@ -143,12 +143,19 @@ def activity_name(label: str, object_name: str, epoch: int, timezone_name: str) 
     return f"{label}{object_name}（{moment_label(epoch, timezone_name)} 起）"
 
 
-def oversleep_phrase(activity: ActivityState) -> str:
-    """@brief 睡过头的说法「比打算的多睡了 N 分钟」：只有已完成且多睡了的睡眠才有，其余为空串。"""
+def oversleep_seconds_actual(activity: ActivityState) -> int:
+    """@brief 已完成睡眠实际超出所写时长的秒数：自然醒按实际已睡扣减所写时长，计划结束取 oversleep_seconds。"""
     if activity.kind != ActivityKind.SLEEP or activity.status != ActivityStatus.COMPLETED:
-        return ""
-    seconds = activity.data["oversleep_seconds"]
-    return f"比打算的多睡了 {seconds // 60} 分钟" if seconds > 0 else ""
+        return 0
+    if activity.boundary_type == "natural_wake":
+        return max(0, activity.elapsed_seconds - activity.data["declared_duration_seconds"])
+    return max(0, activity.data["oversleep_seconds"])
+
+
+def oversleep_phrase(activity: ActivityState) -> str:
+    """@brief 睡过头的说法「比打算的多睡了 N 分钟」：只有已完成且实际睡眠超过所写时长的睡眠才有，其余为空串。"""
+    seconds = oversleep_seconds_actual(activity)
+    return f"比打算的多睡了 {seconds // 60} 分钟" if seconds >= 60 else ""
 
 
 def objective_progress(activity: ActivityState) -> str:
@@ -180,11 +187,13 @@ def _app_use_progress(activity: ActivityState) -> str:
 
 
 def ending_phrase(activity: ActivityState) -> str:
-    """@brief 已结束活动的终局说法：到达、按计划结束、睡过头、结束使用（被收尾的 app 使用）、提前结束或失败。"""
+    """@brief 已结束活动的终局说法：到达、自然醒、按计划结束、睡过头、结束使用（被收尾的 app 使用）、提前结束或失败。"""
     if activity.status == ActivityStatus.FAILED:
         return "失败"
     if activity.kind == ActivityKind.TRAVEL and activity.status == ActivityStatus.COMPLETED:
         return "到达"
+    if activity.status == ActivityStatus.COMPLETED and activity.boundary_type == "natural_wake":
+        return oversleep_phrase(activity) or "自然醒"
     if activity.status == ActivityStatus.COMPLETED and activity.boundary_type == "planned_end":
         return oversleep_phrase(activity) or "按计划结束"
     if app_use_ended(activity):

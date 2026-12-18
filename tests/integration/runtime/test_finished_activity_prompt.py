@@ -26,7 +26,7 @@ async def test_next_decision_prompt_shows_what_was_watched(engine_factory):
     name = engine.context.state.activities[used.activity_id].name
     _, _, _, results = await decide(engine, "after", [
         ToolResponse("conclude_activity", conclude_request(name).model_dump(mode="json")),
-        ToolResponse(MAIN_TOOL, main_arguments("sleep", "60"), "call-sleep")])
+        ToolResponse(MAIN_TOOL, main_arguments("sleep", "45"), "call-sleep")])
     assert results[0].status == "completed", results[0].error_code
     request = [event.data["request"] for event in events(engine, "model_request")][-2]
     delta_msg = request["messages"][-1]["content"]

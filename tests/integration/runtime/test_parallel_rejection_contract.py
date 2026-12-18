@@ -31,7 +31,7 @@ def test_conflicting_sleep_pair_is_rejected_as_a_whole(engine_factory, swapped):
     engine = engine_factory()
     stage_day_plan(engine)
     before = copy.deepcopy(engine.context.state.model_dump(mode="json"))
-    _, [first, second] = act_group(engine, "conflict", *_ordered([sleep(120), use_app("抖音")], swapped))
+    _, [first, second] = act_group(engine, "conflict", *_ordered([sleep(45), use_app("抖音")], swapped))
     assert first.status == "rejected" and first.error_code == "RESOURCE_CONFLICT"
     assert first.message == "Sleep requires the second activity slot to be empty." + _SUFFIX
     assert second == first.model_copy(update={"action_id": second.action_id})

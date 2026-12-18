@@ -112,6 +112,16 @@ def test_recomputed_fact_integrity_rejects_false_receipts_and_intervals(facts, f
         validate_footprint_facts(events, activities, purchases, apps, state)
 
 
+def test_goods_received_marked_recipient_asleep_is_rejected(facts):
+    """Issue #26：收货事件篡改 recipient_asleep=True 必须触发导出不变量失败。"""
+    events, activities, purchases, apps, state = deepcopy(facts)
+    receipt = next(row for row in purchases if row["fact_kind"] == "receipt")
+    source = next(item for item in events if item["event_id"] == receipt["source_event_id"])
+    source["data"]["recipient_asleep"] = True
+    with pytest.raises(IntegrityError, match="^Goods receipt cannot occur while recipient is asleep$"):
+        validate_footprint_facts(events, activities, purchases, apps, state)
+
+
 @pytest.mark.parametrize("fault", ["after_changed", "extra_energy_flow", "foreign_resource_flow", "other_owner_flow",
                                    "blank_owner_flow", "unknown_direction_flow"])
 def test_body_settlement_after_state_must_follow_its_own_flows(facts, caplog, fault):

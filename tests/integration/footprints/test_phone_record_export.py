@@ -55,8 +55,8 @@ def phone_day(engine):
     _, bought = act(engine, label, purchase("冰美式", "平台笔记本"))
     assert bought.status == "in_progress", bought.error_code
     finish_activity(engine, bought, "desk")
-    for idx in range(4):
-        _, nap = act(engine, f"desk-nap-{idx}", sleep(120))
+    for idx in range(10):
+        _, nap = act(engine, f"desk-nap-{idx}", sleep(45))
         assert nap.status == "in_progress", nap.error_code
         finish_activity(engine, nap, f"desk-nap-{idx}")
     _, errand = act(engine, "to-store", travel("四季便利", "驾车"))
@@ -74,8 +74,13 @@ def phone_export(tmp_path_factory, frozen_inputs):
     """整份导出只跑一次；每条用例复制一份再改写。"""
     root = tmp_path_factory.mktemp("phone-day")
     with engine_factory_at(root, frozen_inputs) as create:
-        engine = create(phone_environment(root / "input"),
-                        mutate=phone_window((0, 0), 24, progress_report_interval_seconds=660))
+        base_window = phone_window((0, 0), 24, progress_report_interval_seconds=660)
+
+        def _phone_day_mutate(persona, config):
+            base_window(persona, config)
+            persona["initial_state"]["sleep_debt_hours"] = 9.0
+
+        engine = create(phone_environment(root / "input"), mutate=_phone_day_mutate)
         activities = phone_day(engine)
         manifest, events, rows = export_completed(engine, root / "export")
         state = engine.context.state.model_dump(mode="json")

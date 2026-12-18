@@ -52,8 +52,8 @@ async def test_conflicting_parallel_request_registers_once_then_changes_no_activ
     engine = engine_factory()
     stage_day_plan(engine)
     _, requests, _, [result, second, slept] = await decide(engine, "conflict", [
-        _group((MAIN_TOOL, main_arguments("sleep", "120")), (SIDE_TOOL, side_arguments("interact", "抖音"))),
-        _group((MAIN_TOOL, main_arguments("sleep", "120")))])
+        _group((MAIN_TOOL, main_arguments("sleep", "45")), (SIDE_TOOL, side_arguments("interact", "抖音"))),
+        _group((MAIN_TOOL, main_arguments("sleep", "45")))])
     assert result.error_code == "RESOURCE_CONFLICT"
     assert result.message == "Sleep requires the second activity slot to be empty. Neither start request was started."
     assert set(engine.context.state.activities) == {slept.activity_id}
@@ -65,4 +65,4 @@ async def test_conflicting_parallel_request_registers_once_then_changes_no_activ
     assert result.data["fix"] == "Submit start_main_activity alone to sleep."
     assert [item["path"] for item in result.data["items"]] == [
         ["tool_calls", index, "function", "arguments", "target"] for index in (0, 1)]
-    assert [item["written"] for item in result.data["items"]] == ["120", ["抖音"]]
+    assert [item["written"] for item in result.data["items"]] == ["45", ["抖音"]]

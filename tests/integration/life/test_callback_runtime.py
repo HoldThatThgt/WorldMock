@@ -62,7 +62,7 @@ def test_unpaid_callback_expense_does_not_block_accepted_activity(engine_factory
     rules = [rule("unaffordable", {"class": "action", "key": "sleep"},
                   {"type": "transfer", "direction": "expense", "amount_fen": 200001})]
     engine = engine_factory(callback_environment(tmp_path, rules))
-    _, result = act(engine, "sleep", sleep(120))
+    _, result = act(engine, "sleep", sleep(45))
     assert result.status == "in_progress"
     assert engine.context.state.accounts == {"agent:1": 200000, "external:scenario": -200000}
     effect = changes(engine)[0]

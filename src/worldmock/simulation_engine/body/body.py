@@ -121,7 +121,7 @@ def settle_shared_body(body: BodyState, activities: tuple[tuple[ActivityKind, Ac
     if not sleeping:
         changes.update(_need_changes(body, activities, hours, config))
     after = _settle_ledger(body, changes, config)
-    pressure = (sleep.pressure_after_sleep(body.sleep_pressure, hours) if sleeping else
+    pressure = (sleep.pressure_after_sleep(body.sleep_pressure, hours, body.sleep_need_hours) if sleeping else
                 sleep.pressure_after_awake(body.sleep_pressure, hours))
     after = after.model_copy(update={"sleep_pressure": pressure}, deep=True)
     return BodySettlement(body.model_copy(deep=True), after, seconds, basal, extra, 0, None)
@@ -188,7 +188,9 @@ def initial_body(config: BodyConfig, hour_of_day: float, persona: PersonaConfig)
     init = persona.initial_state
     wake_hour = (phys.chronotype_midsleep + phys.sleep_need_hours / 2) % 24
     awake_hours = (hour_of_day - wake_hour) % 24
-    at_wake = sleep.initial_sleep_pressure(wake_hour, phys.sleep_need_hours, phys.chronotype_midsleep)
+    at_wake = sleep.initial_sleep_pressure(
+        wake_hour, phys.sleep_need_hours, phys.chronotype_midsleep, phys.sleep_need_hours,
+    )
     return BodyState(energy_kcal=init.energy_kcal,
                      sleep_pressure=sleep.pressure_after_awake(at_wake, awake_hours),
                      sleep_deficit_hours=min(24.0, init.sleep_debt_hours),

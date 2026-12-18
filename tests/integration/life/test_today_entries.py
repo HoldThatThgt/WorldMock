@@ -556,8 +556,8 @@ def test_rejection_lines(engine_factory, requests, line, while_travelling):
 
 
 def test_line_order_puts_settled_facts_first(engine_factory):
-    """收尾购买并新增事务、同秒睡下，外卖与办成在睡着时写下；醒来收尾睡眠并再新增一条事务：这次收尾的核验依次是送达、
-    办成（按来源事件序号）、睡眠的结束行（结束事件更晚），最后是本次决策自己的事务变更行。"""
+    """收尾购买并新增事务、同秒睡下，外卖在睡中送达暂存、醒来当刻结算收货与办成；这次收尾的核验依次是送达、
+    睡眠结束行、醒后收货与办成（按来源事件序号），最后是本次决策自己的事务变更行。"""
     engine = engine_factory()
     stage_day_plan(engine, submitted=True)
     _, bought = act(engine, "buy", purchase("柠檬茶", prefer="饿了么"))
@@ -566,14 +566,14 @@ def test_line_order_puts_settled_facts_first(engine_factory):
                                         errands=(errand_add("备好饮料", "柠檬茶"),)), "conclude_activity")
     (order,) = engine.context.state.deliveries.values()
     assert engine.context.state.current_time < order.expected_at
-    _, nap = act(engine, "nap", sleep(60))
+    _, nap = act(engine, "nap", sleep(45))
     assert nap.status == "in_progress", nap.error_code
     until_ended(engine, nap.activity_id)
     act(engine, "wake", conclude_request(activity_name(engine, nap.activity_id),
                                          errands=(errand_add("买纸巾", "纸巾"),)), "conclude_activity")
     assert _lines(engine) == ["08:19 送达柠檬茶。天气使配送多用了1分钟22秒，比下单预计晚41秒",
-                              "08:19 三杯咖啡 · 柠檬茶：这份品质好", "办成「备好饮料」",
-                              "睡觉 08:02–09:02", "新增个人事务「买纸巾」"]
+                              "睡觉 08:02–08:47", "三杯咖啡 · 柠檬茶：这份品质好",
+                              "办成「备好饮料」", "新增个人事务「买纸巾」"]
 
 
 def test_self_items_follow_prefix_order_and_routine_stays_in_the_full_text(engine_factory):
@@ -627,8 +627,8 @@ def _overnight_order(engine_factory, monkeypatch=None):
 
 
 def test_closing_entry_collects_facts_after_the_last_decision_and_crossing_lines(engine_factory):
-    """23:00 下单、睡下之后零点之前送达的外卖与跨过零点的睡眠写进 1 月 5 日的零点收尾条目；1 月 6 日醒来收尾睡眠的那次
-    决策写「睡觉 昨…」。"""
+    """23:00 下单、睡下之后零点之前送达暂存的外卖到达与跨过零点的睡眠写进 1 月 5 日的零点收尾条目；1 月 6 日醒来结算收货与收尾
+    睡眠的那次决策写「睡觉 昨…」。"""
     engine, _, nap_id = _overnight_order(engine_factory)
     entries = past_day_entries(engine.context.inputs, engine.context.store, 1, "2026-01-05",
                                engine.context.state.current_time)
@@ -638,7 +638,7 @@ def test_closing_entry_collects_facts_after_the_last_decision_and_crossing_lines
     clock = lambda epoch: f"{datetime.fromtimestamp(epoch, ZONE):%H:%M}"
     assert entry_full(entries[-1]) == {"时刻": "24:00", "类别": "饮食、生活", "核验": [
         f"{clock(arrival.occurred_at)} 送达柠檬茶。天气使配送多用了1分钟22秒，比下单预计晚41秒",
-        f"{clock(arrival.occurred_at)} 三杯咖啡 · 柠檬茶：这份品质好", f"{clock(started)} 开始睡觉，跨过零点"]}
+        f"{clock(started)} 开始睡觉，跨过零点"]}
     assert _lines(engine)[0].startswith(f"睡觉 昨{clock(started)}–")
 
 

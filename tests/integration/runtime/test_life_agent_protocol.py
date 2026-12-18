@@ -489,7 +489,7 @@ def test_how_to_live_a_day_is_one_resident_section_of_the_life_system_layer() ->
     action_system = system_message()["content"]
     assert action_system == render_layer_json(LIFE_SYSTEM_LAYER)
     rules = json.loads(action_system)["rules"]
-    for sentence in ("同时最多两项活动", "睡着后到你写的时长才会再请你决策", "商品实际收到时自动吃掉或用掉",
+    for sentence in ("同时最多两项活动", "睡着后到你写的时长或睡够自然醒才会再请你决策", "商品实际收到时自动吃掉或用掉",
                      "都只是你的想法和回忆，不能改变身体、资金、内容进度或订单结果", "工作安排由环境给出",
                      "没有进行中的活动时时间不会往前走", "写明 detail 意图时只做匹配的一条后自动停下", "环境也不按它们限制你此刻能做什么",
                      "系列的 note 或进行中活动的 state", "今日计划只是自己的打算",

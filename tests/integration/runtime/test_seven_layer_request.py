@@ -61,7 +61,7 @@ async def test_consecutive_fresh_requests_share_the_prefix_through_today(engine_
     assert activity.status != "active"
     _, [second, _], _, [concluded, _] = await decide(engine, "conclude", [
         ToolResponse("conclude_activity", conclude_request(activity.name).model_dump(mode="json")),
-        ToolResponse(MAIN_TOOL, main_arguments("sleep", "60"), "call-sleep")])
+        ToolResponse(MAIN_TOOL, main_arguments("sleep", "45"), "call-sleep")])
     assert concluded.status == "completed"
     assert [item["role"] for item in first["messages"]] == ["system", "user"]
     assert [item["role"] for item in second["messages"]] == ["system", "user", "assistant", "tool"]

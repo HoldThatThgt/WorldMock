@@ -20,6 +20,7 @@ from worldmock.simulation_engine.activities.content.content_select import (
     _position,
     _rounds,
     eligible_contents,
+    interact_reserved_content_ids,
     reserved_content_ids,
 )
 from worldmock.simulation_engine.observation.memory import days
@@ -72,10 +73,11 @@ def recall_batches(
     targets = _unit_representatives(catalog, state, request, agent)
     if not targets:
         return ()
-    reserved = reserved_content_ids(state, request)
     if query.channel == "app_push":
+        reserved = reserved_content_ids(state, request)
         targets = [item for item in targets if item.pushable and item.content_id not in reserved]
     else:
+        reserved = interact_reserved_content_ids(state, request)
         non_reserved = [item for item in targets if item.content_id not in reserved]
         if non_reserved:
             targets = non_reserved

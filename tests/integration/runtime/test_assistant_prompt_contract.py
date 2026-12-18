@@ -103,9 +103,9 @@ async def test_hidden_mode_preserves_zero_intrusion_across_prompt_tools_identity
     assert ASSISTANT_TOOL not in sys_msg["content"]
     import hashlib
 
-    assert life_prompt_sha256(False) == "71af1a33d2950960c769693fb50c2d6ed5e8ea7af2fd8f4ccc9f6f2b8d63075e"
+    assert life_prompt_sha256(False) == "5b2a6d085b4b6be9d73e0fbf64aa17413f35832b51aa36443ab43868f2f278f0"
     assert hashlib.sha256(sys_msg["content"].encode("utf-8")).hexdigest() == (
-        "e26d8974e8f438569a34816fbf2760b71fd14d7589b9eda455e95d368ed26066"
+        "8e916d500b6148328e60b8a396428611753c6a957dc44bbc7a6bed2b016fd691"
     )
     assert life_prompt_sha256(False) != life_prompt_sha256(True)
 
@@ -213,7 +213,7 @@ async def test_enabled_mode_callable_index_subsession_resume_progress_carryover_
     )
 
     def _window(_persona, config) -> None:
-        config["start_time"] = datetime.fromisoformat("2026-01-05T22:00:00+08:00")
+        config["start_time"] = datetime.fromisoformat("2026-01-05T23:00:00+08:00")
         config["stop_time"] = datetime.fromisoformat("2026-01-06T08:00:00+08:00")
         config["reconsideration_interval_seconds"] = 180
 

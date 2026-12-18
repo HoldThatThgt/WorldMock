@@ -635,6 +635,7 @@ app 的开关、订单通知和地点停留只进事件与这些工件，不进�
 到店记录合成一张到店订单。每张已付款的订单恰有一条付款事件，它的购买活动、记录集合、金额、时刻、账户差额和受理来源都与这张订单一致；
 一张订单不得只付一部分。两次购买走同一路线（店铺、收货地、下单 app、履约方式都相同）时各算各的，不并成一张订单。
 到站取件通知的来源到站事件，起因恰为列出该记录的付款事件；本人在驿站领取的收货事件，起因是带着该记录领取后快照的取件动作结果。
+外卖收货的起因恰为所属订单的 `delivery_arrival` 事件且 `occurred_at == arrived_at <= received_at`：清醒送达时该到达快照状态为 `delivered`（`received_at == arrived_at`）；睡中送达而在睡醒当刻补结时该到达快照状态为 `arrived`（`received_at > arrived_at`），重算订单最终状态（`orders_by_id`）随对应的 `goods_received` 事件将 `arrived` 推进为 `delivered` 并写入 `received_at`。全部 `goods_received` 事件均须满足 `recipient_asleep` 不为真，否则报 `Goods receipt cannot occur while recipient is asleep`。
 即时电子订单（`instant`）在付款完成当秒于同一事务内直接结算收货：它与到店订单（`pickup`）一样，`goods_received` 的起因恰为所属订单的 `purchase_payment` 事件且时刻等于 `paid_at`；其中 `instant` 与快递取件（`station_pickup`）一样既不写 `store_id` 也不写 `quality`（只有 `pickup` 与 `delivery` 写 `store_id` 与合法 `quality`）。
 
 手机记录的自查都只读已导出的事件、工件和最终检查点，任一不成立导出不发布。
@@ -650,7 +651,7 @@ app 的开关、订单通知和地点停留只进事件与这些工件，不进�
 | 「支付成功」 | 每张已付款订单，支付 app 与下单 app 不全为空时恰一条（`instant` 订单恒带下单 app，因此必有）；发送的 app 是支付 app，直付时是下单 app；金额、记录集合、时刻与起因和这张订单的付款事件一致 | `Payment notification count disagrees with actual payment`、`Payment notification disagrees with its actual purchase payment` |
 | 订单已下单 | 每张带下单 app 的已付款订单（含外卖、快递与 `instant`）恰一条，时刻等于付款时刻，app、记录集合与起因和这张订单一致；未付款的订单没有 | `Order notification count disagrees with actual payment, shipment or delivery`、`Order notification disagrees with its actual order event` |
 | 订单已发货 | 每趟已付款的外卖或快递配送至多一条；发货时刻不晚于导出里最后一条事件的时刻时恰一条；时刻等于付款时刻加「付款至公开预计的非负间隔」的十分之一，向上取整到秒；到店与 `instant` 订单没有 | 同上两句 |
-| 订单已送达 | 每趟已送达的外卖配送恰一条，时刻等于送达时刻，起因是这一趟的到达事件；快递、到店与 `instant` 没有 | 同上两句 |
+| 订单已送达 | 每趟已送达的外卖配送（状态为 `arrived` 或 `delivered`）恰一条，时刻等于送达时刻 `arrived_at`，起因是这一趟的到达事件；快递、到店与 `instant` 没有 | 同上两句 |
 | 冻结环境里的 app | 导航的 app 是绑定了该出行方式的功能 app，下单的 app 是内容 app，支付的 app 是绑定了购买的功能 app 或内容 app，个人助手活动的 app 是 `role == "assistant"` 的个人助手 app；「支付成功」的 app 同支付；订单通知的 app 是内容 app | `Foreground app disagrees with its frozen app role or binding`、`Payment notification disagrees with its frozen app`、`Order notification disagrees with its frozen content app` |
 | 停留工件 | `location-stays.jsonl` 与由事件重新投影的结果逐行相同 | `Export location stays disagree with committed events` |
 | 停留的先后 | 恰一行 `run_start` 且是第一行，进入时刻等于运行开始；各行按时间先后互不重叠，只有最后一行的离开时刻可以为 null | `Location stays overlap or are out of order` |

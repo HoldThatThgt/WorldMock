@@ -146,9 +146,9 @@ async def test_run_with_naps_exports_clean_memory_sources_and_makes_no_memory_mo
     saved = engine.checkpoint({"agent:1": snapshot_directory(workspace, engine.context.store.assets)})
 
     await run.conclude_and_start()
-    await run.conclude_and_sleep(60, memory("早上又歇了一会儿。"))
-    await run.conclude_and_sleep(120, memory("午前眯了一会儿，精神好些了。"))
-    await run.conclude_and_sleep(120)
+    await run.conclude_and_sleep(45, memory("早上又歇了一会儿。"))
+    await run.conclude_and_sleep(45, memory("午前眯了一会儿，精神好些了。"))
+    await run.conclude_and_sleep(45)
     await run.conclude()
     assert {kind for kind, _ in run.model.requests} == {"action"}
 

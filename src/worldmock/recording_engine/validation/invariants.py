@@ -247,6 +247,9 @@ def _receipt_invariants(order: dict, receipts: list[dict], received: list[dict],
             or receipt["source_event_id"] != event["event_id"]
             or any(receipt[field] != data[field] for field in ("provided", "applied"))):
         raise IntegrityError("Goods received evidence disagrees with the actual recipient or receipt")
+    if data.get("recipient_asleep") is True:
+        _LOGGER.error("Goods receipt cannot occur while recipient is asleep")
+        raise IntegrityError("Goods receipt cannot occur while recipient is asleep")
     _receipt_quality(order, data, receipt)
     _receipt_palate(order, data, receipt)
     _receipt_cause(order, event, sources)
@@ -291,9 +294,16 @@ def _receipt_cause(order: dict, event: dict, sources: dict[str, dict]) -> None:
                 or cause["occurred_at"] != order["paid_at"]):
             _LOGGER.error("Goods receipt cause is not the actual fulfilled order event")
             raise IntegrityError("Goods receipt cause is not the actual fulfilled order event")
+    elif order["fulfillment"] == "delivery":
+        expected_status = "delivered" if order["received_at"] == order["arrived_at"] else "arrived"
+        if (cause["event_type"] != "environment_event" or cause["data"].get("kind") != "delivery_arrival"
+                or cause["occurred_at"] != order["arrived_at"] or order["received_at"] < order["arrived_at"]
+                or not any(value["order_id"] == order["order_id"] and value["status"] == expected_status
+                           for value in event_orders(cause))):
+            _LOGGER.error("Goods receipt cause is not the actual fulfilled order event")
+            raise IntegrityError("Goods receipt cause is not the actual fulfilled order event")
     else:
-        expected_type = "environment_event" if order["fulfillment"] == "delivery" else "action_result"
-        if (cause["event_type"] != expected_type
+        if (cause["event_type"] != "action_result"
                 or not any(value["order_id"] == order["order_id"] and value["status"] == "delivered"
                            for value in event_orders(cause))):
             _LOGGER.error("Goods receipt cause is not the actual fulfilled order event")
@@ -548,7 +558,7 @@ def _expected_order_notices(orders: dict, purchases: dict[str, str], last: int) 
         shipped_at = paid_at + shipping_delay_seconds(max(head["expected_at"], paid_at) - paid_at)
         if shipped_at <= last:
             expected[ORDER_SHIPPED, head["order_id"]] = (shipped_at, rows)
-        if head["fulfillment"] == "delivery" and head["status"] == "delivered":
+        if head["fulfillment"] == "delivery" and head["status"] in {"arrived", "delivered"}:
             expected[ORDER_DELIVERED, head["order_id"]] = (head["arrived_at"], rows)
     return expected
 
@@ -568,7 +578,7 @@ def _order_notifications(events: list[dict], state: dict) -> None:
             paid.update(dict.fromkeys(event["data"]["order_ids"], event["event_id"]))
         elif kind == "delivery_arrival":
             arrived.update({order["order_id"]: event["event_id"] for order in event["data"]["orders"]
-                            if order["status"] == "delivered"})
+                            if order["status"] in {"arrived", "delivered"}})
         elif kind == "order_notification":
             actual[event["data"]["title"], event["data"]["order_ids"][0]].append(event)
     if set(actual) != set(expected) or any(len(rows) != 1 for rows in actual.values()):

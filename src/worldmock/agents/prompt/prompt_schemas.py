@@ -270,8 +270,8 @@ _ERRAND = _object({"name": _TEXT, "done_when": _TEXT, "progress": _TEXT, "memo":
                    "remind_time": {"type": ["string", "null"], "pattern": r"^([01][0-9]|2[0-3]):[0-5][0-9]$"},
                    "noted_on": _DATE})
 #: 待办层的一行在途订单（docs/design/09-io-formats.md「提示层的机器形状」）：订单标签、状态、送到的地点与预计到达。
-_ORDER = _object({"order": _TEXT, "status": {"enum": ["pending", "ready_for_pickup"]}, "destination": _TEXT,
-                  "expected_at": _TIME})
+_ORDER = _object({"order": _TEXT, "status": {"enum": ["pending", "arrived", "ready_for_pickup"]},
+                  "destination": _TEXT, "expected_at": _TIME})
 #: 在途订单多于 _ORDER_ROW_LIMIT 行时末尾的合成行。
 _MORE_ORDERS = _object({"order": {"type": "string", "pattern": r"^另有 [1-9][0-9]* 笔在途$"}})
 TODO_LAYER_SCHEMA: dict[str, Any] = {
@@ -411,7 +411,8 @@ PROGRESS_LAYER_SCHEMA: dict[str, Any] = {
         "events": {"type": "array", "items": {"oneOf": [
             _record("tool_call", {"tool": {"enum": [*START_TOOLS, SEARCH_TOOL, ASSISTANT_TOOL]},
                                   "arguments": {"type": "object"}, "result": _RESULT}),
-            _record("delivery", {"order": _TEXT, "status": {"enum": ["pending", "ready_for_pickup", "delivered"]},
+            _record("delivery", {"order": _TEXT,
+                                 "status": {"enum": ["pending", "arrived", "ready_for_pickup", "delivered"]},
                                  "message": _TEXT}),
             _record("receipt", {"store": _TEXT, "product": _TEXT, "quality": {"enum": list(get_args(GoodsQuality))},
                                 "palate": {"enum": list(palate_variants(PALATE_TAILS))}}, optional=("palate",)),

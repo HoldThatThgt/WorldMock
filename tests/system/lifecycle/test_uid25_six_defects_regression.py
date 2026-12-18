@@ -520,7 +520,7 @@ def test_defect_1_low_exercise_constitution_identical_across_four_stages(tmp_pat
     """@brief 故障一：低运动画像 constitution 逐字节同步进入四阶段 Role、零钟点锚点且首帧完整可见。"""
     env_root = _build_uid25_env(
         tmp_path / "env-d1",
-        [_app_content("bili-kpl-evergreen", "bilibili", "KPL春季赛复盘解说", "常青KPL赛事复盘。")],
+        [_app_content("bili-kpl-evergreen", "bilibili", "KPL春季赛复盘解说", "常青KPL赛事复盘。", duration_seconds=3900)],
         start_iso="2025-03-18T23:00:00+08:00",
         stop_iso="2025-03-19T08:00:00+08:00",
     )
@@ -536,7 +536,7 @@ def test_defect_1_low_exercise_constitution_identical_across_four_stages(tmp_pat
             "tc-ask", ASSISTANT_TOOL,
             {"app": "ChatGPT", "prompt": "明天去气膜馆还是在宿舍看KPL复盘？", "new_chat": True},
         )]),
-        _tool_reply([("tc-sleep", MAIN_TOOL, sleep(480))]),
+        _tool_reply([("tc-bili", SIDE_TOOL, use_app("哔哩哔哩"))]),
     ])
     assistant_client = _ScriptedClient([
         _tool_reply(

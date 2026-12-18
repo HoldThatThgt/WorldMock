@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from tests.life.conftest import action_identity, advance_next, do_at, purchase, travel
+from tests.life.conftest import action_identity, advance_next, do_at, purchase, travel, use_app
 from tests.life.environment_runtime import act, act_group, events, finish_activity, reach
 from worldmock.simulation_engine.body.body import last_flows
 
@@ -54,6 +54,8 @@ def test_delivery_received_in_the_settled_second_stays_out_of_the_body_settlemen
     _, ordered = act(engine, "noodles", purchase("牛肉面"))
     assert ordered.status == "in_progress", ordered.error_code
     finish_activity(engine, ordered, "noodles")
+    _, watching = act(engine, "wait-for-noodles", use_app("哔哩哔哩"))
+    assert watching.status == "in_progress"
     [order] = engine.context.state.deliveries.values()
     reach(engine, order.arrival_due_at())
     settled, received = settlement_and_receipt_at(engine, order.arrival_due_at())

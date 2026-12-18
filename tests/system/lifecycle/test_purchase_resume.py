@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from tests.integration.runtime_fixtures import BRANCH_BALANCE, branch_of
-from tests.life.conftest import purchase, stage_day_plan
+from tests.life.conftest import purchase, stage_day_plan, use_app
 from tests.life.environment_runtime import act, events, reach
 from worldmock.simulation_engine.commerce.purchase.purchase_phases import PAYMENT, activity_phases
 from worldmock.simulation_engine.scheduling.clock.weather import current_weather
@@ -94,6 +94,8 @@ def test_late_delivery_keeps_its_rainy_quote_after_midnight_and_restore(engine_f
     assert bought.status == "in_progress" and len(bought.data["orders"]) == 2
     assert all("weather_delay_seconds" not in row for row in bought.data["orders"])
     finish_activity(engine, bought, "night-purchase")
+    _, watching = act(engine, "wait-for-delivery", use_app("哔哩哔哩"))
+    assert watching.status == "in_progress"
     state = engine.context.state
     assert current_weather(engine.context.catalog, state, "test-city") == "heavy_rain"
     first, second = state.deliveries.values()

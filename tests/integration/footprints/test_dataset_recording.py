@@ -75,6 +75,8 @@ def test_real_delivery_export_links_payment_arrival_and_one_receipt(engine_facto
     _, started = act(engine, "delivery-purchase", purchase("柠檬茶"))
     assert started.status == "in_progress"
     finish_activity(engine, started, "delivery-payment")
+    _, watching = act(engine, "wait-for-delivery", use_app("哔哩哔哩"))
+    assert watching.status == "in_progress"
     paid = next(iter(engine.context.state.deliveries.values()))
     assert paid.paid_at is not None and paid.received_at is None
     accounts = dict(engine.context.state.accounts)

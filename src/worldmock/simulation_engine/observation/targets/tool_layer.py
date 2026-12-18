@@ -20,7 +20,7 @@ from worldmock.simulation_engine.activities.content.content_select import (
     pinned_push_content,
 )
 from worldmock.simulation_engine.body.felt import sleep_debt_phrase
-from worldmock.simulation_engine.body.sleep import sleepiness
+from worldmock.simulation_engine.body.sleep import long_sleep_allowed, sleepiness
 from worldmock.simulation_engine.observation.layers.projection import hour_of_day
 from worldmock.simulation_engine.observation.wording.guidance import Refusal
 from worldmock.simulation_engine.activities.content.location_activities import running_series_note, unit_facts
@@ -275,10 +275,14 @@ def _action_row(context: LayerContext, row: dict, action: dict) -> dict:
 
 
 def _sleep_note(context: LayerContext, agent) -> str:
-    """@brief 按观察同源本地时刻与困意生成睡眠行的跨日欠觉与清醒期小憩上限提示。"""
+    """@brief 按观察同源本地时刻、生物夜迟滞与困意生成睡眠行的跨日欠觉与清醒期小憩上限提示。"""
+    body = agent.body
     hour = hour_of_day(context.state.current_time, context.config.timezone)
-    current = sleepiness(agent.body.sleep_pressure, hour, agent.body.chronotype_midsleep)
-    return sleep_debt_phrase(agent.body.sleep_deficit_hours, agent.body.sleep_need_hours, current)
+    current = sleepiness(body.sleep_pressure, hour, body.chronotype_midsleep)
+    allow = long_sleep_allowed(
+        current, body.sleep_deficit_hours, body.sleep_need_hours, hour, body.chronotype_midsleep,
+    )
+    return sleep_debt_phrase(body.sleep_deficit_hours, body.sleep_need_hours, allow)
 
 
 def _app_facts(context: LayerContext, row: dict) -> dict:

@@ -241,7 +241,7 @@ async def test_host_submits_the_pause_and_gets_the_reason_the_tool_layer_already
     observed, requests, _, [refused, concluded, _] = await decide(engine, "pause", [
         ToolResponse("pause_activity", pause, "c-pause"),
         ToolResponse("conclude_activity", conclude, "c-conclude"),
-        ToolResponse(MAIN_TOOL, main_arguments("sleep", "60"), "c-sleep"),
+        ToolResponse(MAIN_TOOL, main_arguments("sleep", "45"), "c-sleep"),
     ])
     assert target_tools(observed, name)["pause_activity"]["reason"] == _reason(name)
     assert len(requests) == 3 and _reason(name) in json.dumps(requests[0]["messages"], ensure_ascii=False)

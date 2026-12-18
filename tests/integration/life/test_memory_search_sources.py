@@ -174,7 +174,7 @@ def test_unsorted_day_falls_back_to_that_days_raw_entries(engine_factory):
     raw = past_day_entries(engine.context.inputs, engine.context.store, 1, "2026-01-05", frozen.occurred_at)
     sliced = [part for entry in raw if (part := entry_full(entry, "生活")) is not None]
     assert raw[-1].clock == "24:00" and len(sliced) == len(raw) == 4
-    assert [item["时刻"] for item in sliced] == ["23:00", "23:15", "23:15", "24:00"]
+    assert [item["时刻"] for item in sliced] == ["23:00", "23:11", "23:11", "24:00"]
     assert answer["结果"] == [{"日期": "2026-01-05", "类别": "生活", "未整理": True, "条目": sliced[::-1]}]
     assert answer["结果"][0]["条目"][0]["时刻"] == "24:00" and answer["未列出"] == []
 

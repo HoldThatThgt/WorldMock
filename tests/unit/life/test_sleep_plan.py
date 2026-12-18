@@ -14,7 +14,23 @@ from worldmock.simulation_engine.body.body import initial_body
 from worldmock.simulation_engine.body.body_config import assemble_body_config
 from worldmock.simulation_engine.body.felt import sleep_debt_phrase
 from worldmock.foundation.randomness import random_stream
-from worldmock.simulation_engine.body.sleep import initial_sleep_pressure, pressure_after_awake
+from worldmock.simulation_engine.body.sleep import (
+    BIOLOGICAL_NIGHT_ONSET_BUFFER_H,
+    NOCTURNAL_HYSTERESIS_MIN,
+    REFERENCE_SLEEP_NEED_H,
+    deficit_after_awake,
+    in_biological_night,
+    initial_sleep_pressure,
+    is_naturally_awake,
+    long_sleep_allowed,
+    natural_wake_seconds,
+    pressure_after_awake,
+    pressure_after_sleep,
+    sleep_time_constant_hours,
+    sleepiness,
+    wake_threshold,
+)
+from worldmock.state.world.agent import BodyState
 from worldmock.state.interaction.sleep import (
     SLEEP_MINUTES_REASON,
 )
@@ -64,35 +80,35 @@ def test_units_signs_decimals_and_out_of_range_numbers_are_rejected_with_one_rea
                                     "digits, for example 470.")
 
 
-@pytest.mark.parametrize("deficit,need,sleepiness_value,phrase", [
-    (0.0, 7.5, 0.40, "现在不欠觉；此刻清醒，至多小憩 120 分钟"),
-    (5.45, 7.0, 0.50, "现在不欠觉；此刻清醒，至多小憩 120 分钟"),
-    (7.74, 7.5, 0.79, "现在不欠觉；此刻清醒，至多小憩 120 分钟"),
-    (0.0, 7.5, 0.80, "现在不欠觉"),
-    (5.45, 7.0, 0.85, "现在不欠觉"),
-    (7.74, 7.5, 0.95, "现在不欠觉"),
-    (7.75, 7.5, 0.40, "除日常睡眠外，多睡约半小时可补齐往日欠的觉"),
-    (8.24, 7.5, 0.85, "除日常睡眠外，多睡约半小时可补齐往日欠的觉"),
-    (8.25, 7.5, 0.40, "除日常睡眠外，多睡约 1 小时可补齐往日欠的觉"),
-    (8.74, 7.5, 0.85, "除日常睡眠外，多睡约 1 小时可补齐往日欠的觉"),
-    (8.75, 7.5, 0.40, "除日常睡眠外，多睡约 1.5 小时可补齐往日欠的觉"),
-    (10.0, 7.5, 0.85, "除日常睡眠外，多睡约 2.5 小时可补齐往日欠的觉"),
-    (12.45, 7.0, 0.85, "除日常睡眠外，多睡约 5.5 小时可补齐往日欠的觉"),
-    (15.58, 7.5, 0.85, "除日常睡眠外，多睡约 8 小时可补齐往日欠的觉"),
-    (19.5, 7.5, 0.85, "除日常睡眠外，多睡约 12 小时可补齐往日欠的觉"),
-    (19.51, 7.5, 0.85, "除日常睡眠外，往日欠的觉超过 12 小时"),
-    (24.0, 7.5, 0.85, "除日常睡眠外，往日欠的觉超过 12 小时"),
+@pytest.mark.parametrize("deficit,need,allow_long,phrase", [
+    (0.0, 7.5, False, "现在不欠觉；此刻清醒，至多小憩 45 分钟"),
+    (5.45, 7.0, False, "现在不欠觉；此刻清醒，至多小憩 45 分钟"),
+    (7.74, 7.5, False, "现在不欠觉；此刻清醒，至多小憩 45 分钟"),
+    (0.0, 7.5, True, "现在不欠觉"),
+    (5.45, 7.0, True, "现在不欠觉"),
+    (7.74, 7.5, True, "现在不欠觉"),
+    (7.75, 7.5, True, "除日常睡眠外，多睡约半小时可补齐往日欠的觉"),
+    (8.24, 7.5, True, "除日常睡眠外，多睡约半小时可补齐往日欠的觉"),
+    (8.25, 7.5, True, "除日常睡眠外，多睡约 1 小时可补齐往日欠的觉"),
+    (8.74, 7.5, True, "除日常睡眠外，多睡约 1 小时可补齐往日欠的觉"),
+    (8.75, 7.5, True, "除日常睡眠外，多睡约 1.5 小时可补齐往日欠的觉"),
+    (10.0, 7.5, True, "除日常睡眠外，多睡约 2.5 小时可补齐往日欠的觉"),
+    (12.45, 7.0, True, "除日常睡眠外，多睡约 5.5 小时可补齐往日欠的觉"),
+    (15.58, 7.5, True, "除日常睡眠外，多睡约 8 小时可补齐往日欠的觉"),
+    (19.5, 7.5, True, "除日常睡眠外，多睡约 12 小时可补齐往日欠的觉"),
+    (19.51, 7.5, True, "除日常睡眠外，往日欠的觉超过 12 小时"),
+    (24.0, 7.5, True, "除日常睡眠外，往日欠的觉超过 12 小时"),
 ])
-def test_pre_sleep_hint_rounds_the_debt_to_half_hours_at_every_boundary(deficit, need, sleepiness_value, phrase):
-    """睡前提示按跨日净欠觉 max(0, deficit - need) 给半小时一档的时长，并在清醒且无跨日欠觉时提示小憩上限。"""
-    assert sleep_debt_phrase(deficit, need, sleepiness_value) == phrase
+def test_pre_sleep_hint_rounds_the_debt_to_half_hours_at_every_boundary(deficit, need, allow_long, phrase):
+    """睡前提示按跨日净欠觉 max(0, deficit - need) 给半小时一档的时长，并在未开放长睡时提示小憩上限。"""
+    assert sleep_debt_phrase(deficit, need, allow_long) == phrase
 
 
 @pytest.mark.parametrize("hours", [0.1, 0.6, 3.3333, 7.83, 11.9, 13.7, 20.3])
 def test_pre_sleep_hint_never_shows_the_raw_body_value(hours):
     """文字里没有欠觉的原值，也不出现「欠觉 N 小时」的说法。"""
-    for level in (0.4, 0.9):
-        phrase = sleep_debt_phrase(hours, 7.5, level)
+    for allow in (False, True):
+        phrase = sleep_debt_phrase(hours, 7.5, allow)
         assert str(hours) not in phrase and "欠觉 " not in phrase and "sleep_deficit" not in phrase
 
 
@@ -217,7 +233,7 @@ def test_assumed_sleep_before_the_run_ends_at_the_habitual_wake_time_used_for_th
         hour = int(clock[:2]) + int(clock[3:]) / 60
         began, ended = assumed_sleep(_at(5, clock), hour, midsleep, need)
         assert ended - began == round(need * 3600) and 0 <= _at(5, clock) - ended < 86400
-        at_wake = initial_sleep_pressure((midsleep + need / 2) % 24, need, midsleep)
+        at_wake = initial_sleep_pressure((midsleep + need / 2) % 24, need, midsleep, need)
         body = initial_body(assemble_body_config(persona), hour, persona)
         assert body.sleep_pressure == pytest.approx(pressure_after_awake(at_wake, (_at(5, clock) - ended) / 3600))
 
@@ -236,3 +252,95 @@ def test_the_first_day_nap_counts_the_assumed_sleep_and_wakes_on_time():
     assert sleep_seconds_in_window(_at(6, "04:00"), [assumed]) == 4 * _HOUR
     assert sleep_seconds_in_window(_at(6, "04:30"), [assumed]) == 12600
     assert sleep_seconds_in_window(_at(6, "08:00"), [assumed]) == sleep_seconds_in_window(_at(6, "09:00"), [assumed]) == 0
+
+
+def test_biological_night_hysteresis_blocks_forbidden_zone_and_allows_nocturnal_reentry():
+    """Issue #26：生物夜窗锚定 sleep_need（[t_min - (need/2 + 1.25h), t_min + need/2]），屏蔽夜猫子 22:00 禁睡带并保留夜间迟滞续睡。"""
+    mid, need = 5.2, 7.5
+    assert BIOLOGICAL_NIGHT_ONSET_BUFFER_H == 1.25 and REFERENCE_SLEEP_NEED_H == 8.0
+    # uid_25 (05:12, need=7.5h) 生物夜窗为 [00:12, 08:57]：20:24、22:12、22:34、23:30、00:11 均在窗外。
+    for outside in (20.4, 22.2, 22.57, 23.5, 0.18, 8.98):
+        assert not in_biological_night(outside, need, mid), outside
+    for inside in (0.21, 1.9, 5.2, 8.95):
+        assert in_biological_night(inside, need, mid), inside
+    # 默认作息 (04:00, need=7.5h) 生物夜窗为 [23:00, 07:45]。
+    assert not in_biological_night(22.9, 7.5, 4.0)
+    assert in_biological_night(23.0, 7.5, 4.0)
+    assert in_biological_night(7.75, 7.5, 4.0)
+    assert not in_biological_night(7.8, 7.5, 4.0)
+
+    # 22:34 非生物夜且清醒、无跨日净欠觉 -> 拒绝长睡，杜绝夜猫子十点半被放行。
+    assert not long_sleep_allowed(0.577, 5.5, need, 22.57, mid)
+    # 00:20 与 01:54 生物夜内：即使此前小憩或中途醒来困意低于 0.80，仍在迟滞下界 0.15 以上 -> 允许长睡。
+    assert long_sleep_allowed(0.304, 4.14, need, 0.33, mid)
+    assert long_sleep_allowed(NOCTURNAL_HYSTERESIS_MIN, 2.0, need, 1.9, mid)
+    # 睡饱自然醒后困意低于迟滞下界 -> 即使仍在生物夜尾段也拒绝立刻再长睡。
+    assert not long_sleep_allowed(0.05, 0.0, need, 8.5, mid)
+
+
+def test_uid25_midnight_start_and_seven_day_overdeclared_sleep_converge_without_left_shift():
+    """Issue #26：uid_25 零点开局保持清醒不提前变困，晚间 22:34 处禁睡维持带，连跑 7 天保守声明 9h 仍稳定收敛于 01:22→09:07 无左移棘轮。"""
+    raw = tomllib.loads(next((ENVIRONMENT_ROOT / "personas").glob("*.toml")).read_text(encoding="utf-8"))
+    persona = PersonaConfig.model_validate({
+        **raw,
+        "physiology": {**raw["physiology"], "chronotype_midsleep": 5.2, "sleep_need_hours": 7.5},
+        "initial_state": {**raw["initial_state"], "sleep_debt_hours": 1.5},
+    })
+    body = initial_body(assemble_body_config(persona), 0.0, persona)
+    assert sleep_time_constant_hours(7.5) == pytest.approx(4.2 * 7.5 / 8.0)
+    assert sleepiness(body.sleep_pressure, 0.0, 5.2) < 0.80
+
+    # 模拟 7 日闭环：人物在体感进入困（>= 0.93）时每次保守请求 540 分钟（9h），由自然醒边界接管醒点。
+    pressure, deficit, clock_h = body.sleep_pressure, body.sleep_deficit_hours, 0.0
+    wake_hours: list[float] = []
+    durations: list[float] = []
+    for _ in range(7):
+        while True:
+            local_h = clock_h % 24.0
+            if (local_h >= 18.0 or local_h < 10.0) and sleepiness(pressure, local_h, 5.2) >= 0.93:
+                break
+            step_h = 1.0 / 60.0
+            clock_h += step_h
+            pressure = pressure_after_awake(pressure, step_h)
+            deficit = deficit_after_awake(deficit, step_h, 7.5)
+        start_body = body.model_copy(update={"sleep_pressure": pressure, "sleep_deficit_hours": deficit})
+        wake_sec = natural_wake_seconds(start_body, lambda off, base=clock_h: (base + off / 3600.0) % 24.0, 0, 540 * 60)
+        assert wake_sec is not None
+        slept_h = wake_sec / 3600.0
+        clock_h += slept_h
+        pressure = pressure_after_sleep(pressure, slept_h, 7.5)
+        deficit = max(0.0, deficit - slept_h)
+        wake_hours.append(clock_h % 24.0)
+        durations.append(slept_h)
+        assert sleepiness(pressure, clock_h % 24.0, 5.2) == 0.0
+    assert all(7.4 <= dur <= 7.9 for dur in durations)
+    assert abs(wake_hours[-1] - wake_hours[-2]) < 0.05
+    assert 8.8 <= wake_hours[-1] <= 9.3
+
+
+def test_natural_wake_seconds_respects_nap_floor_deficit_and_lower_threshold():
+    """Issue #26：睡中自然醒需同时满足已睡满 45 分钟、睡眠不足账归零且睡眠压力 S(t) <= L(t)。"""
+    mid, need = 4.0, 7.5
+    body = BodyState(
+        energy_kcal=1800.0, sleep_pressure=0.616, sleep_deficit_hours=6.9,
+        sleep_need_hours=need, chronotype_midsleep=mid,
+        social_need=0.2, relaxation_need=0.2, social_need_growth_per_hour=0.06,
+    )
+    hour_at = lambda offset: (23.0 + offset / 3600.0) % 24.0
+    # 45 分钟短小憩永远不早醒。
+    assert natural_wake_seconds(body, hour_at, 0, 45 * 60) is None
+    # 声明 12 小时且无额外跨日欠觉：在次晨 S(t) <= L(t) 处自然醒，而非睡满 12 小时。
+    wake_sec = natural_wake_seconds(body, hour_at, 0, 12 * 3600)
+    assert wake_sec is not None and 7 * 3600 < wake_sec < 8.5 * 3600
+    assert not is_naturally_awake(
+        pressure_after_sleep(body.sleep_pressure, (wake_sec - 1) / 3600.0, need),
+        max(0.0, body.sleep_deficit_hours - (wake_sec - 1) / 3600.0),
+        hour_at(wake_sec - 1), mid,
+    )
+    end_pressure = pressure_after_sleep(body.sleep_pressure, wake_sec / 3600.0, need)
+    assert is_naturally_awake(end_pressure, 0.0, hour_at(wake_sec), mid)
+    assert end_pressure <= wake_threshold(hour_at(wake_sec), mid)
+    assert sleepiness(end_pressure, hour_at(wake_sec), mid) == 0.0
+    # 携带 12 小时欠觉的补觉在欠觉未归零前不会被提前叫醒。
+    indebted = body.model_copy(update={"sleep_deficit_hours": 12.0})
+    assert natural_wake_seconds(indebted, hour_at, 0, 12 * 3600) is None

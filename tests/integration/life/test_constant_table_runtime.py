@@ -8,7 +8,7 @@ from types import MappingProxyType
 
 import pytest
 
-from tests.life.conftest import do_at, purchase, target_actions
+from tests.life.conftest import do_at, purchase, target_actions, use_app
 from tests.life.environment_inputs import meal_environment
 from tests.life.environment_runtime import act, events, finish_activity, reach, until_ended
 from worldmock.configuration.inputs.models import PsychologyDrivesConfig
@@ -162,6 +162,9 @@ def test_food_receipt_applied_is_the_registered_flow_amount(engine_factory):
         engine = engine_factory(mutate=low_energy)
         _, ordered = act(engine, label, purchase("牛肉面"))
         assert ordered.status == "in_progress", ordered.error_code
+        finish_activity(engine, ordered, label)
+        _, watching = act(engine, f"{label}-wait", use_app("哔哩哔哩"))
+        assert watching.status == "in_progress"
         [order] = engine.context.state.deliveries.values()
         reach(engine, order.arrival_due_at())
         [row] = business(engine, "goods_received")

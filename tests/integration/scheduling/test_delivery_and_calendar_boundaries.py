@@ -3,7 +3,7 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from tests.life.conftest import purchase
+from tests.life.conftest import purchase, use_app
 from tests.life.environment_runtime import act, events, finish_activity, reach
 from worldmock.simulation_engine.scheduling.clock.compile import compile_schedule
 from worldmock.simulation_engine.scheduling.clock.effects import process_scheduled_events
@@ -26,6 +26,8 @@ def test_actual_takeout_arrival_binds_one_receipt_and_replayed_delivery_emits_no
     _, result = act(engine, "order-delivery", purchase("柠檬茶"))
     assert result.status == "in_progress"
     finish_activity(engine, result, "purchase-completion")
+    _, watching = act(engine, "wait-for-delivery", use_app("哔哩哔哩"))
+    assert watching.status == "in_progress"
     paid = next(iter(engine.context.state.deliveries.values()))
     assert result.activity_id == f"activity-{result.action_id}-purchase"
     assert paid.order_id == f"order-{result.action_id}-0001"

@@ -73,7 +73,7 @@ def delivered_notices(state: WorldState, arrival: EventDraft, catalog) -> list[E
     :param arrival: 这一趟人物可见的到达事件，它的 orders 是这一趟的记录。
     """
     orders = tuple(state.deliveries[row["order_id"]] for row in arrival.data["orders"])
-    delivered = tuple(order for order in orders if order.status == "delivered")
+    delivered = tuple(order for order in orders if order.status in {"arrived", "delivered"})
     if not delivered:
         return []
     summary = f"{goods_text(delivered, catalog)}已送达{delivery_delay_phrase(arrival.data)}"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import logging
 
 from worldmock.foundation.errors import BusinessRuleError, PreconditionError
 from worldmock.foundation.randomness import random_stream
@@ -19,6 +20,8 @@ from worldmock.state.world.world import WorldState, active_activities
 from worldmock.simulation_engine.commerce.purchase.purchase_offers import present_location
 from worldmock.exchange_engine.ledger.ledger_models import FlowEntry
 from worldmock.exchange_engine.ledger.ledger import ResourceLedger
+
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,11 +80,16 @@ def _eat_portion(owner: AgentState, order: DeliveryState, quality: GoodsQuality 
 
 
 def _require_receipt(state: WorldState, order: DeliveryState) -> None:
-    """@brief 付款和到期是收货必要事实；取件须已到本站。"""
+    """@brief 付款、到期与人物清醒是收货必要事实；取件须已到本站。"""
     if order.paid_at is None or order.status == "cancelled":
+        _LOGGER.error("Unpaid or cancelled order cannot be received: %s", order.order_id)
         raise BusinessRuleError("ORDER_NOT_PAID")
     if state.current_time < order.arrival_due_at():
+        _LOGGER.error("Order receipt precedes delivery due time: %s", order.order_id)
         raise BusinessRuleError("DELIVERY_NOT_DUE")
+    if any(item.kind == ActivityKind.SLEEP for item in active_activities(state, order.agent_id)):
+        _LOGGER.error("Goods receipt cannot be settled while the recipient is asleep")
+        raise BusinessRuleError("RECIPIENT_ASLEEP")
     if order.fulfillment == FulfillmentKind.STATION_PICKUP:
         if order.status != "ready_for_pickup":
             raise PreconditionError("PARCEL_NOT_READY", ["parcel_ready"],

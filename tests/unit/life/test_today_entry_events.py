@@ -272,13 +272,25 @@ def test_an_unnamed_activity_fails_closed(inputs, caplog):
 
 
 def test_a_delivery_with_an_unknown_order_status_fails_closed(inputs, caplog):
-    """送达事件里本人订单的 status 是 pending：抛 Delivery arrival order status is not delivered or ready_for_pickup，并写同文错误日志。"""
+    """送达事件里本人订单的 status 是 pending：抛 Delivery arrival order status is not delivered, arrived, or ready_for_pickup，并写同文错误日志。"""
     log = Log()
     log.add("environment_event", at("08:05"), {"kind": "delivery_arrival", "orders": [
         {"agent_id": 1, "goods_id": "lemon-tea", "status": "pending"}]})
     log.seal()
     revise(log, "d1", at("08:05"))
-    _expect(inputs, log, at("08:05"), "Delivery arrival order status is not delivered or ready_for_pickup", caplog)
+    _expect(inputs, log, at("08:05"), "Delivery arrival order status is not delivered, arrived, or ready_for_pickup", caplog)
+
+
+def test_a_sleep_arrived_delivery_is_rendered_as_a_delivery_line(inputs):
+    """睡中送达暂存（arrived）的外卖送达事件照常生成本人送达核验行。"""
+    log = Log()
+    log.add("environment_event", at("08:05"), {"kind": "delivery_arrival", "orders": [
+        {"agent_id": 1, "goods_id": "lemon-tea", "status": "arrived", "quantity": 1, "destination_id": "home"}]})
+    log.seal()
+    revise(log, "d1", at("08:10"))
+    assert _shown(inputs, log, at("08:10")) == {
+        "时刻": "08:10", "类别": "生活、饮食", "核验": ["08:05 送达柠檬茶", "改了今日计划"],
+    }
 
 
 def test_settled_lines_ignore_system_events_and_world_records(inputs):

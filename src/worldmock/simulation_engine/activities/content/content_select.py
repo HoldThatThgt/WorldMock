@@ -170,6 +170,31 @@ def reserved_content_ids(state: WorldState, request: ContentRequest) -> set[str]
     return reserved
 
 
+def interact_reserved_content_ids(state: WorldState, request: ContentRequest) -> set[str]:
+    """@brief 主动打开内容应用时的预留排除集合：排除本人其他进行中或暂停 interact 及其他应用未释放推送，保留本应用推送。
+
+    @param state 当前只读世界状态。
+    @param request 人物、内容应用与可选排除活动请求。
+    @return 主动打开该应用时应避让的预留内容身份集合。
+    """
+    reserved = {
+        activity.data["content_id"]
+        for activity in state.activities.values()
+        if activity.agent_id == request.agent_id
+        and activity.activity_id != request.activity_id
+        and activity.kind == ActivityKind.INTERACT
+        and activity.status in {ActivityStatus.ACTIVE, ActivityStatus.PAUSED}
+    }
+    session = current_session(state, request.agent_id)
+    if session is not None:
+        reserved.update(
+            push.content_id
+            for app_id, push in session.app_pushes.items()
+            if app_id != request.app_id and push.status != "released"
+        )
+    return reserved
+
+
 def representative(unit: tuple[Content, ...], agent: AgentState) -> Content:
     """@brief 系列代表为最小轮数中的最低集，独立内容只有自身。
 

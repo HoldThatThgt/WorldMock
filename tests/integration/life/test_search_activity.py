@@ -126,7 +126,7 @@ def test_search_slot_second_preconditions_and_concurrency_with_slot_first(engine
     assert road_refused.message == "A search cannot start while travelling."
     # 睡着时被拒
     asleep = engine_factory(mutate=_attentive)
-    act(asleep, "nap", sleep(60))
+    act(asleep, "nap", sleep(45))
     obs = asleep.observations.build_wakeup_observation(asleep.context.state.agents[1])[0]
     with pytest.raises(BusinessRuleError, match="RESOURCE_CONFLICT"):
         inv = ToolInvocation(1, "w-sleep", action_identity("s"), SEARCH_TOOL,

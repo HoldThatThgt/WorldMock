@@ -520,8 +520,69 @@ def test_runner_rerolls_across_batches_enforces_channel_mode_and_records_transpo
 
 
 def test_content_filter_prompt_distinguishes_static_constitution_from_dynamic_memory() -> None:
-    """@brief 验证过滤系统提示显式区分静态体质倾向与当次动态前置记忆，禁止静态档案替代动态前提。"""
+    """@brief 验证过滤系统提示显式区分静态体质、禁止旧自述否决主动打开并要求非空 intent 方向性主题匹配。"""
     assert "persona_brief" in CONTENT_FILTER_SYSTEM_PROMPT
     assert "constitution" in CONTENT_FILTER_SYSTEM_PROMPT
     assert "recent_memory" in CONTENT_FILTER_SYSTEM_PROMPT
     assert "绝不能替代动态前置事件" in CONTENT_FILTER_SYSTEM_PROMPT
+    assert "严禁引用 recent_memory" in CONTENT_FILTER_SYSTEM_PROMPT
+    assert "主观自述" in CONTENT_FILTER_SYSTEM_PROMPT
+    assert "方向性主题或功能意向" in CONTENT_FILTER_SYSTEM_PROMPT
+
+
+def test_recall_batches_keeps_own_app_pending_push_on_interact_and_excludes_other_apps_push(tmp_path: Path) -> None:
+    """@brief Issue #26：带 detail 打开应用时保留并词面置顶本应用未释放推送，同时排除其他应用未释放推送且 app_push 仍全排除。"""
+    from worldmock.simulation_engine.activities.lifecycle.sessions import current_session
+    from worldmock.state.world.agent import AppPush
+
+    root = copy_environment(tmp_path / "own-push-recall-env")
+    shared_other_push = {
+        **_content_row("c-shared-other", "跨应用共享内容", "其他应用当前推送的条目", pushable=True),
+        "app_ids": ["bilibili", "douyin"],
+    }
+    rows = [
+        _content_row("c-lens-street", "75mm中长焦校园扫街构图教学", "中长焦扫街与人像构图实用教程", pushable=True),
+        _content_row("c-other-1", "日常随手拍一", "无关内容一", pushable=True),
+        _content_row("c-other-2", "日常随手拍二", "无关内容二", pushable=True),
+        shared_other_push,
+    ]
+    _replace_app_contents(root, rows)
+
+    engine = make_engine(tmp_path / "run", root)
+    try:
+        state = engine.context.state
+        session = current_session(state, 1)
+        assert session is not None
+        pushes = {
+            "bilibili": AppPush(push_id="p-bili", content_id="c-lens-street", issued_at=state.current_time, status="pending"),
+            "douyin": AppPush(push_id="p-dy", content_id="c-shared-other", issued_at=state.current_time, status="pending"),
+        }
+        pushed_state = state.model_copy(
+            update={"sessions": {
+                **state.sessions,
+                session.session_id: session.model_copy(update={"app_pushes": pushes}, deep=True),
+            }},
+            deep=True,
+        )
+        req = ContentRequest(1, "bilibili", "home", "act-open-push")
+        interact_batches = recall_batches(
+            engine.context.catalog,
+            pushed_state,
+            req,
+            RecallQuery("interact", "seed-own-push", intent="看推送里的75mm中长焦校园扫街构图教学"),
+        )
+        interact_ids = [item.content_id for batch in interact_batches for item in batch]
+        assert interact_ids[0] == "c-lens-street"
+        assert "c-shared-other" not in interact_ids
+
+        # app_push 通道仍严格排除所有未释放推送（含本应用与其他应用）。
+        push_batches = recall_batches(
+            engine.context.catalog,
+            pushed_state,
+            req,
+            RecallQuery("app_push", "seed-push-channel"),
+        )
+        push_ids = [item.content_id for batch in push_batches for item in batch]
+        assert "c-lens-street" not in push_ids and "c-shared-other" not in push_ids
+    finally:
+        engine.close()

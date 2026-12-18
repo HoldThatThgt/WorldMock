@@ -109,7 +109,7 @@ flowchart LR
 个人助手活动（`ActivityKind.ASSISTANT`）由 `AskAssistantRequest`（定义于 `state/interaction/requests.py`：`app`、`prompt` 去首尾空白 `1..1000` 字、`new_chat: bool`，配合回复信封携带 `self_note`，全部无缺省值）发起：开始受理阶段私有数据记录 `{"action": "assistant", "app_id": str, "thread_id": str, "thread_turn": int, "new_chat": bool, "prompt": str, "accepted_event_id": str}`（其中 `app_id` 必属于 `catalog.assistant_app_ids`）；个人助手子会话内部六个严格工具模型定义于 `state/interaction/assistant_requests.py`（`ASSISTANT_SESSION_MODELS`：依次映射 `query_memories` -> `QueryMemoriesRequest`、`query_footprints` -> `QueryFootprintsRequest`、`search_goods` -> `SearchGoodsRequest`、`inspect_goods_offers` -> `InspectGoodsOffersRequest`、`search_places` -> `SearchPlacesRequest`、`submit_assistant_reply` -> `SubmitAssistantReplyRequest`，直接单源复用 `requests.py` 与 `search_requests.py` 的校验器及目录查询模型，全部符合 `deepseek_strict_schema`）。做完的个人助手活动在 `complete_assistants` 阶段经混合式 `Fact Guard` 二次校验并写入 `data.answer = {"reply": str, "goods_rows": [...], "place_rows": [...]}`（报价行与地点行同构于 `search`）；提前取消或运行截止截断的个人助手活动不含 `answer` 字段。
 `StartSideActivityRequest`（`state/interaction/requests.py`）含四个必填无默认值字段 `action`、`target`、`detail`（可空字符串，非空含非空白字符：`purchase` 必须为 `None`，`interact` 允许 `None` 或去首尾空白 `1..200` 字）与 `prefer`。
 `interact` 活动的私有数据恒带非空的 `content_id`。`ActivityState`（`state/world/activity.py`）新增两个持久化字段（随 `WORLD_SCHEMA_VERSION = 22` 落盘检查点）：`approved_queue: tuple[str, ...] = ()`（经 `content_filter` 核验的待顺播内容标识元组，每项非空白、去重且长度不超过 `CONTENT_FILTER_QUEUE_MAX_ITEMS = 5`）与 `autoplay_enabled: bool = True`（目的性单条与钉住推送置为 `False`，此时 `approved_queue` 必须为空，否则记英文错误日志并抛 `ValueError("approved_queue must be empty when autoplay_enabled is false")`）；`activity_validation.py` 另核验非内容 app 活动恒满足 `approved_queue == ()` 与 `autoplay_enabled is True`，内容 app 活动 `approved_queue` 每项 `cid` 均存在于 `catalog.contents` 且归属该 `app_id`。
-商品履约记录（`DeliveryState`）的履约方式 `FulfillmentKind` 闭集为 `delivery`、`pickup`、`station_pickup`、`instant`；`pending` 状态允许尚未付款，只有实际付款才有 `paid_at`；已取消的记录永不收货。
+商品履约记录（`DeliveryState`）的履约方式 `FulfillmentKind` 闭集为 `delivery`、`pickup`、`station_pickup`、`instant`，状态闭集为 `cancelled`、`pending`、`arrived`、`ready_for_pickup`、`delivered`；`pending` 状态允许尚未付款，只有实际付款才有 `paid_at`；`arrived` 仅属于睡中送达待醒来收货的外卖（已写入 `paid_at` 与 `arrived_at`，`received_at` 为空）；`ready_for_pickup` 仅属于到站待取的快递；已取消的记录永不收货。
 商品履约记录的付款字段按订单取值：同一次购买里 `app_id` 相同的记录是一张订单，`payment_app_id`、`payment_duration_seconds`、
 `payment_started_at`、`payment_ended_at` 在同一张订单的记录上相同。`payment_app_id` 为 `null` 表示直付；
 `payment_duration_seconds` 是 0 或 10 至 20，只有 `app_id` 与 `payment_app_id` 都为 `null` 的到店直付为 0，
@@ -214,7 +214,7 @@ Schema 是 [prompt_schemas.py](../../src/worldmock/agents/prompt/prompt_schemas.
 | 键 | 形状 |
 | --- | --- |
 | `orders` | 数组，至多 7 项：至多 6 行订单行，多出时末尾再接一行合成行 |
-| 订单行 | 封闭对象，恰为四个键，次序固定：`order`（订单标签「〈商品名〉 〈份数〉 份（〈购买时刻〉 购买）」，与进度层送达记录的 `order` 同一写法）、`status`（`pending` 或 `ready_for_pickup`）、`destination`（送到的地点的显示名）、`expected_at`（带时区的 ISO 8601 时刻） |
+| 订单行 | 封闭对象，恰为四个键，次序固定：`order`（订单标签「〈商品名〉 〈份数〉 份（〈购买时刻〉 购买）」，与进度层送达记录的 `order` 同一写法）、`status`（`pending`、`arrived` 或 `ready_for_pickup`）、`destination`（送到的地点的显示名）、`expected_at`（带时区的 ISO 8601 时刻） |
 | 合成行 | 恰为 `{"order": "另有 N 笔在途"}`，N 是正整数（十进制，两边各一个半角空格），只出现在 6 行订单行之后 |
 
 Schema 是 [prompt_schemas.py](../../src/worldmock/agents/prompt/prompt_schemas.py) 的 `TODO_LAYER_SCHEMA`。

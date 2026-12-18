@@ -48,7 +48,7 @@ def test_top_level_gate_reflects_slots_sleep_transit_and_pending_conclusions(eng
         "pending_conclusions": [],
     }
     # 开启睡眠（占主槽位且 sleeping=True），工具行固有条件仍反映地点可到达与否
-    act(engine, "sleep", sleep(60))
+    act(engine, "sleep", sleep(45))
     obs_sleep = engine.observations.build_wakeup_observation(engine.context.state.agents[1])[0]
     assert obs_sleep["tool_layer"]["gate"]["main_slot_busy"] is True
     assert obs_sleep["tool_layer"]["gate"]["sleeping"] is True

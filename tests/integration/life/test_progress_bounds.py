@@ -200,8 +200,8 @@ def _carried_sources(engine, observed: dict) -> set[str]:
 
 
 def test_overnight_sleep_is_carried_and_facts_before_midnight_stay_out_of_the_morning_progress_layer(engine_factory):
-    """23:00 经外卖 app 买牛肉面，付款并收尾后同一秒睡 8 小时；外卖在睡眠中、零点之前送达。醒来那一秒：带入的睡眠记录是
-    completed 的终态结果；进度层没有那次送达，待办层 orders 为空；带入记录以外的来源序号都大于今天的零点界。"""
+    """23:00 经外卖 app 买牛肉面，付款并收尾后同一秒睡 8 小时；外卖在睡眠中、零点之前送达暂存，醒来当刻收货。醒来那一秒：
+    带入的睡眠记录是 completed 的终态结果；进度层没有前一日的送达，待办层 orders 为空；带入记录以外的来源序号都大于今天的零点界。"""
     engine = engine_factory(mutate=_overnight)
     _, bought = act(engine, "takeaway", purchase("牛肉面"))
     assert bought.status == "in_progress", bought.error_code
@@ -212,7 +212,9 @@ def test_overnight_sleep_is_carried_and_facts_before_midnight_stay_out_of_the_mo
     assert slept.status == "in_progress", slept.error_code
     until_ended(engine, slept.activity_id)
     delivered = engine.context.state.deliveries[order.order_id]
-    assert delivered.status == "delivered" and local_date(delivered.received_at, "Asia/Shanghai") == "2026-01-05"
+    assert delivered.status == "delivered"
+    assert local_date(delivered.arrived_at, "Asia/Shanghai") == "2026-01-05"
+    assert local_date(delivered.received_at, "Asia/Shanghai") == "2026-01-06"
     woke = observe_only(engine, "woke")
     (record,) = _records(woke, request)
     assert record["result"]["status"] == "completed"

@@ -691,7 +691,9 @@ def _sleep_until(engine, moment: int) -> None:
         hour = hour_of_day(now, engine.context.config.timezone)
         body = engine.context.state.agents[1].body
         current = sleepiness(body.sleep_pressure, hour, body.chronotype_midsleep)
-        cap = 720 if long_sleep_allowed(current, body.sleep_deficit_hours, body.sleep_need_hours) else AWAKE_NAP_MAX_MINUTES
+        cap = (720 if long_sleep_allowed(current, body.sleep_deficit_hours, body.sleep_need_hours,
+                                         hour, body.chronotype_midsleep)
+               else AWAKE_NAP_MAX_MINUTES)
         _, slept = act(engine, f"night-{counter}", sleep(min(cap, max(10, (moment - now) // 60))))
         assert slept.status == "in_progress", slept.error_code
     _until_free(engine)

@@ -81,7 +81,7 @@ def _activity_day(engine):
     _, work = act(engine, "office-work", do_at("公司", "季度销售数据整理"))
     assert work.status == "in_progress"
     finish_activity(engine, work, "office-work")
-    _, nap = act(engine, "office-nap", sleep(60))
+    _, nap = act(engine, "office-nap", sleep(45))
     assert nap.status == "in_progress"
     finish_activity(engine, nap, "office-nap")
 

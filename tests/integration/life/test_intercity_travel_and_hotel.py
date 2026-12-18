@@ -328,7 +328,7 @@ def test_hotel_lodging_stays_0600_daycut_reuse_nap_and_second_home(engine_factor
 
     def early_hotel(persona, config):
         persona["initial_state"]["location"] = "乙城云栖酒店"
-        persona["initial_state"]["sleep_debt_hours"] = 14.0
+        persona["initial_state"]["sleep_debt_hours"] = 22.0
         config["activity_feedback_seconds"] = 60
         config["start_time"] = datetime.fromisoformat("2026-01-05T05:00:00+08:00")
         config["stop_time"] = datetime.fromisoformat("2026-01-06T21:00:00+08:00")

@@ -15,7 +15,7 @@ from datetime import timedelta
 import pytest
 
 from tests.integration.runtime_fixtures import write_agent_workspace
-from tests.life.conftest import advance_next, advance_until_ready, do_at, purchase, travel
+from tests.life.conftest import advance_next, advance_until_ready, do_at, purchase, travel, use_app
 from tests.life.environment_inputs import catalog_rows, copy_environment, write_catalog_rows
 from tests.life.environment_runtime import act, events, finish_activity, observe_only, reach, settle_decision
 from worldmock.exchange_engine.definitions.constants import (
@@ -125,8 +125,10 @@ def bought(engine, label, *goods, prefer=None):
 
 
 def delivered(engine, label, *goods):
-    """在家点 goods 外卖，推进到最后一份送到的那一秒；返回购买活动身份与送到后的订单。"""
+    """在家点 goods 外卖，保持清醒推进到最后一份送到的那一秒；返回购买活动身份与送到后的订单。"""
     activity_id, orders = bought(engine, label, *goods)
+    _, watching = act(engine, f"{label}-wait", use_app("哔哩哔哩"))
+    assert watching.status == "in_progress", watching.error_code
     reach(engine, max(order.arrival_due_at() for order in orders))
     received = [engine.context.state.deliveries[order.order_id] for order in orders]
     assert {order.status for order in received} == {"delivered"}

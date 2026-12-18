@@ -9,11 +9,15 @@ def project_purchase_facts(events: list[dict]) -> list[dict]:
 
 
 def orders_by_id(events: list[dict]) -> dict[str, dict]:
-    """@brief 订单最后状态只取真实动作结果和配送到期订单快照。"""
+    """@brief 订单最后状态取真实动作结果、配送到期快照以及睡醒补结的本人收货事件。"""
     orders = {}
     for event in events:
         for order in event_orders(event):
             orders[order["order_id"]] = order
+        if event["event_type"] == "environment_event" and event["data"].get("kind") == "goods_received":
+            target = orders.get(event["data"].get("order_id"))
+            if target is not None and target.get("status") == "arrived":
+                orders[target["order_id"]] = {**target, "status": "delivered", "received_at": event["occurred_at"]}
     return orders
 
 

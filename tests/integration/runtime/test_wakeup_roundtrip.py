@@ -225,7 +225,7 @@ async def test_conclude_with_memories_before_search_suspend_persists_memory_upda
     conclude_mem = conclude_request("TODO", memories=[[{
         "type": "reflection", "text": "休息片刻后精神恢复不少。", "keywords": ["休息"], "importance": 0.5,
     }]])
-    model = ScriptedModel([_ModelResponse("c-rest", MAIN_TOOL, json.dumps(main_arguments("sleep", "60"),
+    model = ScriptedModel([_ModelResponse("c-rest", MAIN_TOOL, json.dumps(main_arguments("sleep", "45"),
                                                                            ensure_ascii=False))])
     host = host_factory(engine, model)
     await host.step()
