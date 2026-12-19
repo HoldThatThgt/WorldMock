@@ -13,7 +13,7 @@ OWNERS = {
     'src/worldmock/agents/prompt/life_prompt.py': ('life_user_layers', 'user_layer', 'last_progress_layer'),
     'src/worldmock/agents/prompt/prompt_schemas.py': ('USER_LAYER_NAMES',),
     'src/worldmock/agents/protocol/agent_loop.py': ('TURNS_EXHAUSTED', 'model_call_id'),
-    'src/worldmock/configuration/inputs/models.py': ('ClockWindow', 'NonBlankText', 'PhysiologyConfig', 'PsychologyDrivesConfig', 'OceanTraitsConfig', 'AdaptationsConfig', 'PreferencesConfig', 'PsychologyConfig', 'WorkShift', 'WorkSchedule', 'Relationship', 'SociologyConfig', 'InitialStateConfig', 'effective_max_tokens'),
+    'src/worldmock/configuration/inputs/models.py': ('ClockWindow', 'NonBlankText', 'PREFERENCES_MAX_ITEMS', 'PRIOR_FACTS_MAX_ITEMS', 'PRIOR_FACTS_MAX_CHARS', 'PhysiologyConfig', 'PsychologyDrivesConfig', 'OceanTraitsConfig', 'AdaptationsConfig', 'PreferencesConfig', 'PsychologyConfig', 'WorkShift', 'WorkSchedule', 'Relationship', 'SociologyConfig', 'InitialStateConfig', 'effective_max_tokens'),
     'src/worldmock/configuration/inputs/warnings.py': ('INPUT_WARNING_CODES', 'InputWarning', 'frozen_input_warnings'),
     'src/worldmock/configuration/model/model_metadata.py': ('IndependentModelClient',),
     'src/worldmock/configuration/persona/role.py': ('PERSONA_ROLE_HANZI_BUDGET', 'RenderBudgetExceededError', 'count_hanzi', 'REPEAT_FATIGUE_TEXTS', 'FAMILIAR_ATTACHMENT_TEXTS', 'CLOSENESS_TEXTS', 'SLEEP_STYLE_TEXTS', 'compile_sleep_style', 'compile_persona_role', 'role_hanzi_count', 'require_role_within_budget', 'require_persona_role_within_budget', 'format_role_markdown', 'known_persons_from_role'),

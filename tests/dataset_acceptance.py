@@ -67,7 +67,12 @@ MUTATIONS = (
     SourceMutation("card_text_budget_unchecked_at_load", 'worldmock.configuration.inputs.environment::_load_persona_file',
         "require_persona_role_within_budget(persona)", "pass",
         ("tests/unit/test_environment_inputs.py"
-         "::test_role_over_2000_hanzi_is_rejected_at_load",)),
+         "::test_role_over_4000_hanzi_is_rejected_at_load",)),
+    SourceMutation("prior_facts_char_budget_unchecked",
+        'worldmock.configuration.inputs.models::InitialStateConfig.validate_prior_facts',
+        "if total_chars > PRIOR_FACTS_MAX_CHARS:", "if False:",
+        ("tests/unit/test_environment_inputs.py"
+         "::test_relationship_and_prior_facts_counts_are_capped",)),
     SourceMutation("meal_window_read_off_the_clock", 'worldmock.simulation_engine.body.felt::in_clock_window',
         "start, end = start % 24, end % 24", "start, end = start, end",
         ("tests/unit/life/test_body_felt_sleep_boundaries.py"

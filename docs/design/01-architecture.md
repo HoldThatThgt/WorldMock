@@ -174,7 +174,7 @@ flowchart LR
 | 职责包 | 现有承载位置 | 详细设计 |
 | --- | --- | --- |
 | 数字人 | [LifeAgent](../../src/worldmock/agents/life_agent.py)、[通用循环与协议](../../src/worldmock/agents/protocol)（`agent_loop.py`、`engine_handle.py` 含 `SandboxHandle` 与 `AssistantContextHandle`）、`agents/search/` 搜索子会话、`agents/assistant/` 个人助手子会话、`agents/content_filter/` 按需内容过滤与重抽运行器、`agents/prompt/` 七层提示与日内 Compaction（`prompt_capacity.py`）、[人物工作区与记忆存储](../../src/worldmock/agents/memory) | [人物](06-agent.md) |
-| 配置与模型 | `configuration/inputs/`（`personas/*.toml` 与 `config.toml`）、[人物画像](../../src/worldmock/configuration/persona)（`role.py` 统一静态 `Role` 编译与 `2000` 汉字预算校验、`work_schedule.py`）、[模型客户端与元数据](../../src/worldmock/configuration/model)（含 `ModelRegistry`） | [配置](08-configuration.md) |
+| 配置与模型 | `configuration/inputs/`（`personas/*.toml` 与 `config.toml`）、[人物画像](../../src/worldmock/configuration/persona)（`role.py` 统一静态 `Role` 编译与 `4000` 汉字预算校验、`work_schedule.py`）、[模型客户端与元数据](../../src/worldmock/configuration/model)（含 `ModelRegistry`） | [配置](08-configuration.md) |
 | 共享状态与基础 | `state/`（含 `state/decisions/day_session.py`、`state/decisions/assistant_thread.py`、`state/decisions/barrier.py`、`state/decisions/content_filter.py`、`state/interaction/search_requests.py`、`state/interaction/assistant_requests.py` 与 `state/interaction/content_filter_requests.py`）、`foundation/` | [状态与序列化](09-io-formats.md) |
 | 资源引擎 | [目录登记、加载与图查询](../../src/worldmock/resource_engine)及只读反向索引；内容粗召回与进度由模拟引擎负责 | [资源引擎](03-resource-engine.md) |
 | 交换引擎 | [固定类型、常数与算子](../../src/worldmock/exchange_engine)、[具体动作声明](../../src/worldmock/exchange_engine/conditions/activity_rules.py)、[资源分录计算与校验](../../src/worldmock/exchange_engine/ledger)及生活模型中的条件、费用和报酬规则 | [交换引擎](02-exchange-engine.md) |

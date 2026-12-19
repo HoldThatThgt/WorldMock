@@ -24,7 +24,7 @@ def persona_layer(role: Mapping[str, Any]) -> dict[str, Any]:
 
     @param role 由 compile_persona_role 编译的统一静态 Role 字典
     @return 深拷贝后的人设层 JSON 对象
-    @exception RenderBudgetExceededError 统一静态 Role 超出 2000 汉字预算上限
+    @exception RenderBudgetExceededError 统一静态 Role 超出 4000 汉字预算上限
     """
     layer = copy.deepcopy(dict(role))
     require_role_within_budget(layer)

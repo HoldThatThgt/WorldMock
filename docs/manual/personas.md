@@ -4,7 +4,7 @@
 写好一份数字人声明，关键不在于把故事写长，而在于**把每一条信息放到正确的运行通道里**。环境根的 `personas/` 目录按文件存放一位或多位人物（`personas/*.toml`，至少一份；不再接受根目录旧式 `persona.toml`），每个文件采用 `PersonaConfig` v6，沿横纵两轴切分清晰职责：
 
 - **时间轴（横切）**：把**跨时间不变的三维静态本体**（`[physiology]`、`[psychology]`、`[sociology]`）与**只在模拟起点 `t = start_time` 生效一次的起点快照**（`[initial_state]`）彻底分开。换一个月份、换一笔预算复跑同一个人，只需改 `[initial_state]`，静态本体一行不动。
-- **执行轴（纵切）**：数值与结构化字段只驱动物理、味觉、排班与白名单引擎，绝不裸写进静态提示词；定性文字字段确定性编译为一份不超过 `2000` 汉字的统一静态 `Role`，在 `生活决策`、`零点计划`、`日回顾` 与 `个人助手子会话` 四处逐字节共享。
+- **执行轴（纵切）**：数值与结构化字段只驱动物理、味觉、排班与白名单引擎，绝不裸写进静态提示词；定性文字字段确定性编译为一份不超过 `4000` 汉字的统一静态 `Role`，在 `生活决策`、`零点计划`、`日回顾` 与 `个人助手子会话` 四处逐字节共享。
 
 ```mermaid
 flowchart TD
@@ -23,7 +23,7 @@ flowchart TD
 
     subgraph Channels["引擎四条运行通道"]
         HYPER["物理与味觉引擎超参（不裸进静态提示词）"]
-        ROLE["统一静态 Role（<= 2000 汉字，四阶段逐字节共享）"]
+        ROLE["统一静态 Role（<= 4000 汉字，四阶段逐字节共享）"]
         MEM["记忆层「既往事实」与零点计划起点（随真实行动自然销账）"]
         WORLD["空间锚点、实时考勤排班与关系白名单"]
     end
@@ -52,13 +52,13 @@ flowchart TD
 flowchart LR
     S1["先定社会锚点与排班：住处、班次、关系白名单对齐 catalog/"] --> S2["再调生理节律与体重：作息中点、睡长、餐窗与每日饭量"]
     S2 --> S3["再配心理驱力与口味：社交增长率、重样厌倦与熟店依恋"]
-    S3 --> S4["写正交定性画像：大五、价值观、应对、偏好各司其职并控在 2000 汉字内"]
+    S3 --> S4["写正交定性画像：大五、价值观、应对、偏好各司其职并控在 4000 汉字内"]
     S4 --> S5["最后填起点快照与既往事实，运行 worldmock validate 验真"]
 ```
 
 ### 一份高质量完整范例
 
-下面这份范例遵循**零重复、零虚假物理机制、全称对齐目录、预算宽裕**四项写作原则（经引擎实际编译后的统一静态 `Role` 为 `493` 个汉字，远低于 `2000` 汉字上限）：
+下面这份范例遵循**零重复、零虚假物理机制、全称对齐目录、预算宽裕**四项写作原则（经引擎实际编译后的统一静态 `Role` 为 `493` 个汉字，远低于 `4000` 汉字上限）：
 
 ```toml
 schema_version = 6
@@ -164,7 +164,7 @@ current_goals = "三月下旬推进毕设实验并准备大组会汇报，清明
 | 10 | `[psychology.drives].repeat_fatigue`、`familiar_attachment` | 是 | `none \| low \| medium \| high` | 口味表半衰期与 `Role.palate_style` | 无缺省值；引擎同时转写为两句定性中文进 `Role` |
 | 11 | `[psychology.traits]` 五因子 | 是 | `openness`、`conscientiousness`、`extraversion`、`agreeableness`、`neuroticism`，均非空白 | 统一静态 `Role` | 建议写成「档位：具体决策倾向」，忌空洞形容词 |
 | 12 | `[psychology.adaptations].values`、`coping` | 是 | 均为非空白文本 | 统一静态 `Role` | `values` 写权衡准则；`coping` 写减压动作（含媒体动词参与无内容告警） |
-| 13 | `[psychology.preferences].food`、`content`、`apps` | 是 | 非空白文本数组，各至多 `8` 项（允许 `[]`） | 统一静态 `Role` 与 `content_filter` 画像 | 写简短名词短语；`apps` 用目录全称且参与无内容告警 |
+| 13 | `[psychology.preferences].food`、`content`、`apps` | 是 | 非空白文本数组，各至多 `32` 项（允许 `[]`） | 统一静态 `Role` 与 `content_filter` 画像 | 写简短名词短语；`apps` 用目录全称且参与无内容告警 |
 | 14 | `[sociology].occupation`、`living_arrangement`、`social_style` | 是 | 均为非空白文本 | 统一静态 `Role` | 分别写职业/学业、居住与地域背景、互动规范；不复写班次钟点 |
 | 15 | `[sociology].home_location` | 是 | 目录地点完整 `display_name` | 住处解析、驿站与睡眠引导 | 对应地点须同时标 `is_home: true` 且 `sleepable: true` |
 | 16 | `[sociology].mobility` | 否 | 非空白文本 | 统一静态 `Role` | 写市内与城际出行方式倾向，对齐 `travel-method.jsonl` |
@@ -175,7 +175,7 @@ current_goals = "三月下旬推进毕设实验并准备大组会汇报，清明
 | 21 | `[initial_state].energy_kcal` | 是 | `0 ≤ 值 ≤ 2400` 有限数 | 起点能量池 | 须匹配 `start_time` 时刻；超 `2400` 直接拒收 |
 | 22 | `[initial_state].sleep_debt_hours` | 是 | 非负有限数 | 起点睡眠债 | `0.0` 精力充沛；超过 `8.0` 会拖低食品热量利用率 |
 | 23 | `[initial_state].relaxation_need`、`social_need` | 是 | `0 ≤ 值 ≤ 1` 有限数 | 起点体感水位 | `< 0.3` 温和、`0.3–0.6` 中等、`≥ 0.6` 强烈 |
-| 24 | `[initial_state].prior_facts` | 否 | 至多 `12` 条非空白过去式句子 | 记忆层「既往事实」与零点计划 | 只写 `t < start_time` 已发生客观事实，严禁祈使待办 |
+| 24 | `[initial_state].prior_facts` | 否 | 至多 `32` 条非空白过去式句子，各条总长不超过 `2400` 字符 | 记忆层「既往事实」与零点计划 | 只写 `t < start_time` 已发生客观事实，严禁祈使待办 |
 | 25 | `[initial_state].current_goals` | 否 | 非空白文本 | 仅进零点计划 | 只写人物在起点已知的个人阶段目标，严禁外部突发新闻 |
 
 ---
@@ -230,7 +230,7 @@ WorldMock 采用两过程睡眠模型（`sleep.py`）：清醒时睡眠压力持
 
 ---
 
-## 定性文本写作法：正交分工、正反例与 `2000` 汉字预算
+## 定性文本写作法：正交分工、正反例与 `4000` 汉字预算
 
 定性字段最终都会进入提示词。**高质量人设的核心标准是「正交 + 可决策」**：每个槽位只回答一个问题，每句话都能直接引导人物在 WorldMock 的工具与动作之间做出取舍。
 
@@ -271,11 +271,11 @@ WorldMock 采用两过程睡眠模型（`sleep.py`）：清醒时睡眠压力持
 
 `balance_fen` 单位是**分**（`100000` 分 = `1000` 元），开跑前估算整个模拟周期的餐饮、通勤与大件购买总额，避免少写两个零导致首日余额耗尽。
 
-### `2000` 汉字预算精算与分配（`PERSONA_ROLE_HANZI_BUDGET = 2000`）
+### `4000` 汉字预算精算与分配（`PERSONA_ROLE_HANZI_BUDGET = 4000`）
 
-引擎将静态本体编译为统一静态 `Role` 后，对去除顶层 `"layer"` 键的紧凑 JSON 统计 CJK 基本区汉字（`\u4e00`–`\u9fff`）。超出 `2000` 汉字时 `worldmock validate` 直接以 `PERSONA_INVALID` 拒绝，绝不静默截断；同步放宽的工作区 `MEMORY.md` 视图上限为 `6000` 字符，可无损容纳展开后的身份段与已核验经历。
+引擎将静态本体编译为统一静态 `Role` 后，对去除顶层 `"layer"` 键的紧凑 JSON 统计 CJK 基本区汉字（`\u4e00`–`\u9fff`）。超出 `4000` 汉字时 `worldmock validate` 直接以 `PERSONA_INVALID` 拒绝，绝不静默截断；同步放宽的工作区 `MEMORY.md` 视图上限为 `10000` 字符，可无损容纳展开后的身份段与已核验经历。
 
-- **整份 `.toml` 写到四五千字符也完全装得下**：`schema_version`、`agent_id`、TOML 键名与英文标点、`[physiology]` 全部数值与餐窗、`[psychology.drives].social_need_growth_per_hour`、`[sociology].home_location`、整个 `[sociology.work_schedule]` 以及整个 `[initial_state]`（包括最多 `12` 条 `prior_facts` 和 `current_goals`）均**完全不占 `2000` 汉字预算（计 `0` 字）**。
+- **整份 `.toml` 写到四五千字符也完全装得下**：`schema_version`、`agent_id`、TOML 键名与英文标点、`[physiology]` 全部数值与餐窗、`[psychology.drives].social_need_growth_per_hour`、`[sociology].home_location`、整个 `[sociology.work_schedule]` 以及整个 `[initial_state]`（包括最多 `32` 条、各条总长不超过 `2400` 字符的 `prior_facts` 和 `current_goals`）均**完全不占 `4000` 汉字预算（计 `0` 字）**。
 - **引擎自动占用的固定开销**：`[psychology.drives]` 的两档口味枚举会渲染进 `Role.psychology.palate_style`，合占 **`16` 至 `62` 个汉字**（`none`+`none` 为 `16` 字，`low`+`low` 为 `62` 字）；每条关系的 `closeness` 占 `2` 至 `3` 字。
 
 | 序号 | 计入预算的区块 | 精炼写法参考（汉字） | 丰满展开参考（汉字） | 写作建议 |
@@ -283,11 +283,11 @@ WorldMock 采用两过程睡眠模型（`sleep.py`）：清醒时睡眠压力持
 | 1 | `name` + `[physiology].constitution` | `30` 至 `60` | `80` 至 `160` | 只写影响活动、饮食或就医决策的躯体特征（同时进入 `content_filter` 精简画像，保持紧凑） |
 | 2 | `[psychology.traits]` 五因子 | `130` 至 `200` | `350` 至 `550` | 每因子可写 `1` 至 `3` 句具体决策锚点，清楚刻画偏好与边界 |
 | 3 | `[psychology.adaptations]`（`values` + `coping`） | `70` 至 `120` | `180` 至 `300` | `values` 写消费与时间权衡分界，`coping` 写减压动作，不重复抄 app 清单 |
-| 4 | `[psychology.preferences]`（`food` / `content` / `apps`） | `50` 至 `95` | `80` 至 `150` | 保持简短名词短语，每数组 `3` 至 `8` 项 |
+| 4 | `[psychology.preferences]`（`food` / `content` / `apps`） | `50` 至 `95` | `80` 至 `150` | 保持简短名词短语，每数组至多 `32` 项（常用项在前） |
 | 5 | `palate_style`（引擎自动生成） | `16` 至 `62` | `16` 至 `62` | 取决于两档口味组合，留足固定开销即可 |
 | 6 | `[sociology]` 散文（`occupation` / `living_arrangement` / `mobility` / `social_style`） | `90` 至 `150` | `200` 至 `350` | 不抄 `home_location` 与 `work_schedule` 钟点；`social_style` 也进入 `content_filter` 画像，宜精炼清晰 |
 | 7 | `[[sociology.relationships]]` | `40` 至 `110` | `120` 至 `260` | 可完整写足 `3` 至 `8` 位关键人物的角色与联系渠道 |
-| 8 | **合计推荐目标** | **`480` 至 `800`** | **`1100` 至 `1700`** | 距 `2000` 硬上限留出 `300+` 汉字缓冲，既充分立体又避免长文稀释实时生理体感 |
+| 8 | **合计推荐目标** | **`480` 至 `800`** | **`1100` 至 `1700`** | 距 `4000` 硬上限留足缓冲，既充分立体又避免长文稀释实时生理体感 |
 
 ---
 
@@ -311,11 +311,11 @@ WorldMock 采用两过程睡眠模型（`sleep.py`）：清醒时睡眠压力持
 | :---: | --- | --- | --- |
 | 1 | `PERSONA_INVALID`：`schema_version: Input should be 6` | 仍在沿用旧版 `schema_version = 5` 或缺失版本号 | 顶层写 `schema_version = 6` 并按 v6 四区块重排 |
 | 2 | `PERSONA_INVALID`：`Extra inputs are not permitted` | 残留旧版平铺字段（如 `wake_window`、`background_story`、`health_habits`、`habits`、`tastes`、`body`、`identity`）或拼错键名 | 删除所有已退役旧键，对照全字段速查表核对拼写 |
-| 3 | `PERSONA_INVALID`：`Tuple should have ...` / `Input should be a valid tuple` | TOML 数组元素个数越界（如 `channels` 为空或超 `3` 项、`preferences.*` 超 `8` 项、`prior_facts` 超 `12` 项）或错写成标量字符串 | 在 TOML 中照常写合法数组并控制在条数上限内 |
+| 3 | `PERSONA_INVALID`：`Tuple should have ...` / `Input should be a valid tuple` | TOML 数组元素个数越界（如 `channels` 为空或超 `3` 项、`preferences.*` 超 `32` 项、`prior_facts` 超 `32` 项）或错写成标量字符串 | 在 TOML 中照常写合法数组并控制在条数上限内 |
 | 4 | `PERSONA_INVALID`：`constitution must not declare clock times or sleep-clock anchors` | `[physiology].constitution` 中写了 `07:30`、`23点`、`起床 8` 等作息钟点 | 删除钟点表述，改用 `chronotype_midsleep` 与 `sleep_need_hours` 调作息 |
 | 5 | `PERSONA_INVALID`：`work_schedule weekly contains an invalid weekday` | 班次星期键仍写旧式 `"0"` 至 `"6"` 或拼写错误 | 改为 `mon`、`tue`、`wed`、`thu`、`fri`、`sat`、`sun` |
 | 6 | `PERSONA_INVALID`：`sociology.relationships contains duplicate person names` | 两条关系的 `person` 去首尾空白后重名 | 合并或区分 `person` 称谓 |
 | 7 | `PERSONA_INVALID`：`initial energy exceeds maximum energy` | `[initial_state].energy_kcal` 超过 `2400` | 调回 `0` 至 `2400` 区间并匹配 `start_time` |
-| 8 | `PERSONA_INVALID`：`persona role render exceeds budget: <N> hanzi > 2000` | 编译后的统一静态 `Role` 超过 `2000` 个 CJK 汉字 | 按上文预算表精简 `traits`、`adaptations`、重复修饰词或非关键关系 |
+| 8 | `PERSONA_INVALID`：`persona role render exceeds budget: <N> hanzi > 4000` 或 `prior_facts total length exceeds 2400 characters` | 编译后的统一静态 `Role` 超过 `4000` 个 CJK 汉字，或 `initial_state.prior_facts` 各条总长超过 `2400` 字符 | 按上文预算表精简 `traits`、`adaptations`、重复修饰词或非关键关系，或压实 `prior_facts` 文本总长度 |
 | 9 | `PERSONA_LOCATION_UNKNOWN` / `HOME_NOT_SLEEPABLE` | 住处、起点或班次地点与 `location.jsonl` 的 `display_name` 对不上，或住处漏标 `is_home: true` / `sleepable: true` | 补齐完整显示名（分店带中文括号标签），并在目录中给住处同时标 `is_home: true` 与 `sleepable: true` |
 | 10 | `CONTENT_EMPTY_WITH_MEDIA_TASTES`（运行清单警告） | 目录零 app 绑定内容，但人设 `preferences.apps` 非空或 `coping` 含媒体动词 | 若有意跑无内容场景可忽略；否则给对应内容 app 补内容或精简 `apps`/`coping` |

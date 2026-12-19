@@ -57,7 +57,7 @@ def _wait_fact(event_id="progress-1", seq=1):
 
 def test_oversized_fact_view_fails_instead_of_truncating_verified_evidence():
     with pytest.raises(ValueError, match="budget"):
-        render_memory_view("a" * 6000, [_wait_fact()])
+        render_memory_view("a" * 10000, [_wait_fact()])
 
 
 def test_fact_view_only_uses_the_current_observation(tmp_path):

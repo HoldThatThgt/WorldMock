@@ -212,9 +212,18 @@ def test_persona_v6_validates_optional_fields_duplicates_and_rejects_v5_keys() -
         PersonaConfig.model_validate(old_ver)
 
     too_many_facts = _base_persona_data()
-    too_many_facts["initial_state"]["prior_facts"] = [f"事实{idx}" for idx in range(13)]
+    too_many_facts["initial_state"]["prior_facts"] = [f"事实{idx}" for idx in range(33)]
     with pytest.raises(ValidationError):
         PersonaConfig.model_validate(too_many_facts)
+
+    exact_chars = _base_persona_data()
+    exact_chars["initial_state"]["prior_facts"] = ["a" * 2400]
+    assert len(PersonaConfig.model_validate(exact_chars).initial_state.prior_facts) == 1
+
+    over_chars = _base_persona_data()
+    over_chars["initial_state"]["prior_facts"] = ["a" * 2401]
+    with pytest.raises(ValidationError, match="prior_facts total length exceeds 2400 characters: 2401 > 2400"):
+        PersonaConfig.model_validate(over_chars)
 
 
 def test_compile_persona_role_structure_and_zero_numeric_leakage() -> None:
@@ -259,10 +268,10 @@ def test_compile_persona_role_structure_and_zero_numeric_leakage() -> None:
 
 
 def test_hanzi_count_budget_enforcement_and_error_logging(caplog: pytest.LogCaptureFixture) -> None:
-    """@brief 验证 count_hanzi 仅计 CJK 基本区、role_hanzi_count 不计 layer，超 2000 汉字抛错并记英文日志，且 2000 汉字顶格角色可装入 MEMORY.md。"""
+    """@brief 验证 count_hanzi 仅计 CJK 基本区、role_hanzi_count 不计 layer，超 4000 汉字抛错并记英文日志，且 4000 汉字顶格角色可装入 MEMORY.md。"""
     from worldmock.agents.memory.life_memory import render_memory_view
 
-    assert PERSONA_ROLE_HANZI_BUDGET == 2000
+    assert PERSONA_ROLE_HANZI_BUDGET == 4000
     assert count_hanzi("林奕聪21岁，NLP科研！123 abc。") == 6
 
     persona = PersonaConfig.model_validate(_base_persona_data())
@@ -274,7 +283,7 @@ def test_hanzi_count_budget_enforcement_and_error_logging(caplog: pytest.LogCapt
     role_with_long_layer = dict(role, layer="人设层附加说明汉字")
     assert role_hanzi_count(role_with_long_layer) == role_hanzi_count(role)
 
-    # 精确凑到 2000 汉字通过（且与五条已核验经历一起能顺利渲染 MEMORY.md），凑到 2001 汉字立即拒绝。
+    # 精确凑到 4000 汉字通过（含 32 项偏好与英文词及五条已核验经历，仍可顺利渲染 MEMORY.md），凑到 4001 汉字立即拒绝。
     base_count = role_hanzi_count(role)
     room = PERSONA_ROLE_HANZI_BUDGET - base_count
     exact_data = _base_persona_data()
@@ -290,16 +299,30 @@ def test_hanzi_count_budget_enforcement_and_error_logging(caplog: pytest.LogCapt
     memory_md = render_memory_view("\n".join(format_role_markdown(exact_role)), sample_facts)
     assert "## 身份" in memory_md
 
+    wide_prefs_data = _base_persona_data()
+    wide_prefs_data["psychology"]["preferences"] = {
+        "food": [f"特色菜品{idx}" for idx in range(32)],
+        "content": [f"专题栏目Topic{idx}" for idx in range(32)],
+        "apps": [f"应用App{idx}" for idx in range(32)],
+    }
+    wide_role = compile_persona_role(PersonaConfig.model_validate(wide_prefs_data))
+    wide_room = PERSONA_ROLE_HANZI_BUDGET - role_hanzi_count(wide_role)
+    wide_prefs_data["psychology"]["adaptations"]["values"] += "字" * wide_room
+    wide_exact = require_persona_role_within_budget(PersonaConfig.model_validate(wide_prefs_data))
+    assert role_hanzi_count(wide_exact) == PERSONA_ROLE_HANZI_BUDGET
+    wide_md = render_memory_view("\n".join(format_role_markdown(wide_exact)), sample_facts)
+    assert "## 身份" in wide_md
+
     over_data = _base_persona_data()
     over_data["psychology"]["adaptations"]["values"] += "字" * (room + 1)
     over_persona = PersonaConfig.model_validate(over_data)
     with caplog.at_level(logging.ERROR, logger="worldmock.configuration.persona.role"):
         with pytest.raises(
             RenderBudgetExceededError,
-            match="persona role render exceeds budget: 2001 hanzi > 2000 \\(input-side problem, not truncated\\)",
+            match="persona role render exceeds budget: 4001 hanzi > 4000 \\(input-side problem, not truncated\\)",
         ):
             require_persona_role_within_budget(over_persona)
-    assert any("Persona role exceeds hanzi budget: 2001 > 2000" in rec.getMessage() for rec in caplog.records)
+    assert any("Persona role exceeds hanzi budget: 4001 > 4000" in rec.getMessage() for rec in caplog.records)
 
 
 def test_format_role_markdown_and_known_persons_handle_optional_sections() -> None:

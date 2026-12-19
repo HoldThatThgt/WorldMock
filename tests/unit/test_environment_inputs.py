@@ -424,12 +424,12 @@ def test_every_window_needs_two_clock_times_with_start_before_end(environment, f
      "sociology.relationships.0.channels: Tuple should have at most 3 items after validation, not 4"),
     (lambda doc: doc["psychology"]["preferences"].update(apps=["哔哩哔哩", " "]),
      "psychology.preferences.apps.1: String should match pattern '\\S'"),
-    (lambda doc: doc["psychology"]["preferences"].update(apps=[f"应用{index}" for index in range(9)]),
-     "psychology.preferences.apps: Tuple should have at most 8 items after validation, not 9"),
-    (lambda doc: doc["psychology"]["preferences"].update(content=[f"题材{index}" for index in range(9)]),
-     "psychology.preferences.content: Tuple should have at most 8 items after validation, not 9"),
-    (lambda doc: doc["psychology"]["preferences"].update(food=[f"菜{index}" for index in range(9)]),
-     "psychology.preferences.food: Tuple should have at most 8 items after validation, not 9"),
+    (lambda doc: doc["psychology"]["preferences"].update(apps=[f"应用{index}" for index in range(33)]),
+     "psychology.preferences.apps: Tuple should have at most 32 items after validation, not 33"),
+    (lambda doc: doc["psychology"]["preferences"].update(content=[f"题材{index}" for index in range(33)]),
+     "psychology.preferences.content: Tuple should have at most 32 items after validation, not 33"),
+    (lambda doc: doc["psychology"]["preferences"].update(food=[f"菜{index}" for index in range(33)]),
+     "psychology.preferences.food: Tuple should have at most 32 items after validation, not 33"),
     (lambda doc: doc["physiology"].update(sleep_need_hours=6.5),
      "physiology.sleep_need_hours: Input should be greater than or equal to 7"),
     (lambda doc: doc["psychology"]["drives"].update(social_need_growth_per_hour=0.2),
@@ -472,7 +472,7 @@ def test_relationship_channels_take_any_words_the_dataset_writes(environment, fi
 
 
 def test_relationship_and_prior_facts_counts_are_capped(environment):
-    """关系至多 8 条、既往事实至多 12 条，正好到上限和空数组都可以加载。"""
+    """关系至多 8 条、偏好各至多 32 条、既往事实至多 32 条且各条总长不超过 2400 字符，正好到上限和空数组都可以加载。"""
     def rel_rows(count):
         def mutate(document):
             document["sociology"]["relationships"] = [
@@ -486,16 +486,48 @@ def test_relationship_and_prior_facts_counts_are_capped(environment):
         "sociology.relationships: Tuple should have at most 8 items after validation, not 9")
     assert parse_persona_file(edit_persona(environment, rel_rows(0)))[0].sociology.relationships == ()
 
+    def pref_rows(count):
+        return lambda doc: doc["psychology"]["preferences"].update(
+            apps=[f"应用{i}" for i in range(count)],
+            content=[f"题材{i}" for i in range(count)],
+            food=[f"菜{i}" for i in range(count)],
+        )
+
+    loaded_prefs = parse_persona_file(edit_persona(environment, pref_rows(32)))[0].psychology.preferences
+    assert (len(loaded_prefs.apps), len(loaded_prefs.content), len(loaded_prefs.food)) == (32, 32, 32)
+
     def fact_rows(count):
         return lambda doc: doc["initial_state"].update(prior_facts=[f"曾发生事件{i}" for i in range(count)])
 
-    assert len(parse_persona_file(edit_persona(environment, fact_rows(12)))[0].initial_state.prior_facts) == 12
-    assert rejected(environment, fact_rows(13))[2] == (
-        "initial_state.prior_facts: Tuple should have at most 12 items after validation, not 13")
+    assert len(parse_persona_file(edit_persona(environment, fact_rows(32)))[0].initial_state.prior_facts) == 32
+    assert rejected(environment, fact_rows(33))[2] == (
+        "initial_state.prior_facts: Tuple should have at most 32 items after validation, not 33")
+
+    exact_mixed = ["事实2026-01-05-" + "a" * 87 for _ in range(24)]
+    assert sum(len(item) for item in exact_mixed) == 2400
+    assert len(parse_persona_file(edit_persona(
+        environment, lambda doc: doc["initial_state"].update(prior_facts=exact_mixed),
+    ))[0].initial_state.prior_facts) == 24
+    assert validate_environment(environment, metadata_loader=metadata)["valid"] is True
+
+    over_mixed = [*exact_mixed[:-1], exact_mixed[-1] + "x"]
+    over_reason = "initial_state.prior_facts: prior_facts total length exceeds 2400 characters: 2401 > 2400"
+    assert rejected(
+        environment, lambda doc: doc["initial_state"].update(prior_facts=over_mixed),
+    ) == ("personas/persona_1.toml", "PERSONA_INVALID", over_reason)
+    assert validate_environment(environment, metadata_loader=metadata) == {
+        "valid": False, "errors": [{"path": "personas/persona_1.toml", "code": "PERSONA_INVALID", "reason": over_reason}]}
+
+    assert len(parse_persona_file(edit_persona(
+        environment, lambda doc: doc["initial_state"].update(prior_facts=["a" * 2400]),
+    ))[0].initial_state.prior_facts) == 1
+    assert rejected(
+        environment, lambda doc: doc["initial_state"].update(prior_facts=["a" * 2401]),
+    ) == ("personas/persona_1.toml", "PERSONA_INVALID", over_reason)
 
 
-def test_role_over_2000_hanzi_is_rejected_at_load(environment):
-    """统一静态 Role 的总预算为 2000 汉字：正好 2000 汉字可以加载，2001 汉字在加载和纯校验时以 PERSONA_INVALID 拒绝。"""
+def test_role_over_4000_hanzi_is_rejected_at_load(environment):
+    """统一静态 Role 的总预算为 4000 汉字：正好 4000 汉字可以加载，4001 汉字在加载和纯校验时以 PERSONA_INVALID 拒绝。"""
     base = parse_persona_file(environment / "personas" / "persona_1.toml")[0]
     spare = PERSONA_ROLE_HANZI_BUDGET - role_hanzi_count(compile_persona_role(base))
     assert spare > 0

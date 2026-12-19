@@ -16,7 +16,7 @@ from worldmock.configuration.inputs.models import PersonaConfig
 _LOGGER = logging.getLogger(__name__)
 
 #: 统一静态 Role 的 CJK 基本区汉字上限，超限纯加载即拒，绝不截断。
-PERSONA_ROLE_HANZI_BUDGET: int = 2000
+PERSONA_ROLE_HANZI_BUDGET: int = 4000
 
 #: 重样厌倦度四档定性中文句表（档位名与数值不进提示）。
 REPEAT_FATIGUE_TEXTS: Mapping[str, str] = MappingProxyType({
@@ -80,7 +80,7 @@ __all__ = [
 
 
 class RenderBudgetExceededError(ValueError):
-    """@brief 统一静态 Role 超出 2000 汉字预算上限：输入侧问题，不截断。"""
+    """@brief 统一静态 Role 超出 4000 汉字预算上限：输入侧问题，不截断。"""
 
 
 def count_hanzi(text: str) -> int:

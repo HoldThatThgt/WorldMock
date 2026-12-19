@@ -21,6 +21,12 @@ _Item = TypeVar("_Item")
 Array = Annotated[tuple[_Item, ...], Field(strict=False)]
 #: 非空白文字字段：至少含一个非空白字符，用词由数据集决定。
 NonBlankText = Annotated[str, Field(pattern=r"\S")]
+#: 人物饮食、内容与常用应用各偏好列表的条数上限。
+PREFERENCES_MAX_ITEMS: int = 32
+#: 模拟起点既往事实列表的条数上限。
+PRIOR_FACTS_MAX_ITEMS: int = 32
+#: 模拟起点既往事实各条字符总和（Python len）上限。
+PRIOR_FACTS_MAX_CHARS: int = 2400
 
 #: 生理体质字段禁止声明显式钟点或睡眠钟点锚句的正则表。
 _CONSTITUTION_CLOCK_PATTERNS = (
@@ -152,12 +158,12 @@ class AdaptationsConfig(InputModel):
 class PreferencesConfig(InputModel):
     """@brief 心理领域品味层：饮食喜好、内容题材与常用应用列表。"""
 
-    #: 饮食喜好列表（允许为空，至多八项）。
-    food: Array[NonBlankText] = Field(max_length=8)
-    #: 内容题材列表（允许为空，至多八项）。
-    content: Array[NonBlankText] = Field(max_length=8)
-    #: 常用应用列表（允许为空，至多八项）。
-    apps: Array[NonBlankText] = Field(max_length=8)
+    #: 饮食喜好列表（允许为空，至多三十二项）。
+    food: Array[NonBlankText] = Field(max_length=PREFERENCES_MAX_ITEMS)
+    #: 内容题材列表（允许为空，至多三十二项）。
+    content: Array[NonBlankText] = Field(max_length=PREFERENCES_MAX_ITEMS)
+    #: 常用应用列表（允许为空，至多三十二项）。
+    apps: Array[NonBlankText] = Field(max_length=PREFERENCES_MAX_ITEMS)
 
 
 class PsychologyConfig(InputModel):
@@ -288,10 +294,26 @@ class InitialStateConfig(InputModel):
     relaxation_need: float = Field(ge=0, le=1, allow_inf_nan=False)
     #: 模拟起点社交需要水位（0 至 1）。
     social_need: float = Field(ge=0, le=1, allow_inf_nan=False)
-    #: 开跑前已经发生的客观过去式事实元组（允许为空，至多十二条）。
-    prior_facts: Array[NonBlankText] = Field(default=(), max_length=12)
+    #: 开跑前已经发生的客观过去式事实元组（允许为空，至多三十二条，各条字符总长不超过 2400）。
+    prior_facts: Array[NonBlankText] = Field(default=(), max_length=PRIOR_FACTS_MAX_ITEMS)
     #: 可选人物在起点已知的当下阶段个人目标（仅进零点计划）。
     current_goals: NonBlankText | None = None
+
+    @field_validator("prior_facts")
+    @classmethod
+    def validate_prior_facts(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        """@brief 校验既往事实各条字符总和（Python len）不超过预算上限。
+
+        @param value 已通过非空白与条数校验的既往事实元组
+        @return 通过总字符预算校验的原元组
+        """
+        total_chars = sum(len(item) for item in value)
+        if total_chars > PRIOR_FACTS_MAX_CHARS:
+            _invalid(
+                f"prior_facts total length exceeds {PRIOR_FACTS_MAX_CHARS} characters: "
+                f"{total_chars} > {PRIOR_FACTS_MAX_CHARS}"
+            )
+        return value
 
 
 class PersonaConfig(InputModel):
