@@ -32,7 +32,13 @@ from worldmock.state.world.activity import ActivityState
 from worldmock.state.world.world import WorldState
 from worldmock.simulation_engine.activities.lifecycle.sessions import current_session
 from worldmock.simulation_engine.activities.travel.travel import Trip, plan_trip
-from worldmock.simulation_engine.body.sleep import AWAKE_NAP_MAX_MINUTES, long_sleep_allowed, sleepiness
+from worldmock.simulation_engine.body.sleep import (
+    AWAKE_NAP_MAX_MINUTES,
+    biological_night_onset_clock,
+    in_biological_night,
+    long_sleep_allowed,
+    sleepiness,
+)
 from worldmock.simulation_engine.observation.layers.projection import hour_of_day
 from worldmock.resource_engine.catalog.travel_methods import travel_method, travel_methods
 from worldmock.simulation_engine.scheduling.clock.weather import trip_weather_factor
@@ -372,11 +378,23 @@ def _sleep_call_refusal(context: Context, row: Mapping[str, Any]) -> Refusal | N
         current, body.sleep_deficit_hours, body.sleep_need_hours, hour, body.chronotype_midsleep,
     ):
         return None
+    if in_biological_night(hour, body.sleep_need_hours, body.chronotype_midsleep):
+        return Refusal(
+            "ACTIVITY_PRECONDITION_UNMET",
+            f"Long sleep over {AWAKE_NAP_MAX_MINUTES} minutes requires remaining sleep pressure; "
+            "you recently slept and are already near wakefulness.",
+            f"Do other activities to rebuild sleepiness, or take a short nap of at most "
+            f"{AWAKE_NAP_MAX_MINUTES} minutes.",
+            ("sleepiness",),
+        )
+    onset = biological_night_onset_clock(body.sleep_need_hours, body.chronotype_midsleep)
     return Refusal(
         "ACTIVITY_PRECONDITION_UNMET",
-        f"Long sleep over {AWAKE_NAP_MAX_MINUTES} minutes requires feeling tired, having prior-day sleep debt, "
-        "or being in your nocturnal sleep window before reaching wakefulness; the body is currently wide awake.",
-        f"Do other activities until tired, or take a short nap of at most {AWAKE_NAP_MAX_MINUTES} minutes.",
+        f"Long sleep over {AWAKE_NAP_MAX_MINUTES} minutes is not yet available: your nocturnal sleep window "
+        f"opens at {onset} (unless feeling tired or having prior-day sleep debt), and the body is currently "
+        "wide awake.",
+        f"Do other activities until {onset} or until tired, or take a short nap of at most "
+        f"{AWAKE_NAP_MAX_MINUTES} minutes.",
         ("sleepiness",),
     )
 

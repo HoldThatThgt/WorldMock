@@ -56,11 +56,22 @@ RELIEF_PER_HOUR = {"none": 0.0, "low": 0.10, "medium": 0.30, "high": 0.50}
 class ContentFilterEmptyError(BusinessRuleError):
     """@brief 内容过滤重抽耗尽后无合格内容可播放时的专用业务拒绝异常。"""
 
-    def __init__(self, app_name: str) -> None:
-        """@brief 绑定被拒绝的内容应用显示名与固定公开拒绝原因。"""
+    def __init__(self, app_name: str, *, has_detail: bool = False) -> None:
+        """@brief 绑定被拒绝的内容应用显示名，并按是否带细分意图区分公开原因与下一步引导。"""
         super().__init__("CONTENT_PREREQUISITE_UNMET")
         self.app_name = app_name
-        self.public_reason = f"No suitable new content is currently available in {app_name}."
+        self.has_detail = has_detail
+        if has_detail:
+            self.public_reason = (
+                f"No content in {app_name} currently matches this specific detail; "
+                f"other content in {app_name} remains available."
+            )
+            self.suggested = {
+                "next_step": f"Browse {app_name} with detail=null, try a broader topic, or choose another action.",
+            }
+        else:
+            self.public_reason = f"No suitable new content is currently available in {app_name}."
+            self.suggested = None
 
 
 @dataclass(frozen=True)
@@ -159,7 +170,8 @@ class InteractivityRuntime:
             raise ProtocolError(f"Missing staged content filter outcome for action {pending.action_id}")
         if staged.mode == "empty" or not staged.selected_ids:
             _LOGGER.error("Content filter returned empty outcome for app %s action %s", app.app_id, pending.action_id)
-            raise ContentFilterEmptyError(app.name)
+            has_detail = bool((pending.request.get("detail") or "").strip())
+            raise ContentFilterEmptyError(app.name, has_detail=has_detail)
         reps_by_id = {item.content_id: item for item in reps}
         _verify_staged_interact(staged, app.app_id, agent.agent_id, reps_by_id, pending.request.get("detail"))
         first = reps_by_id[staged.selected_ids[0]]

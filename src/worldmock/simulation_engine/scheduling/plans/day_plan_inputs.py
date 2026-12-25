@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 from worldmock.recording_engine.projections.activities.experiences import project_verified_experiences
 from worldmock.recording_engine.events.models import Event
-from worldmock.foundation.time.readable import local_date
+from worldmock.foundation.time.readable import local_date, money_phrase
 from worldmock.simulation_engine.observation.memory.days import DayWindow, day_window
 from worldmock.simulation_engine.scheduling.plans import errands
 from worldmock.simulation_engine.observation.layers import progress_layer
@@ -81,6 +81,7 @@ def plan_inputs(context: Any, observations: Any, midnight_pending: bool, agent_i
         "计划日期": plan_date(state.current_time, zone),
         "回顾时段": f"{_when(window, window.start)} 至 {_when(window, window.end)}",
         "生成时刻": f"{_when(window, state.current_time)}（{work_schedule.WEEKDAY_NAMES[local.weekday()]}）",
+        "当前可用余额": money_phrase(state.accounts[agent.balance_account_id]),
         "动作结果": results,
         "收尾记录": conclusions,
         "个人事务": errands.plan_rows(agent, _product_names(context), zone),

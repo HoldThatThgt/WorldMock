@@ -1290,7 +1290,13 @@ def test_defect_6_allergy_loratadine_before_campus_hospital_guide_causal_order(t
         reject_tools = [msg for msg in action_client.calls[calls_before_resume]["messages"] if msg.get("role") == "tool"]
         reject_payload = json.loads(reject_tools[-1]["content"])
         assert reject_payload["ok"] is False
-        assert "No suitable new content is currently available in 微信." in reject_payload["result"]["message"]
+        assert (
+            "No content in 微信 currently matches this specific detail; "
+            "other content in 微信 remains available."
+        ) in reject_payload["result"]["message"]
+        assert reject_payload["result"]["details"]["next_step"] == (
+            "Browse 微信 with detail=null, try a broader topic, or choose another action."
+        )
 
         xhs_act = next(
             act for act in host.engine.context.state.activities.values() if act.data.get("app_id") == "xiaohongshu"

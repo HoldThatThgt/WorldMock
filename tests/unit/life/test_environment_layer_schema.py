@@ -15,6 +15,7 @@ def _layer() -> dict:
     return {"layer": "环境层", "observed_at": "2026-01-05T08:00:00+08:00",
             "body": {key: levels[0] for key, levels in BODY_LEVELS.items()},
             "palate": {"fatigued": [], "familiar": []},
+            "balance": "100 元",
             "location": {"session_kind": "stay", "name": "家"}, "weather": "晴", "temperature_c": 12,
             "duty": {"day": "工作日", "hours": "09:00–18:00", "place": "公司", "breaks": ["12:00–13:00"],
                      "note": None, "status": "未到上班时间"},
@@ -139,6 +140,33 @@ def test_duty_note_and_tomorrow_are_required_and_closed(change, accepted):
     layer = copy.deepcopy(_layer())
     if change is not None:
         change(layer)
+    if accepted:
+        validate_layer(layer)
+    else:
+        with pytest.raises(ValueError, match="^Prompt layer 环境层 violates its schema"):
+            validate_layer(layer)
+
+
+@pytest.mark.parametrize("value,accepted", [
+    ("0 元", True),
+    ("84.5 元", True),
+    ("128.05 元", True),
+    ("8450", False),
+    (8450, False),
+    ("01 元", False),
+    ("-5 元", False),
+    ("", False),
+    (None, False),
+])
+def test_balance_is_required_and_matches_money_phrase(value, accepted):
+    """环境层 balance 必填且必须为 money_phrase 形态的中文元字符串，拒绝缺失、原分整数与非规范写法。"""
+    missing = copy.deepcopy(_layer())
+    del missing["balance"]
+    with pytest.raises(ValueError, match="^Prompt layer 环境层 violates its schema"):
+        validate_layer(missing)
+
+    layer = copy.deepcopy(_layer())
+    layer["balance"] = value
     if accepted:
         validate_layer(layer)
     else:

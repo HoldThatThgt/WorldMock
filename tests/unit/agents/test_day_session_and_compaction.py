@@ -117,6 +117,7 @@ def _observation(clock: str = "08:00", today_entries: list[dict[str, Any]] | Non
             "layer": "环境层", "observed_at": f"2026-01-05T{clock}:00+08:00",
             "body": {k: v[0] for k, v in BODY_LEVELS.items()},
             "palate": {"fatigued": [], "familiar": []},
+            "balance": "84.5 元",
         },
         "progress_layer": {"layer": "进度层", "session_started_at": "2026-01-05T08:00:00+08:00",
                            "rejected_today": [], "events": []},
@@ -423,6 +424,7 @@ async def test_in_day_compaction_tail_splitting_and_wakeup_hook(monkeypatch):
     assert mem_layer["既往事实"] == ["测试前置事实"]
     assert mem_layer["折叠摘要"]["folded_through_seq"] == 42
     assert "咖啡馆" in mem_layer["折叠摘要"]["places_visited"]
+    assert "当前可用余额：84.5 元" in mem_layer["折叠摘要"]["body_and_balance_notes"]
     validate_layer(mem_layer)
 
     # 通过 _WakeupRunner 端到端触发阈值 Compaction

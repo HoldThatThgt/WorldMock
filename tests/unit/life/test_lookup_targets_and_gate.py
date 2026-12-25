@@ -147,6 +147,7 @@ def _five_layers() -> dict:
             "observed_at": "2026-01-05T08:00:00+08:00",
             "body": {"appetite": "不饿", "sleepiness": "清醒", "relaxation": "不闷", "social": "不想找人"},
             "palate": {"fatigued": [], "familiar": []},
+            "balance": "100 元",
             "location": {"session_kind": "stay", "name": "家"},
             "weather": "晴",
             "duty": None,
@@ -249,6 +250,9 @@ def test_layer_changes_write_the_palate_whole_only_when_it_changed():
     gone["environment_layer"]["palate"] = {"fatigued": [], "familiar": ["柠檬茶"]}
     assert ObservationBuilder.layer_changes(later, gone)["环境层"] == {
         "palate": {"fatigued": [], "familiar": ["柠檬茶"]}}
+    spent = deepcopy(gone)
+    spent["environment_layer"]["balance"] = "72.5 元"
+    assert ObservationBuilder.layer_changes(gone, spent) == {"环境层": {"balance": "72.5 元"}}
 
 
 def test_lookup_targets_and_tool_layer_handle_overlong_route_duration(engine_factory, monkeypatch, caplog):

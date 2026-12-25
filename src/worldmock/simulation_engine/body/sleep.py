@@ -245,6 +245,17 @@ def in_biological_night(
     return -(half_need + BIOLOGICAL_NIGHT_ONSET_BUFFER_H) <= offset <= half_need
 
 
+def biological_night_onset_clock(sleep_need_hours: float, midsleep_hour: float) -> str:
+    """@brief 计算生物夜睡眠窗口起点对应的本地钟点 HH:MM（向窗口内取首个满足整分）。"""
+    validate_sleep_need_hours(sleep_need_hours)
+    onset_hours = (midsleep_hour - (sleep_need_hours / 2.0 + BIOLOGICAL_NIGHT_ONSET_BUFFER_H)) % 24.0
+    total_minutes = math.ceil(onset_hours * 60.0 - 1e-9) % 1440
+    if not in_biological_night(total_minutes / 60.0, sleep_need_hours, midsleep_hour):
+        total_minutes = (total_minutes + 1) % 1440
+    hours, minutes = divmod(total_minutes, 60)
+    return f"{hours:02d}:{minutes:02d}"
+
+
 def long_sleep_allowed(
     sleepiness_value: float,
     deficit_hours: float,

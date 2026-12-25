@@ -565,3 +565,48 @@ def test_settled_purchase_sentence_keeps_its_wording_without_the_channel(engine_
     assert entry["时刻"] == f"{paid:%H:%M}"
     assert entry["核验"].count("买柠檬茶1份，17元，预计08:18送到家") == 1
     assert "饿了么" not in memory and "eleme" not in memory
+
+
+def test_closed_delivery_stores_report_location_closed_with_opening_hours(engine_factory, tmp_path):
+    """在售门店均为外卖店且此刻全打烊时，返回 LOCATION_CLOSED 与真实营业窗口，工具层原因一字不差；
+    存在营业中的纯到店门店时即使已打烊外卖店更近也优先指引到店自提；仅存已打烊纯到店门店时附带营业窗口。"""
+    def close_delivery_morning(relative, row):
+        if row.get("location_id") in {"noodle-1", "noodle-2", "cafe"}:
+            row["opens"] = {"weekly": {"mon": [["11:00", "21:00"]]}}
+
+    root = _edited(tmp_path, "delivery-closed-hours", close_delivery_morning, "location.jsonl")
+    engine = engine_factory(root)
+    observed, result = act(engine, "closed-delivery", purchase("牛肉面", prefer="美团"))
+    assert (result.status, result.error_code) == ("rejected", "LOCATION_CLOSED")
+    assert result.data["unmet"] == ["opening_hours"]
+    assert result.message == "No delivery store is open right now; 一心面馆 is available 11:00–21:00 today."
+    loaded = engine.observations._observation_data(
+        engine.context.state.agents[1], loaded_target_keys=(("product", "beef-noodles"),),
+    )
+    target = next(row for row in loaded["tool_layer"]["targets"] if row["name"] == "牛肉面")
+    assert (target["actions"][0]["available"], target["actions"][0]["reason"]) == (False, result.message)
+
+    # 即使关闭的外卖店距离更近，只要同城存在此刻营业的纯到店门店（四季便利），仍指引前往营业中的四季便利。
+    root_near = _edited(tmp_path, "closed-delivery-nearer", close_delivery_morning, "location.jsonl")
+    write_catalog_rows(root_near, "map.jsonl", [
+        {"a": "home", "b": "noodle-1", "length_m": 200},
+        {"a": "home", "b": "store", "length_m": 3000},
+    ])
+    near_engine = engine_factory(root_near)
+    _, pickup_guided = act(near_engine, "pickup-open", purchase("柠檬茶"))
+    assert (pickup_guided.status, pickup_guided.error_code) == ("rejected", "ACTIVITY_PRECONDITION_UNMET")
+    assert pickup_guided.message == "Purchase requires presence at 四季便利 while it is open."
+
+    # 仅存在纯到店门店且此刻均打烊时，继续返回 ACTIVITY_PRECONDITION_UNMET 并附营业窗口。
+    def close_pickup_only(relative, row):
+        if row.get("location_id") == "store":
+            row["opens"] = {"weekly": {"mon": [["09:00", "22:00"]]}}
+
+    root_pickup = _edited(tmp_path, "pickup-closed-hours", close_pickup_only, "location.jsonl")
+    pickup_engine = engine_factory(root_pickup)
+    _, closed_pickup = act(pickup_engine, "pickup-closed", purchase("纸巾"))
+    assert (closed_pickup.status, closed_pickup.error_code) == ("rejected", "ACTIVITY_PRECONDITION_UNMET")
+    assert closed_pickup.data["unmet"] == ["required_location_id"]
+    assert closed_pickup.message == (
+        "Purchase requires presence at 四季便利 while it is open (available 09:00–22:00 today)."
+    )

@@ -303,12 +303,15 @@ _DUTY["else"] = {"properties": {"hours": _TEXT, "place": _TEXT, "status": {"enum
 _TOMORROW = _object({"date": _DATE, "weekday": {"enum": list(WEEKDAY_NAMES)}, "day": {"enum": [*DUTY_DAYS, None]}})
 #: 胃口：最近吃腻的与常吃顺口的名称清单，各至多 PALATE_LIST_LIMIT 个，可以为空。
 _PALATE_NAMES = {"type": "array", "maxItems": PALATE_LIST_LIMIT, "items": _TEXT}
+#: 环境层可用余额：money_phrase 渲染的中文可读元字符串（不含内部 balance_fen 或 account_id）。
+_MONEY_BALANCE = {"type": "string", "pattern": r"^(0|[1-9][0-9]*)(\.[0-9]{1,2})? 元$"}
 ENVIRONMENT_LAYER_SCHEMA: dict[str, Any] = {
     "$schema": "https://json-schema.org/draft/2020-12/schema", "title": "环境层",
     **_object({
         "layer": {"const": "环境层"}, "observed_at": _TIME,
         "body": _object({key: {"enum": list(levels)} for key, levels in BODY_LEVELS.items()}),
         "palate": _object({"fatigued": _PALATE_NAMES, "familiar": _PALATE_NAMES}),
+        "balance": _MONEY_BALANCE,
         "location": _object({"session_kind": {"enum": ["stay", "transit"]}, "name": _TEXT,
                              "travel_method": _TEXT}, optional=("travel_method",)),
         "weather": {"enum": list(WEATHER_LABELS.values())},

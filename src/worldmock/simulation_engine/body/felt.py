@@ -220,17 +220,30 @@ def social_need_level(need: float) -> str:
     return _band_level(need, SOCIAL_BASE_LEVEL, SOCIAL_BANDS)
 
 
-def sleep_debt_phrase(deficit_hours: float, sleep_need_hours: float, allow_long: bool) -> str:
-    """@brief 睡前提示：按跨日净欠觉给半小时一档的补觉时长，并在非长睡开放期提示小憩上限。
+def sleep_debt_phrase(
+    deficit_hours: float,
+    sleep_need_hours: float,
+    allow_long: bool,
+    onset_clock: str | None = None,
+) -> str:
+    """@brief 睡前提示：按跨日净欠觉给半小时一档补觉时长，并在未开放长睡时区分生物夜前与刚睡醒无睡意给出小憩上限。
 
-    跨日净欠觉超过 12 小时写超过 12 小时，不到一刻钟写现在不欠觉（未开放长睡时附小憩上限），其余四舍五入到半小时。
+    跨日净欠觉超过 12 小时写超过 12 小时，不到一刻钟写现在不欠觉（未开放长睡时按是否在生物夜前区分小憩提示），其余四舍五入到半小时。
     """
     net_debt = net_sleep_debt_hours(deficit_hours, sleep_need_hours)
     if net_debt > 12:
         return "除日常睡眠外，往日欠的觉超过 12 小时"
     if net_debt < NET_SLEEP_DEBT_NOTICE_MIN_H:
         if not allow_long:
-            return f"现在不欠觉；此刻清醒，至多小憩 {AWAKE_NAP_MAX_MINUTES} 分钟"
+            if onset_clock is not None:
+                return (
+                    f"现在不欠觉；此刻清醒，{onset_clock} 前至多小憩 {AWAKE_NAP_MAX_MINUTES} 分钟"
+                    f"（到 {onset_clock} 或困意升至有点乏后可长睡）"
+                )
+            return (
+                f"现在不欠觉；刚睡过此刻毫无睡意，至多小憩 {AWAKE_NAP_MAX_MINUTES} 分钟"
+                "（稍作活动恢复睡意后可长睡）"
+            )
         return "现在不欠觉"
     steps = math.floor(net_debt * 2 + 0.5)
     if steps == 1:

@@ -20,7 +20,12 @@ from worldmock.simulation_engine.activities.content.content_select import (
     pinned_push_content,
 )
 from worldmock.simulation_engine.body.felt import sleep_debt_phrase
-from worldmock.simulation_engine.body.sleep import long_sleep_allowed, sleepiness
+from worldmock.simulation_engine.body.sleep import (
+    biological_night_onset_clock,
+    in_biological_night,
+    long_sleep_allowed,
+    sleepiness,
+)
 from worldmock.simulation_engine.observation.layers.projection import hour_of_day
 from worldmock.simulation_engine.observation.wording.guidance import Refusal
 from worldmock.simulation_engine.activities.content.location_activities import running_series_note, unit_facts
@@ -282,7 +287,11 @@ def _sleep_note(context: LayerContext, agent) -> str:
     allow = long_sleep_allowed(
         current, body.sleep_deficit_hours, body.sleep_need_hours, hour, body.chronotype_midsleep,
     )
-    return sleep_debt_phrase(body.sleep_deficit_hours, body.sleep_need_hours, allow)
+    in_night = in_biological_night(hour, body.sleep_need_hours, body.chronotype_midsleep)
+    onset = None if allow or in_night else biological_night_onset_clock(
+        body.sleep_need_hours, body.chronotype_midsleep,
+    )
+    return sleep_debt_phrase(body.sleep_deficit_hours, body.sleep_need_hours, allow, onset)
 
 
 def _app_facts(context: LayerContext, row: dict) -> dict:

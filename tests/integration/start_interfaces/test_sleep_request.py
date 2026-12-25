@@ -29,7 +29,13 @@ from worldmock.resource_engine.registration.errors import RegistrationError
 from worldmock.resource_engine.catalog.loader import validate_catalog_files
 from worldmock.configuration.inputs.environment import load_environment
 from worldmock.simulation_engine.body.felt import sleep_debt_phrase
-from worldmock.simulation_engine.body.sleep import long_sleep_allowed, sleepiness
+from worldmock.simulation_engine.body.sleep import (
+    biological_night_onset_clock,
+    in_biological_night,
+    long_sleep_allowed,
+    sleepiness,
+)
+from worldmock.simulation_engine.observation.layers.observe import ObservationBuilder
 from worldmock.simulation_engine.observation.layers.projection import hour_of_day
 from worldmock.state.interaction.requests import StartMainActivityRequest
 from worldmock.agents.prompt.narration import render_layer_json
@@ -215,7 +221,9 @@ def test_closed_location_cannot_start_sleep_but_does_not_wake_a_sleeper(engine_f
     hour = hour_of_day(engine.context.state.current_time, engine.context.config.timezone)
     current = sleepiness(body.sleep_pressure, hour, body.chronotype_midsleep)
     allow = long_sleep_allowed(current, body.sleep_deficit_hours, body.sleep_need_hours, hour, body.chronotype_midsleep)
-    assert row["note"] == sleep_debt_phrase(body.sleep_deficit_hours, body.sleep_need_hours, allow)
+    in_night = in_biological_night(hour, body.sleep_need_hours, body.chronotype_midsleep)
+    onset = None if allow or in_night else biological_night_onset_clock(body.sleep_need_hours, body.chronotype_midsleep)
+    assert row["note"] == sleep_debt_phrase(body.sleep_deficit_hours, body.sleep_need_hours, allow, onset)
     counter = 0
     while _local(engine).strftime("%H:%M") < "08:20":
         counter += 1
@@ -241,8 +249,9 @@ def test_pre_sleep_hint_follows_the_body_and_never_shows_raw_numbers(engine_fact
     engine = engine_factory()
     first = observe_only(engine, "morning")
     row = _sleep_row(first, "家")
+    expected_pre_night = "现在不欠觉；此刻清醒，23:00 前至多小憩 45 分钟（到 23:00 或困意升至有点乏后可长睡）"
     assert row == {"action": "sleep", "detail": None, "available": True, "reason": None, "price": None,
-                   "duration": None, "quantity": None, "note": "现在不欠觉；此刻清醒，至多小憩 45 分钟"}
+                   "duration": None, "quantity": None, "note": expected_pre_night}
     _, work = act(engine, "chat", do_at("家", "测试闲聊"))
     finish_activity(engine, work, "chat")
     for index in range(6):
@@ -252,7 +261,7 @@ def test_pre_sleep_hint_follows_the_body_and_never_shows_raw_numbers(engine_fact
     later = engine.observations.build_wakeup_observation(engine.context.state.agents[1])[0]
     body = engine.context.state.agents[1].body
     assert 0.25 < body.sleep_deficit_hours < body.sleep_need_hours
-    assert _sleep_row(later, "家")["note"] == "现在不欠觉；此刻清醒，至多小憩 45 分钟"
+    assert _sleep_row(later, "家")["note"] == expected_pre_night
 
     debt_engine = engine_factory(mutate=lambda persona, _cfg: persona["initial_state"].__setitem__("sleep_debt_hours", 7.5))
     for index in range(6):
@@ -285,16 +294,18 @@ def test_uid25_early_evening_awake_blocks_long_sleep_allows_nap_and_unlocks_at_t
             config["stop_time"] = datetime.fromisoformat("2025-04-09T12:00:00+08:00")
         return mutate
 
-    # 1. 20:00 非生物夜清醒且无跨日欠觉：sleep 行仍可用并提示 45 分钟上限；540/120/46 分钟被拒，45 分钟受理。
+    # 1. 20:00 非生物夜清醒且无跨日欠觉：sleep 行仍可用并披露 00:12 开窗钟点；540/120/46 分钟被拒，45 分钟受理。
     early = engine_factory(mutate=uid25_at("2025-04-08T20:00:00+08:00", 0.0))
     early_obs = observe_only(early, "early-check")
     assert early_obs["environment_layer"]["body"]["sleepiness"] == "清醒"
+    expected_uid25_note = "现在不欠觉；此刻清醒，00:12 前至多小憩 45 分钟（到 00:12 或困意升至有点乏后可长睡）"
     row = _sleep_row(early_obs, "家")
-    assert row["available"] is True and row["note"] == "现在不欠觉；此刻清醒，至多小憩 45 分钟"
+    assert row["available"] is True and row["note"] == expected_uid25_note
     for too_long in (540, 120, 46):
         _, refused = act(early, f"refuse-{too_long}", sleep(too_long))
         assert refused.status == "rejected" and refused.error_code == "ACTIVITY_PRECONDITION_UNMET"
         assert refused.data["unmet"] == ["sleepiness"]
+        assert "00:12" in refused.message and "00:12" in (refused.data["next_step"] or "")
         assert "45" in refused.message and "45" in (refused.data["next_step"] or "")
     _, nap = act(early, "short-nap", sleep(45))
     assert nap.status == "in_progress", nap.error_code
@@ -305,10 +316,12 @@ def test_uid25_early_evening_awake_blocks_long_sleep_allows_nap_and_unlocks_at_t
         finish_activity(early, rest, f"evening-rest-{index}")
     assert "22:15" <= _local(early).strftime("%H:%M") <= "22:45"
     late_eve_obs = observe_only(early, "late-eve-check")
-    assert _sleep_row(late_eve_obs, "家")["note"] == "现在不欠觉；此刻清醒，至多小憩 45 分钟"
+    assert _sleep_row(late_eve_obs, "家")["note"] == expected_uid25_note
     _, refused_2230 = act(early, "refuse-2230", sleep(480))
     assert refused_2230.status == "rejected" and refused_2230.error_code == "ACTIVITY_PRECONDITION_UNMET"
-    # 继续推进跨过 00:12（进入生物夜 [00:12, 08:57]）：尽管此前小憩拉低压力且仍清醒，迟滞维持带放行 480 分钟长睡。
+    assert "opens at 00:12" in refused_2230.message
+    # 继续推进跨过 00:12（进入生物夜 [00:12, 08:57]）：尽管此前小憩拉低压力且仍清醒，迟滞维持带放行 480 分钟长睡，
+    # 且工具层差量自动发出 group_deltas.updated。
     stage_day_plan(early, submitted=True)
     for index in range(7):
         _, rest = act(early, f"midnight-rest-{index}", do_at("家", "测试休息"))
@@ -316,6 +329,8 @@ def test_uid25_early_evening_awake_blocks_long_sleep_allows_nap_and_unlocks_at_t
     assert _local(early).strftime("%H:%M") >= "00:12"
     night_obs = observe_only(early, "night-check")
     assert _sleep_row(night_obs, "家")["note"] == "现在不欠觉"
+    tool_delta = ObservationBuilder.layer_changes(late_eve_obs, night_obs)["工具层"]
+    assert any(item["name"] == "家" for item in tool_delta["group_deltas"]["updated"])
     _, night_after_nap = act(early, "night-after-nap", sleep(480))
     assert night_after_nap.status == "in_progress", night_after_nap.error_code
 
@@ -333,6 +348,55 @@ def test_uid25_early_evening_awake_blocks_long_sleep_allows_nap_and_unlocks_at_t
     assert _sleep_row(indebted_obs, "家")["note"] == "除日常睡眠外，多睡约半小时可补齐往日欠的觉"
     _, catchup = act(indebted, "catchup-sleep", sleep(420))
     assert catchup.status == "in_progress", catchup.error_code
+
+
+def test_uid06_pre_night_vs_post_nap_inside_biological_night_wording_and_refusal(engine_factory):
+    """Issue #27：晚睡型 uid_06（midsleep=5.5, need=7.0，生物夜 [00:45, 09:00]）在 23:00 披露 00:45 窗口起点，
+    在 01:00 生物夜内因刚睡醒无睡意（sleepiness < 0.15）改走刚睡过文案与拒绝原因，不再把已过去的 00:45 写成未来时间。"""
+    from worldmock.recording_engine.events.models import EventDraft
+
+    def uid06_at(start_iso: str):
+        def mutate(persona, config):
+            persona["physiology"]["chronotype_midsleep"] = 5.5
+            persona["physiology"]["sleep_need_hours"] = 7.0
+            persona["initial_state"]["sleep_debt_hours"] = 0.0
+            config["start_time"] = datetime.fromisoformat(start_iso)
+            config["stop_time"] = datetime.fromisoformat("2025-04-09T12:00:00+08:00")
+        return mutate
+
+    pre_night = engine_factory(mutate=uid06_at("2025-04-08T23:00:00+08:00"))
+    pre_obs = observe_only(pre_night, "uid06-2300")
+    assert _sleep_row(pre_obs, "家")["note"] == (
+        "现在不欠觉；此刻清醒，00:45 前至多小憩 45 分钟（到 00:45 或困意升至有点乏后可长睡）"
+    )
+    _, pre_ref = act(pre_night, "uid06-ref-2300", sleep(420))
+    assert pre_ref.status == "rejected" and pre_ref.error_code == "ACTIVITY_PRECONDITION_UNMET"
+    assert "opens at 00:45" in pre_ref.message and "until 00:45" in (pre_ref.data["next_step"] or "")
+
+    # 已进入生物夜（01:00）但刚睡醒毫无睡意（sleep_pressure 压至醒来阈值附近，sleepiness < 0.15）。
+    inside = engine_factory(mutate=uid06_at("2025-04-09T01:00:00+08:00"))
+    staged = inside.context.state.model_copy(deep=True)
+    agent = staged.agents[1]
+    staged.agents[1] = agent.model_copy(
+        update={"body": agent.body.model_copy(update={"sleep_pressure": 0.08, "sleep_deficit_hours": 0.0})},
+    )
+    staged.version += 1
+    inside.context.store.commit(
+        inside.context.state.model_dump(mode="json"),
+        staged.model_dump(mode="json"),
+        [EventDraft(event_type="environment_event", occurred_at=staged.current_time,
+                    visibility="system", data={"kind": "test_world_staged"})],
+    )
+    inside.context.state = staged
+    inside_obs = observe_only(inside, "uid06-0100")
+    note_0100 = _sleep_row(inside_obs, "家")["note"]
+    assert note_0100 == "现在不欠觉；刚睡过此刻毫无睡意，至多小憩 45 分钟（稍作活动恢复睡意后可长睡）"
+    assert "00:45" not in note_0100
+    _, inside_ref = act(inside, "uid06-ref-0100", sleep(420))
+    assert inside_ref.status == "rejected" and inside_ref.error_code == "ACTIVITY_PRECONDITION_UNMET"
+    assert "recently slept and are already near wakefulness" in inside_ref.message
+    assert "00:45" not in inside_ref.message and "00:45" not in (inside_ref.data["next_step"] or "")
+    assert "rebuild sleepiness" in (inside_ref.data["next_step"] or "")
 
 
 def test_sleep_requires_slot_two_and_leaves_the_world_unchanged_when_refused(engine_factory):

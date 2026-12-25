@@ -15,6 +15,7 @@ from worldmock.exchange_engine.commerce.operators import (
 from worldmock.state.world.kinds import ActivityKind, FulfillmentKind
 from worldmock.state.world.world import WorldState, active_activities
 from worldmock.foundation.randomness import random_stream
+from worldmock.simulation_engine.observation.wording.content_prerequisite import time_phrase
 from worldmock.simulation_engine.scheduling.clock.weather import city_weather_factor
 
 _LOGGER = logging.getLogger(__name__)
@@ -88,7 +89,7 @@ def quote_goods(inputs, state: WorldState, agent_id: int, goods_id: str, prefer:
                      and inputs.catalog.locations[key].is_open(local))
     preferred = tuple(key for key in eligible if prefer in inputs.catalog.apps_by_store[key])
     if not eligible:
-        _require_store(inputs, state, agent_id, stores)
+        _require_store(inputs, state, agent_id, stores, local)
     # 意向用得上时只在登记了意向 app 的店里选，可以因此换到更远的店；用不上时在全部候选店里选。
     # 同价时取离收货地点最近的店，同距取较小的店铺身份；配送时长随距离只增不减，最近的店也最早送达。
     store = min(preferred or eligible, key=lambda key: (goods.price_fen + delivery_fee_fen(),
@@ -113,17 +114,43 @@ def instant_offer(state: WorldState, agent_id: int, goods, app: str) -> Offer:
     )
 
 
-def _require_store(inputs, state: WorldState, agent_id: int, stores: tuple[str, ...]) -> None:
-    """@brief 当前城市没有营业远程渠道时说明同城最近有售地点或当前城市无门店。"""
+def _nearest_store(catalog, origin: str, candidates: tuple[str, ...]) -> str:
+    """@brief 按当前停留地点到门店的最短距离升序（同距按店铺身份升序）选取最近门店。"""
+    return min(candidates, key=lambda key: (catalog.shortest_m(origin, key), key))
+
+
+def _require_store(
+    inputs, state: WorldState, agent_id: int, stores: tuple[str, ...], local: datetime,
+) -> None:
+    """@brief 当前城市没有营业外卖门店时，区分本城无店、仅支持到店自提与外卖门店当前打烊并给出营业窗口。"""
     if not stores:
         _LOGGER.error("No stores in the current city sell the requested store goods")
         raise PreconditionError("ACTIVITY_PRECONDITION_UNMET", ["required_location_id"],
                                 public_reason="No stores in the current city sell this item.")
+    catalog = inputs.catalog
     origin = state.agents[agent_id].location_id
-    nearest = min(stores, key=lambda key: (inputs.catalog.shortest_m(origin, key), key))
-    name = inputs.catalog.locations[nearest].display_name
-    raise PreconditionError("ACTIVITY_PRECONDITION_UNMET", ["required_location_id"],
-                            public_reason=f"Purchase requires presence at {name} while it is open.")
+    open_pickup = tuple(
+        key for key in stores if not catalog.apps_by_store[key] and catalog.locations[key].is_open(local)
+    )
+    if open_pickup:
+        name = catalog.locations[_nearest_store(catalog, origin, open_pickup)].display_name
+        _LOGGER.error("Requested store goods require in-person pickup at open store %s", name)
+        raise PreconditionError("ACTIVITY_PRECONDITION_UNMET", ["required_location_id"],
+                                public_reason=f"Purchase requires presence at {name} while it is open.")
+    delivery_stores = tuple(key for key in stores if catalog.apps_by_store[key])
+    if delivery_stores:
+        loc = catalog.locations[_nearest_store(catalog, origin, delivery_stores)]
+        phrase = time_phrase(loc.opens, local.date())
+        _LOGGER.error("All delivery stores for requested goods are closed; nearest is %s (%s)", loc.location_id, phrase)
+        raise PreconditionError("LOCATION_CLOSED", ["opening_hours"],
+                                public_reason=f"No delivery store is open right now; {loc.display_name} is {phrase}.")
+    loc = catalog.locations[_nearest_store(catalog, origin, stores)]
+    phrase = time_phrase(loc.opens, local.date())
+    _LOGGER.error("All pickup-only stores for requested goods are closed; nearest is %s (%s)", loc.location_id, phrase)
+    raise PreconditionError(
+        "ACTIVITY_PRECONDITION_UNMET", ["required_location_id"],
+        public_reason=f"Purchase requires presence at {loc.display_name} while it is open ({phrase}).",
+    )
 
 
 def order_app(state: WorldState, source: str, apps: tuple[str, ...], prefer: str | None) -> str:

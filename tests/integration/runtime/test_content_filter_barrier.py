@@ -642,9 +642,42 @@ def test_empty_interact_filter_preserves_control_ops_and_day_session(
         assert tool_msgs
         rejection_payload = json.loads(tool_msgs[-1]["content"])
         assert rejection_payload["ok"] is False
-        assert "No suitable new content is currently available in 哔哩哔哩." in rejection_payload["result"]["message"]
+        assert (
+            "No content in 哔哩哔哩 currently matches this specific detail; "
+            "other content in 哔哩哔哩 remains available."
+        ) in rejection_payload["result"]["message"]
+        assert rejection_payload["result"]["details"]["next_step"] == (
+            "Browse 哔哩哔哩 with detail=null, try a broader topic, or choose another action."
+        )
         # 保留前序修订目标未丢失，且成功改选了睡眠。
         assert [g.goal for g in host.engine.context.state.agents[1].day_plan.goals] == ["保留的当日修订目标"]
+    finally:
+        drive(host.close())
+
+
+def test_empty_browse_interact_filter_without_detail_uses_generic_empty_message(tmp_path: Path) -> None:
+    """@brief 验证 detail=None 的普通浏览过滤返回 empty 时维持原有兜底拒绝文案与默认下一步。"""
+    root = copy_environment(tmp_path / "empty-browse-interact")
+    _replace_app_contents(root, [
+        _short_row("c-bili-browse", "bilibili", "普通视频条目"),
+    ])
+    action_client = _ScriptedActionClient([
+        _tool_reply([("tc-side-browse", SIDE_TOOL, use_app("哔哩哔哩", detail=None))]),
+        _tool_reply([("tc-recover-browse", MAIN_TOOL, sleep(30))]),
+    ])
+    filter_client = StubContentFilterClient(responses=[
+        content_filter_response("empty", [], "暂无合适内容。"),
+    ])
+    host, _ = _start_host(tmp_path, root, action_client, filter_client, run_name="empty-browse")
+    try:
+        drive(host.step())
+        drive(host.step())
+        assert len(action_client.calls) == 2
+        tool_msgs = [msg for msg in action_client.calls[1]["messages"] if msg.get("role") == "tool"]
+        payload = json.loads(tool_msgs[-1]["content"])
+        assert payload["ok"] is False
+        assert "No suitable new content is currently available in 哔哩哔哩." in payload["result"]["message"]
+        assert payload["result"]["details"]["next_step"] == "Choose another action."
     finally:
         drive(host.close())
 

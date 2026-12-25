@@ -26,8 +26,11 @@ from worldmock.simulation_engine.observation.layers.environment_layer import env
 from worldmock.simulation_engine.observation.layers.observe import ObservationBuilder
 from worldmock.state.world.agent import TasteRow, TasteTable
 
-#: 环境层的键序：palate 紧接 body，tomorrow 仍是最后一个键。
-ENVIRONMENT_KEYS = ["layer", "observed_at", "body", "palate", "location", "weather", "temperature_c", "duty", "tomorrow"]
+#: 环境层的键序：palate 紧接 body，balance 紧接 palate，tomorrow 仍是最后一个键。
+ENVIRONMENT_KEYS = [
+    "layer", "observed_at", "body", "palate", "balance",
+    "location", "weather", "temperature_c", "duty", "tomorrow",
+]
 #: 四项体感的键。
 BODY_KEYS = {"appetite", "sleepiness", "relaxation", "social"}
 
@@ -191,3 +194,19 @@ def test_the_assistant_environment_has_no_palate(engine_factory, tmp_path):
     payload = json.loads(assistant_user_message(task)["content"])
     assert "palate" not in payload["environment"]
     assert "饭团" not in json.dumps(payload["environment"], ensure_ascii=False)
+
+
+def test_balance_is_shown_in_environment_layer_and_delivered_on_payment(engine_factory):
+    """环境层直接展示 money_phrase 形态的可用余额 balance，且消费扣款后经环境层差量实时交付最新 balance。"""
+    engine = engine_factory(mutate=_at_store_tasting("medium", "2026-01-05T08:00:00"))
+    before = observe_only(engine)
+    assert before["environment_layer"]["balance"] == "2000 元"
+    validate_layer(before["environment_layer"])
+    _, bought = act(engine, "rice-bal", purchase("饭团"))
+    assert bought.status == "in_progress", bought.error_code
+    until_ended(engine, bought.activity_id)
+    after = observe_only(engine)
+    assert after["environment_layer"]["balance"] != before["environment_layer"]["balance"]
+    delta = ObservationBuilder.layer_changes(before, after)
+    assert delta["环境层"]["balance"] == after["environment_layer"]["balance"]
+    assert "balance_fen" not in json.dumps(after["environment_layer"], ensure_ascii=False)

@@ -18,6 +18,7 @@ from worldmock.simulation_engine.body.sleep import (
     BIOLOGICAL_NIGHT_ONSET_BUFFER_H,
     NOCTURNAL_HYSTERESIS_MIN,
     REFERENCE_SLEEP_NEED_H,
+    biological_night_onset_clock,
     deficit_after_awake,
     in_biological_night,
     initial_sleep_pressure,
@@ -80,28 +81,46 @@ def test_units_signs_decimals_and_out_of_range_numbers_are_rejected_with_one_rea
                                     "digits, for example 470.")
 
 
-@pytest.mark.parametrize("deficit,need,allow_long,phrase", [
-    (0.0, 7.5, False, "现在不欠觉；此刻清醒，至多小憩 45 分钟"),
-    (5.45, 7.0, False, "现在不欠觉；此刻清醒，至多小憩 45 分钟"),
-    (7.74, 7.5, False, "现在不欠觉；此刻清醒，至多小憩 45 分钟"),
-    (0.0, 7.5, True, "现在不欠觉"),
-    (5.45, 7.0, True, "现在不欠觉"),
-    (7.74, 7.5, True, "现在不欠觉"),
-    (7.75, 7.5, True, "除日常睡眠外，多睡约半小时可补齐往日欠的觉"),
-    (8.24, 7.5, True, "除日常睡眠外，多睡约半小时可补齐往日欠的觉"),
-    (8.25, 7.5, True, "除日常睡眠外，多睡约 1 小时可补齐往日欠的觉"),
-    (8.74, 7.5, True, "除日常睡眠外，多睡约 1 小时可补齐往日欠的觉"),
-    (8.75, 7.5, True, "除日常睡眠外，多睡约 1.5 小时可补齐往日欠的觉"),
-    (10.0, 7.5, True, "除日常睡眠外，多睡约 2.5 小时可补齐往日欠的觉"),
-    (12.45, 7.0, True, "除日常睡眠外，多睡约 5.5 小时可补齐往日欠的觉"),
-    (15.58, 7.5, True, "除日常睡眠外，多睡约 8 小时可补齐往日欠的觉"),
-    (19.5, 7.5, True, "除日常睡眠外，多睡约 12 小时可补齐往日欠的觉"),
-    (19.51, 7.5, True, "除日常睡眠外，往日欠的觉超过 12 小时"),
-    (24.0, 7.5, True, "除日常睡眠外，往日欠的觉超过 12 小时"),
+@pytest.mark.parametrize("deficit,need,allow_long,onset_clock,phrase", [
+    (0.0, 7.5, False, "23:00", "现在不欠觉；此刻清醒，23:00 前至多小憩 45 分钟（到 23:00 或困意升至有点乏后可长睡）"),
+    (5.45, 7.0, False, "00:45", "现在不欠觉；此刻清醒，00:45 前至多小憩 45 分钟（到 00:45 或困意升至有点乏后可长睡）"),
+    (7.74, 7.5, False, None, "现在不欠觉；刚睡过此刻毫无睡意，至多小憩 45 分钟（稍作活动恢复睡意后可长睡）"),
+    (0.0, 7.5, True, None, "现在不欠觉"),
+    (5.45, 7.0, True, None, "现在不欠觉"),
+    (7.74, 7.5, True, None, "现在不欠觉"),
+    (7.75, 7.5, True, None, "除日常睡眠外，多睡约半小时可补齐往日欠的觉"),
+    (8.24, 7.5, True, None, "除日常睡眠外，多睡约半小时可补齐往日欠的觉"),
+    (8.25, 7.5, True, None, "除日常睡眠外，多睡约 1 小时可补齐往日欠的觉"),
+    (8.74, 7.5, True, None, "除日常睡眠外，多睡约 1 小时可补齐往日欠的觉"),
+    (8.75, 7.5, True, None, "除日常睡眠外，多睡约 1.5 小时可补齐往日欠的觉"),
+    (10.0, 7.5, True, None, "除日常睡眠外，多睡约 2.5 小时可补齐往日欠的觉"),
+    (12.45, 7.0, True, None, "除日常睡眠外，多睡约 5.5 小时可补齐往日欠的觉"),
+    (15.58, 7.5, True, None, "除日常睡眠外，多睡约 8 小时可补齐往日欠的觉"),
+    (19.5, 7.5, True, None, "除日常睡眠外，多睡约 12 小时可补齐往日欠的觉"),
+    (19.51, 7.5, True, None, "除日常睡眠外，往日欠的觉超过 12 小时"),
+    (24.0, 7.5, True, None, "除日常睡眠外，往日欠的觉超过 12 小时"),
 ])
-def test_pre_sleep_hint_rounds_the_debt_to_half_hours_at_every_boundary(deficit, need, allow_long, phrase):
-    """睡前提示按跨日净欠觉 max(0, deficit - need) 给半小时一档的时长，并在未开放长睡时提示小憩上限。"""
-    assert sleep_debt_phrase(deficit, need, allow_long) == phrase
+def test_pre_sleep_hint_rounds_the_debt_to_half_hours_at_every_boundary(
+    deficit, need, allow_long, onset_clock, phrase,
+):
+    """睡前提示按跨日净欠觉 max(0, deficit - need) 给半小时一档时长，未开放长睡时按生物夜前与刚睡醒分两支提示。"""
+    assert sleep_debt_phrase(deficit, need, allow_long, onset_clock) == phrase
+
+
+@pytest.mark.parametrize("need,midsleep,expected_clock", [
+    (7.0, 5.5, "00:45"),
+    (7.5, 5.2, "00:12"),
+    (7.5, 4.0, "23:00"),
+    (8.0, 3.0, "21:45"),
+])
+def test_biological_night_onset_clock_matches_in_biological_night_boundary(need, midsleep, expected_clock):
+    """biological_night_onset_clock 规避浮点误差且返回的 HH:MM 保证落入生物夜，前 1 分钟不在生物夜内。"""
+    clock = biological_night_onset_clock(need, midsleep)
+    assert clock == expected_clock
+    hours, minutes = (int(part) for part in clock.split(":"))
+    total_minutes = hours * 60 + minutes
+    assert in_biological_night(total_minutes / 60.0, need, midsleep) is True
+    assert in_biological_night(((total_minutes - 1) % 1440) / 60.0, need, midsleep) is False
 
 
 @pytest.mark.parametrize("hours", [0.1, 0.6, 3.3333, 7.83, 11.9, 13.7, 20.3])

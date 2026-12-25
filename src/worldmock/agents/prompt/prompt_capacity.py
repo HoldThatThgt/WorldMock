@@ -356,6 +356,9 @@ def _body_and_balance_notes(events: Sequence[Mapping[str, Any]], env_layer: Mapp
         parts = [f"{key}:{val}" for key, val in body.items() if isinstance(val, str)]
         if parts:
             notes.append("当前体感：" + "，".join(parts))
+    balance = env_layer.get("balance")
+    if isinstance(balance, str) and balance.strip():
+        notes.append(f"当前可用余额：{balance.strip()}")
     return notes
 
 

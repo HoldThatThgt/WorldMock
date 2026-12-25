@@ -65,7 +65,7 @@ OWNERS = {
     'src/worldmock/simulation_engine/activities/travel/travel.py': ('plan_trip',),
     'src/worldmock/simulation_engine/body/felt.py': ('sleep_debt_phrase',),
     'src/worldmock/simulation_engine/body/palate.py': ('PALATE_CAUSE', 'Portion', 'stocks_at', 'settle_portion', 'palate_lists', 'goods_palate'),
-    'src/worldmock/simulation_engine/body/sleep.py': ('AWAKE_NAP_MAX_MINUTES', 'NET_SLEEP_DEBT_NOTICE_MIN_H', 'REFERENCE_SLEEP_NEED_H', 'BIOLOGICAL_NIGHT_ONSET_BUFFER_H', 'NOCTURNAL_HYSTERESIS_MIN', 'NATURAL_WAKE_SCAN_STEP_SECONDS', 'sleep_time_constant_hours', 'net_sleep_debt_hours', 'in_biological_night', 'long_sleep_allowed', 'is_naturally_awake', 'natural_wake_seconds'),
+    'src/worldmock/simulation_engine/body/sleep.py': ('AWAKE_NAP_MAX_MINUTES', 'NET_SLEEP_DEBT_NOTICE_MIN_H', 'REFERENCE_SLEEP_NEED_H', 'BIOLOGICAL_NIGHT_ONSET_BUFFER_H', 'NOCTURNAL_HYSTERESIS_MIN', 'NATURAL_WAKE_SCAN_STEP_SECONDS', 'sleep_time_constant_hours', 'net_sleep_debt_hours', 'in_biological_night', 'biological_night_onset_clock', 'long_sleep_allowed', 'is_naturally_awake', 'natural_wake_seconds'),
     'src/worldmock/simulation_engine/body/sleep_plan.py': ('SLEEP_WINDOW_SECONDS', 'OVERSLEEP_THRESHOLD_SECONDS', 'OVERSLEEP_MINUTES_MIN', 'OVERSLEEP_MINUTES_MAX', 'assumed_sleep', 'sleep_seconds_in_window', 'oversleep_seconds'),
     'src/worldmock/simulation_engine/commerce/fulfillment/order_notices.py': ('goods_names', 'goods_text', 'shipping_schedule'),
     'src/worldmock/simulation_engine/commerce/purchase/order_apps.py': ('order_app_ids', 'preferred_app_id', 'selling_app_ids'),

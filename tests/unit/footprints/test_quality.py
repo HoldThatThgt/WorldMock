@@ -899,6 +899,33 @@ def test_timeline_label_that_leaks_the_english_search_kind_is_counted():
         ("使用search《周报》", "english_kind_name", "search")]
 
 
+def test_timeline_labels_exempt_assistant_prompt_and_search_query_free_text_while_catching_leaks():
+    """个人助手提问摘要与搜索意图自由文本豁免英文种类名与连字符/下划线标识符误报，仍检查 app 名与十六进制摘要泄漏。"""
+    from worldmock.recording_engine.projections.presentation.timeline_labels import (
+        ENGLISH_KIND_NAME,
+        INTERNAL_ID,
+        label_findings,
+    )
+
+    assert label_findings("咨询DeepSeek：我的纸面作答：V={0,A,B,C}，x_ij∈{0,1}，c_ij 按距离算") == []
+    assert label_findings("咨询DeepSeek：帮我看看「x_ij」和 sleep 计划") == []
+    assert label_findings("搜索type-c数据线（京东）") == []
+    assert label_findings("搜索wi-fi路由器") == []
+
+    assert label_findings("咨询deepseek_app：你好") == [(INTERNAL_ID, "deepseek_app")]
+    assert label_findings("咨询sleep：你好") == [(ENGLISH_KIND_NAME, "sleep")]
+    assert label_findings("搜索type-c数据线（jd-app）") == [(INTERNAL_ID, "jd-app")]
+    assert label_findings("咨询DeepSeek：事件 a1b2c3d4e5f6 颜色 #12ab34") == [
+        (INTERNAL_ID, "a1b2c3d4e5f6"),
+        (INTERNAL_ID, "#12ab34"),
+    ]
+    assert label_findings("搜索0123456789ab（jd-app）") == [
+        (INTERNAL_ID, "0123456789ab"),
+        (INTERNAL_ID, "jd-app"),
+    ]
+    assert label_findings("在家：task-client-a") == [(INTERNAL_ID, "task-client-a")]
+
+
 def _protocol_error(sequence, call_id, code, purpose=None):
     """一次带结构化协议错误证据的模型终态响应。"""
     response = _tool_response(call_id, _usage())

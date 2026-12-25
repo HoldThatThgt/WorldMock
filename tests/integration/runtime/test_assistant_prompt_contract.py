@@ -103,9 +103,9 @@ async def test_hidden_mode_preserves_zero_intrusion_across_prompt_tools_identity
     assert ASSISTANT_TOOL not in sys_msg["content"]
     import hashlib
 
-    assert life_prompt_sha256(False) == "5b2a6d085b4b6be9d73e0fbf64aa17413f35832b51aa36443ab43868f2f278f0"
+    assert life_prompt_sha256(False) == "1ea2b67241398a06b3e2fb5ecf8967e0f6452b22cc7f725d3976093527039cc4"
     assert hashlib.sha256(sys_msg["content"].encode("utf-8")).hexdigest() == (
-        "8e916d500b6148328e60b8a396428611753c6a957dc44bbc7a6bed2b016fd691"
+        "6453350bdedab34ca2ff0433f4e1ae2e854ff0e3157834c54a2178246030ba21"
     )
     assert life_prompt_sha256(False) != life_prompt_sha256(True)
 

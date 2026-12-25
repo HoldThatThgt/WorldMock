@@ -34,6 +34,8 @@ _TOKEN = re.compile(r"[A-Za-z0-9_#:\-]+")
 #: 内部标识形态：小写片段以 - _ : 相连（task-…、agent:5）、十二位以上十六进制串、# 加六位十六进制；
 #: 恰为英文种类名的片段（如 interact）先按种类名计，不重复计。
 _ID_SHAPE = re.compile(r"[a-z][a-z0-9]*(?:[-_:][a-z0-9]+)+|[0-9a-f]{12,}|#[0-9a-f]{6}")
+#: 自由文本段（个人助手提问摘要与搜索意图）仍需拦截的十六进制内部标识形态。
+_HEX_ID_SHAPE = re.compile(r"[0-9a-f]{12,}|#[0-9a-f]{6}")
 #: 两个检查项的名称。
 ENGLISH_KIND_NAME = "english_kind_name"
 INTERNAL_ID = "internal_id"
@@ -75,14 +77,31 @@ def timeline_sources(events: list[Event]) -> tuple[list[dict], dict]:
     return progress, orders_by_id([body for body in bodies if body["event_type"] == "action_result"])
 
 
+def _split_label_segments(label: str) -> list[tuple[str, bool]]:
+    """@brief 按标签结构拆为（片段文本，是否全量检查）列表并保留从左到右出现顺序。"""
+    if label.startswith("咨询") and "：" in label:
+        head, tail = label.split("：", 1)
+        return [(_QUOTED.sub("", head), True), (tail, False)]
+    if label.startswith("搜索"):
+        if label.endswith("）") and "（" in label:
+            idx = label.rfind("（")
+            return [("搜索", True), (label[2:idx], False), (_QUOTED.sub("", label[idx:]), True)]
+        return [("搜索", True), (label[2:], False)]
+    return [(_QUOTED.sub("", label), True)]
+
+
 def label_findings(label: str) -> list[tuple[str, str]]:
-    """@brief 一行标签里的问题片段：（检查项，片段），按出现顺序；书名号与引号内的名称不检查。"""
-    found = []
-    for token in _TOKEN.findall(_QUOTED.sub("", label)):
-        if token in ENGLISH_KIND_NAMES:
-            found.append((ENGLISH_KIND_NAME, token))
-        elif _ID_SHAPE.fullmatch(token):
-            found.append((INTERNAL_ID, token))
+    """@brief 一行标签里的问题片段：（检查项，片段），按出现顺序；自由提问与搜索词豁免英文词与标识符误报。"""
+    found: list[tuple[str, str]] = []
+    for segment, full_check in _split_label_segments(label):
+        for token in _TOKEN.findall(segment):
+            if full_check:
+                if token in ENGLISH_KIND_NAMES:
+                    found.append((ENGLISH_KIND_NAME, token))
+                elif _ID_SHAPE.fullmatch(token):
+                    found.append((INTERNAL_ID, token))
+            elif _HEX_ID_SHAPE.fullmatch(token):
+                found.append((INTERNAL_ID, token))
     return found
 
 

@@ -1771,8 +1771,8 @@ MUTATIONS = (
         ("tests/integration/life/test_palate_layer.py::test_the_palate_is_shown_when_not_hungry",)),
     SourceMutation("palate_changes_not_delivered",
         'worldmock.simulation_engine.observation.layers.observe::_environment_changes',
-        '("observed_at", "body", "palate", "location", "weather", "temperature_c", "duty", "tomorrow")',
-        '("observed_at", "body", "location", "weather", "temperature_c", "duty", "tomorrow")',
+        '("observed_at", "body", "palate", "balance", "location", "weather", "temperature_c", "duty", "tomorrow")',
+        '("observed_at", "body", "balance", "location", "weather", "temperature_c", "duty", "tomorrow")',
         ("tests/integration/life/test_palate_layer.py::test_a_palate_change_is_delivered_whole",
          "tests/unit/life/test_lookup_targets_and_gate.py"
          "::test_layer_changes_write_the_palate_whole_only_when_it_changed")),
@@ -1871,8 +1871,8 @@ MUTATIONS = (
          "::test_interpolate_temperature_anchors_continuity_and_cross_midnight_boundaries",)),
     SourceMutation("temperature_changes_not_delivered",
         'worldmock.simulation_engine.observation.layers.observe::_environment_changes',
-        '("observed_at", "body", "palate", "location", "weather", "temperature_c", "duty", "tomorrow")',
-        '("observed_at", "body", "palate", "location", "weather", "duty", "tomorrow")',
+        '("observed_at", "body", "palate", "balance", "location", "weather", "temperature_c", "duty", "tomorrow")',
+        '("observed_at", "body", "palate", "balance", "location", "weather", "duty", "tomorrow")',
         ("tests/integration/life/test_weather_temperature_runtime.py"
          "::test_declared_temperature_updates_environment_layer_delta_without_altering_body",)),
     SourceMutation("weather_artifact_not_compared",
@@ -1972,4 +1972,36 @@ MUTATIONS = (
         'if False:\n        return "content_filter"',
         ("tests/unit/footprints/test_quality.py::test_quality_classifies_content_filter_calls",)),
     # ---- Persona Harness v6 与按需内容过滤重抽（规则版本 12）结束 ----
+    # ---- Issue #27 拒绝摩擦与标签假阳性消除开始 ----
+    SourceMutation("balance_changes_not_delivered",
+        'worldmock.simulation_engine.observation.layers.observe::_environment_changes',
+        '("observed_at", "body", "palate", "balance", "location", "weather", "temperature_c", "duty", "tomorrow")',
+        '("observed_at", "body", "palate", "location", "weather", "temperature_c", "duty", "tomorrow")',
+        ("tests/integration/life/test_palate_layer.py"
+         "::test_balance_is_shown_in_environment_layer_and_delivered_on_payment",
+         "tests/unit/life/test_lookup_targets_and_gate.py"
+         "::test_layer_changes_write_the_palate_whole_only_when_it_changed")),
+    SourceMutation("closed_delivery_store_reported_as_pickup_required",
+        'worldmock.simulation_engine.commerce.purchase.purchase_offers::_require_store',
+        "if delivery_stores:", "if False:",
+        ("tests/integration/start_interfaces/test_purchase_prefer.py"
+         "::test_closed_delivery_stores_report_location_closed_with_opening_hours",)),
+    SourceMutation("sleep_onset_clock_dropped_from_pre_night_hint",
+        'worldmock.simulation_engine.observation.targets.tool_layer::_sleep_note',
+        "onset = None if allow or in_night else biological_night_onset_clock(",
+        "onset = None if True else biological_night_onset_clock(",
+        ("tests/integration/start_interfaces/test_sleep_request.py"
+         "::test_uid06_pre_night_vs_post_nap_inside_biological_night_wording_and_refusal",)),
+    SourceMutation("content_filter_detail_empty_uses_generic_exhaustion",
+        'worldmock.simulation_engine.activities.content.interact::InteractivityRuntime._staged_app_plan',
+        "raise ContentFilterEmptyError(app.name, has_detail=has_detail)",
+        "raise ContentFilterEmptyError(app.name, has_detail=False)",
+        ("tests/integration/runtime/test_content_filter_barrier.py"
+         "::test_empty_interact_filter_preserves_control_ops_and_day_session",)),
+    SourceMutation("assistant_prompt_not_exempt_in_timeline_labels",
+        'worldmock.recording_engine.projections.presentation.timeline_labels::_split_label_segments',
+        'if label.startswith("咨询") and "：" in label:', "if False:",
+        ("tests/unit/footprints/test_quality.py"
+         "::test_timeline_labels_exempt_assistant_prompt_and_search_query_free_text_while_catching_leaks",)),
+    # ---- Issue #27 拒绝摩擦与标签假阳性消除结束 ----
 )

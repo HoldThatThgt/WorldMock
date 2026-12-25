@@ -26,7 +26,10 @@ from worldmock.simulation_engine.scheduling.plans.day_planning import PLAN_DAY_P
 from worldmock.agents.prompt.prompt_schemas import validate_layer
 
 #: 环境层的键次序：明天是最后一个键。
-_ENVIRONMENT_KEYS = ["layer", "observed_at", "body", "palate", "location", "weather", "temperature_c", "duty", "tomorrow"]
+_ENVIRONMENT_KEYS = [
+    "layer", "observed_at", "body", "palate", "balance",
+    "location", "weather", "temperature_c", "duty", "tomorrow",
+]
 #: 运行开始那一刻（2026-01-05 星期一 08:00）观察到的明天：样例环境星期二照常上班。
 _WORKING_TUESDAY = {"date": "2026-01-06", "weekday": "星期二", "day": "工作日"}
 
@@ -52,8 +55,12 @@ def test_a_holiday_exception_note_reaches_the_plan_and_the_environment_layer(eng
     assert payload["上班安排"] == {"breaks": [], "day": "休息日", "hours": None,
                                "note": "平常星期一上班，今天按工作安排休息", "place": None}
     assert payload["生成时刻"] == "1月5日 08:00（星期一）"
+    assert payload["当前可用余额"] == "2000 元"
+    keys = list(payload)
+    assert keys.index("当前可用余额") == keys.index("生成时刻") + 1
     layer = observed["environment_layer"]
     assert list(layer) == _ENVIRONMENT_KEYS
+    assert layer["balance"] == "2000 元"
     assert list(layer["duty"].items()) == [("day", "休息日"), ("hours", None), ("place", None), ("breaks", []),
                                            ("note", "平常星期一上班，今天按工作安排休息"), ("status", None)]
     assert layer["tomorrow"] == _WORKING_TUESDAY
