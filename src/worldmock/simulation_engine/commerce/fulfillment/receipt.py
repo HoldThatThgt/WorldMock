@@ -11,6 +11,7 @@ from worldmock.exchange_engine.definitions.body_constants import RESOURCE_METAS
 from worldmock.exchange_engine.definitions.types import FOOD_GOODS_CATEGORIES, GoodsQuality
 from worldmock.exchange_engine.commerce.operators import evaluate_goods_receipt, goods_quality
 from worldmock.recording_engine.events.models import EventDraft
+from worldmock.simulation_engine.body.craving import settle_craving_receipt
 from worldmock.simulation_engine.body.palate import Portion, settle_portion
 from worldmock.simulation_engine.scheduling.callbacks.callbacks import reset_on_receipt
 from worldmock.state.world.agent import AgentState
@@ -49,6 +50,7 @@ def settle_receipt(state: WorldState, context, order_id: str) -> ReceiptOutcome:
     order = order.model_copy(update={"status": "delivered", "arrived_at": arrived,
                                      "received_at": state.current_time}, deep=True)
     owner = state.agents[order.agent_id]
+    pre_relaxation = owner.body.relaxation_need
     body, evidence = _receipt_effect(owner.body, order, context)
     quality = None
     if order.fulfillment in {FulfillmentKind.PICKUP, FulfillmentKind.DELIVERY}:
@@ -58,6 +60,8 @@ def settle_receipt(state: WorldState, context, order_id: str) -> ReceiptOutcome:
     owner = owner.model_copy(update={"body": body}, deep=True)
     if order.category in FOOD_GOODS_CATEGORIES:
         owner = _eat_portion(owner, order, quality, evidence, context)
+    else:
+        owner = _settle_craving(state, owner, order, (pre_relaxation, evidence), context)
     changed = state.model_copy(update={"deliveries": {**state.deliveries, order_id: order},
         "agents": {**state.agents, owner.agent_id: owner}}, deep=True)
     draft = EventDraft(event_type="environment_event", occurred_at=state.current_time,
@@ -75,6 +79,21 @@ def _eat_portion(owner: AgentState, order: DeliveryState, quality: GoodsQuality 
     owner, palate, flows = settle_portion(owner, context.persona_by_id[owner.agent_id].psychology.drives, portion,
                                           order.received_at)
     evidence["palate"] = palate
+    evidence["resource_flows"].extend(flows)
+    return owner
+
+
+def _settle_craving(
+    state: WorldState,
+    owner: AgentState,
+    order: DeliveryState,
+    payload: tuple[float, dict],
+    context,
+) -> AgentState:
+    """@brief 商品类收货结算圆梦执念结论与额外放松缓解，并把结果与分录记入收货证据。"""
+    pre_relaxation, evidence = payload
+    owner, craving, flows = settle_craving_receipt(state, context.inputs, owner, order, pre_relaxation)
+    evidence["craving"] = craving
     evidence["resource_flows"].extend(flows)
     return owner
 

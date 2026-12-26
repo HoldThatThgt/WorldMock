@@ -292,10 +292,10 @@ def rejected(environment, mutate=None, **values):
     return caught.value.path, caught.value.code, caught.value.reason
 
 
-@pytest.mark.parametrize("version", [1, 2, 3, 4, 5])
+@pytest.mark.parametrize("version", [1, 2, 3, 4, 5, 6])
 def test_old_schema_versions_are_rejected_without_an_old_format_reader(environment, version):
-    """personas/*.toml 的结构版本是 6：写旧版（含 5）的文件直接被严格字面量拒绝，纯校验给出同一条 {path, code, reason}。"""
-    reason = "schema_version: Input should be 6"
+    """personas/*.toml 的结构版本是 7：写旧版（含 6）的文件直接被严格字面量拒绝，纯校验给出同一条 {path, code, reason}。"""
+    reason = "schema_version: Input should be 7"
     assert rejected(environment, schema_version=version) == ("personas/persona_1.toml", "PERSONA_INVALID", reason)
     assert validate_environment(environment, metadata_loader=metadata) == {
         "valid": False, "errors": [{"path": "personas/persona_1.toml", "code": "PERSONA_INVALID", "reason": reason}]}
@@ -348,10 +348,12 @@ def test_each_required_persona_field_is_rejected_when_missing_and_named(environm
         "personas/persona_1.toml", "PERSONA_INVALID", f"{field} is required")
 
 
-@pytest.mark.parametrize(("field", "value"), [(field, value) for field in ("repeat_fatigue", "familiar_attachment")
-                                              for value in ("mid", "None", "HIGH", "", 2, True)])
+@pytest.mark.parametrize(("field", "value"), [
+    (field, value) for field in ("repeat_fatigue", "familiar_attachment", "impulse_sensitivity")
+    for value in ("mid", "None", "HIGH", "", 2, True)
+])
 def test_taste_levels_outside_the_four_are_rejected_with_the_field_named(environment, field, value):
-    """口味的两个档位只收四档 none、low、medium、high：别的词、大小写不同、空串、数字与布尔都以 PERSONA_INVALID
+    """口味与冲动敏感度档位只收四档 none、low、medium、high：别的词、大小写不同、空串、数字与布尔都以 PERSONA_INVALID
     拒绝，原因写出这个字段与四个合法值；纯校验给出同一条 {path, code, reason}。"""
     reason = f"psychology.drives.{field}: Input should be 'none', 'low', 'medium' or 'high'"
     assert rejected(environment, lambda document: document["psychology"]["drives"].update({field: value})) == (
@@ -361,13 +363,17 @@ def test_taste_levels_outside_the_four_are_rejected_with_the_field_named(environ
 
 
 @pytest.mark.parametrize("level", ["none", "low", "medium", "high"])
-@pytest.mark.parametrize("field", ["repeat_fatigue", "familiar_attachment"])
+@pytest.mark.parametrize("field", ["repeat_fatigue", "familiar_attachment", "impulse_sensitivity"])
 def test_each_taste_level_loads_and_is_kept_as_written(environment, field, level):
     """四档的每一档都能加载，人设表里保留原档位名，Role 里映射为对应中文定性句。"""
     path = edit_persona(environment, lambda document: document["psychology"]["drives"].update({field: level}))
     loaded = parse_persona_file(path)[0]
     assert getattr(loaded.psychology.drives, field) == level
-    assert compile_persona_role(loaded)["psychology"]["palate_style"][field]
+    role = compile_persona_role(loaded)
+    if field == "impulse_sensitivity":
+        assert role["psychology"]["impulse_style"]
+    else:
+        assert role["psychology"]["palate_style"][field]
 
 
 @pytest.mark.parametrize("dotted", [

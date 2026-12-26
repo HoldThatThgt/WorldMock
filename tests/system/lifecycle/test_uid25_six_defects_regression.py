@@ -49,7 +49,7 @@ _UID25_WORLD_CONTEXT = (
 
 #: PROPOSAL.md 5.2 节完整 uid_25 v6 persona_25.toml 原文。
 _UID25_PERSONA_TOML = """\
-schema_version = 6
+schema_version = 7
 agent_id = 25
 name = "林奕聪"
 
@@ -66,6 +66,7 @@ constitution = "春季花粉季易过敏性鼻塞，用药前先查适应症；�
 social_need_growth_per_hour = 0.04
 repeat_fatigue = "low"
 familiar_attachment = "medium"
+impulse_sensitivity = "medium"
 
 [psychology.traits]
 openness = "高：热衷追踪NLP幻觉检测前沿、时政财经深度分析与摄影定焦器材"
@@ -386,7 +387,7 @@ def _build_uid25_env(
     manifest = {
         "environment_id": "uid25-regression",
         "environment_version": "1",
-        "format_version": 9,
+        "format_version": 10,
         "rules_version": RULES_VERSION,
         "files": [],
         "catalog_content_sha256": "",

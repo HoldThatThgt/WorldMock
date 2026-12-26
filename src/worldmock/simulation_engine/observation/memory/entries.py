@@ -39,9 +39,11 @@ from worldmock.simulation_engine.observation.targets.object_labels import START_
 from worldmock.simulation_engine.observation.wording.settled_text import (
     activity_endings,
     app_progress,
+    craving_expired_message,
     kit_phrase,
     meal_palates,
     pause_intervals,
+    receipt_craving,
     receipt_fields,
     receipt_palate,
     receipt_phrase,
@@ -75,8 +77,8 @@ CLOSING_CLOCK = "24:00"
 #: 四种自述前缀。
 PROGRESS_PREFIX, VIEW_PREFIX, MEMORY_PREFIX, BODY_PREFIX = "进展·", "看法·", "记住：", "正文："
 #: 核验行的种类闭集。
-LINE_KINDS = ("ending", "purchase", "delivery", "pickup", "receipt", "errand_done", "search", "assistant",
-              "pause", "start", "rejection", "errand_change", "revise", "fallback", "crossing")
+LINE_KINDS = ("ending", "purchase", "delivery", "pickup", "receipt", "craving_expired", "errand_done", "search",
+              "assistant", "pause", "start", "rejection", "errand_change", "revise", "fallback", "crossing")
 #: 自述项的种类闭集与渲染次序档位（routine 只进全文）。
 SELF_RANKS = {"summary": 0, "progress": 0, "view": 1, "memory": 2, "routine": 2, "continue": 2, "body": 3}
 #: 缓存读的本人事件类型。
@@ -509,8 +511,10 @@ def _world_drafts(scope: _Scope) -> list[_Draft]:
             continue
         if kind == "delivery_arrival":
             drafts.extend(_arrival_drafts(event))
-        elif kind == "goods_received" and "quality" in event.data:
+        elif kind == "goods_received" and ("quality" in event.data or event.data.get("craving") is not None):
             drafts.append(_Draft("receipt", (event.event_seq, 0, 0, ""), (event.event_id,), (), event))
+        elif kind == "craving_expired":
+            drafts.append(_Draft("craving_expired", (event.event_seq, 0, 0, ""), (event.event_id,), (), event))
         elif kind == COMPLETED_KIND:
             drafts.append(_Draft("errand_done", (event.event_seq, 0, 0, ""), (event.event_id,), (), event))
     return drafts
@@ -725,7 +729,7 @@ def _line_category(scope: _Scope, facts: _Facts, draft: _Draft) -> MemoryCategor
         return facts.categories[draft.activities[0]]
     if draft.kind in {"purchase", "delivery", "pickup"}:
         return goods_category(scope.book, [order["goods_id"] for order in draft.data[1]])
-    if draft.kind == "receipt":
+    if draft.kind in {"receipt", "craving_expired"}:
         return goods_category(scope.book, [draft.data.data["goods_id"]])
     if draft.kind in {"errand_done", "errand_change"}:
         return goods_category(scope.book, [draft.data.data["errand"]["product_id"]])
@@ -839,11 +843,23 @@ def _arrival_line(scope: _Scope, facts: _Facts, draft: _Draft) -> tuple[str, str
 
 
 def _receipt_line(scope: _Scope, facts: _Facts, draft: _Draft) -> tuple[str, str, str, tuple[str, ...]]:
-    """@brief 一条收货事件对应一份商品，商铺、商品、品质与胃口半句沿用进度层的公开事实。"""
+    """@brief 一条收货事件对应一份商品，商铺、商品、品质、胃口或圆梦执念半句沿用进度层的公开事实。"""
     del facts
     event = draft.data
-    fields = {**receipt_fields(scope.book.catalog, event.data), **receipt_palate(event.data)}
+    craving = receipt_craving(event.data)
+    if "quality" in event.data:
+        fields = {**receipt_fields(scope.book.catalog, event.data), **receipt_palate(event.data), **craving}
+    else:
+        fields = {"product": scope.book.catalog.goods[event.data["goods_id"]].name, **craving}
     return _same(_prefix(scope, event.occurred_at) + receipt_phrase(fields))
+
+
+def _craving_expired_line(scope: _Scope, facts: _Facts, draft: _Draft) -> tuple[str, str, str, tuple[str, ...]]:
+    """@brief 错过限时商品售卖截止窗口的核验行。"""
+    del facts
+    event = draft.data
+    product = scope.book.catalog.goods[event.data["goods_id"]].name
+    return _same(_prefix(scope, event.occurred_at) + craving_expired_message(product))
 
 
 def _search_line(scope: _Scope, facts: _Facts, draft: _Draft) -> tuple[str, str, str, tuple[str, ...]]:
@@ -952,9 +968,9 @@ def _crossing_line(scope: _Scope, facts: _Facts, draft: _Draft) -> tuple[str, st
 
 #: 各种核验行的写法，按 LINE_KINDS 的次序逐一对应。
 _WRITERS: dict[str, Callable[[_Scope, _Facts, _Draft], tuple[str, str, str, tuple[str, ...]]]] = dict(zip(LINE_KINDS, (
-    _ending_line, _purchase_line, _arrival_line, _arrival_line, _receipt_line, _errand_done_line, _search_line,
-    _assistant_line, _pause_line, _start_line, _rejection_line, _errand_change_line, _revise_line, _fallback_line,
-    _crossing_line),
+    _ending_line, _purchase_line, _arrival_line, _arrival_line, _receipt_line, _craving_expired_line,
+    _errand_done_line, _search_line, _assistant_line, _pause_line, _start_line, _rejection_line, _errand_change_line,
+    _revise_line, _fallback_line, _crossing_line),
     strict=True))
 
 

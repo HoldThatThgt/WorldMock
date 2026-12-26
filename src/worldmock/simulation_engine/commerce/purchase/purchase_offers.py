@@ -68,6 +68,7 @@ def quote_goods(inputs, state: WorldState, agent_id: int, goods_id: str, prefer:
     if goods is None:
         _LOGGER.error("Requested goods %s does not exist in catalog", goods_id)
         raise BusinessRuleError("SUPPLY_NOT_FOUND")
+    _require_sale_window(goods, state.current_time, inputs.config.timezone)
     if goods.app_ids:
         return _app_offer(
             inputs, state, agent_id, goods, order_app(state, f"{goods_id}:courier", goods.app_ids, prefer))
@@ -96,6 +97,27 @@ def quote_goods(inputs, state: WorldState, agent_id: int, goods_id: str, prefer:
                 inputs.catalog.shortest_m(key, here), key))
     app = order_app(state, store, inputs.catalog.apps_by_store[store], prefer)
     return delivery_offer(inputs, state, goods, (store, app), here)
+
+
+def _require_sale_window(goods, now: int, timezone_name: str) -> None:
+    """@brief 校验商品售卖时效窗口：未到开售时刻或已过截止时刻时以售卖窗口前提拒绝。"""
+    if goods.sale_window is None:
+        return
+    starts = goods.sale_window.starts_epoch(timezone_name)
+    if starts is not None and now < starts:
+        moment = datetime.fromtimestamp(starts, ZoneInfo(timezone_name))
+        _LOGGER.error("Goods %s is not on sale yet until %s", goods.goods_id, goods.sale_window.starts)
+        raise PreconditionError(
+            "ACTIVITY_PRECONDITION_UNMET", ["sale_window"],
+            public_reason=f"This item goes on sale at {moment.month}月{moment.day}日 {moment:%H:%M}.",
+        )
+    ends = goods.sale_window.ends_epoch(timezone_name)
+    if ends is not None and now >= ends:
+        _LOGGER.error("Goods %s sale window ended at %s", goods.goods_id, goods.sale_window.ends)
+        raise PreconditionError(
+            "ACTIVITY_PRECONDITION_UNMET", ["sale_window"],
+            public_reason="This item is no longer on sale.",
+        )
 
 
 def _app_offer(inputs, state: WorldState, agent_id: int, goods, app: str) -> Offer:

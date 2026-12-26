@@ -38,7 +38,7 @@ flowchart LR
 | JSONL 结构 | 每行恰是一个完整 JSON 对象；禁止空行、纯空白行、跨行 JSON 或 `NaN`、`Infinity` |
 | 主键与引用数组 | 行与行按主键升序无重复；`app_ids`、`city_ids`、`location_kinds`、`store_kinds`、`travel_method_ids`、`reset_on_goods`、`gain_on_goods` 等数组按 ASCII 字符串升序无重复 |
 | 省略优于 `null` | 除了 `Location.branch_label`、`Content.series`、`SummarySource.url`、`SummarySource.notice` 四个明确允许 `null` 的字段外，不声明某项可选功能就直接省略该键（或按字段要求填布尔值或空数组）；写 `null` 会触发 `ENVIRONMENT_KIND_INVALID` |
-| 规则与格式版本 | `manifest.json` 的 `format_version` 写 `9`，`rules_version` 写 `13` |
+| 规则与格式版本 | `manifest.json` 的 `format_version` 写 `10`，`rules_version` 写 `14` |
 
 字段完整定义与加载校验顺序见[资源引擎](../design/03-resource-engine.md)。
 
@@ -222,6 +222,8 @@ app 行只管身份、名称、角色、可选 `memory_category` 和两项功能
 | `store_kinds` / `app_ids` | 二选一 | 恰有一侧非空且升序去重；另一侧省略或为空数组 | `store_kinds` 绑定到具体店铺地点类型；`app_ids` 绑定为线上商品（快递或即时电子履约） |
 | `instant` | 否 | 严格布尔（缺省 `false`，禁止写 `null`；仅允许 `app_ids` 非空且 `store_kinds` 为空的商品声明） | 为 `true` 时走即时电子履约（`0` 运费、付款完成当秒直接收货并触发回调，不走驿站），适用于车票、机票、房晚与电子券 |
 | `summary` | 否 | 1 至 200 字非空白字符串（省略表示无补充说明，禁止写 `null`） | 可选商品客观规格、场次、场馆或补充说明；参与 `search_world` / `lookup_targets` 关键词匹配并透传至搜索与助手商品卡片 |
+| `sale_window` | 否（仅限非饮食非食材包 `goods`） | 对象 `{"starts"?: "YYYY-MM-DDTHH:MM", "ends"?: "YYYY-MM-DDTHH:MM"}`（至少填一端，`starts < ends`，禁止写 `null`） | 限时开票与停售窗口；开售前可见不可买，截止前 `7` 天内放大心念紧迫感，截止后停售并结算未购遗憾 |
+| `cue_keywords` | 否（仅限非饮食非食材包 `goods`） | 1 至 12 项非空白字符串数组（每项长度 `>= 2`、忽略大小写去重，禁止写 `null`） | 完播应用或地点内容时，标题或摘要不区分大小写命中任一关键词即为该商品累积执念存量 |
 
 所有直接绑定 `app_ids` 的线上商品会按 app 自动汇总到人物工具层 `callable_index.online_goods` 货架索引，便于经 `search_world` 检索并通过 `purchase` 配合 `prefer` 下单。
 
@@ -304,7 +306,7 @@ flowchart LR
     Guard --> BrowseOut["interact(browse)：selected_ids 含 1 至 5 条（首条即刻播放，其余 0 至 4 条写 approved_queue，零模型调用顺播至队列耗尽）"]
 ```
 
-因此，目录保持 `format_version = 9` 零改动，不必为海量内容库人工补标复杂规则，但 **`pushable` 仍应按语义如实标注**：
+因此，按需过滤链路无需为内容库人工补标复杂规则，但 **`pushable` 仍应按语义如实标注**：
 
 - 刷视频、看新闻、听播客、看图文动态这类平台会主动推送的消费型内容，写 `pushable: true`，让它进入整点 `app_push` 的粗召回候选池。
 - **考勤打卡、删动态、查日历、查车票、打电话、私人聊天这类用户主动操作或功能性交互，写 `pushable: false`**——这样它们不会占用 `app_push` 粗召回名额；人物带着 `detail` 意图主动打开 app 时，`interact` 粗召回不限制 `pushable`，照常通过词面提升精准召回并返回单条（`autoplay_enabled = false`），做完即停、绝不乱连播。即便历史语料里把主动操作误标成了 `pushable: true`，`content_filter` 也会在 `app_push` 通道中将其识别并 Reroll 拦截。
@@ -475,8 +477,8 @@ flowchart LR
     {"path": "merchant-catalog.jsonl", "sha256": "da2bd690cfa439798b6afd7ead121c35645c581fd59e18e05cde7a7c067a91ec", "size_bytes": 851},
     {"path": "travel-method.jsonl", "sha256": "ef3ed0fd547b63c2a668f04a513dd8c4c734266384aca3063413e05e49ce397c", "size_bytes": 415}
   ],
-  "format_version": 9,
-  "rules_version": 13
+  "format_version": 10,
+  "rules_version": 14
 }
 ```
 
@@ -498,7 +500,7 @@ worldmock validate --environment D:/datasets/my-world
 
 | 报错或警告码 | 说明哪里出了问题 | 怎么改 |
 | --- | --- | --- |
-| `RULES_VERSION_MISMATCH` | 清单的 `rules_version` 不是 `13` | 把 `manifest.json` 的 `rules_version` 改成 `13`（`format_version` 写 `9`），按当前格式修正目录并刷新清单 |
+| `RULES_VERSION_MISMATCH` | 清单的 `rules_version` 不是 `14` | 把 `manifest.json` 的 `rules_version` 改成 `14`（`format_version` 写 `10`），按当前格式修正目录并刷新清单 |
 | `ENVIRONMENT_STALE_FILE` | 环境根目录（如残留旧式 `persona.toml`）、`personas/` 子目录或 `catalog/` 里出现了约定以外的文件、目录或链接 | 删除详情路径里指出的多余文件、`persona.toml` 或非 `.toml` 杂项 |
 | `ENVIRONMENT_FILE_UNLISTED` | `manifest.json` 漏记了必需文件，或目录里多放了可选文件却没进清单 | 运行 `refresh_manifest_identity` 重新写入清单文件表 |
 | `ENVIRONMENT_IDENTITY_MISMATCH` | 实际文件字节大小或 SHA-256 与清单不一致，或存在符号链接 | 确认没有链接后重新运行 `refresh_manifest_identity` |

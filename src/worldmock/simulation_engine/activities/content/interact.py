@@ -32,6 +32,7 @@ from worldmock.simulation_engine.activities.lifecycle.activities import (
     start_activity,
 )
 from worldmock.simulation_engine.activities.lifecycle.activity_control import activity_name
+from worldmock.simulation_engine.body.craving import pulse_content_cues
 from worldmock.simulation_engine.body.palate import Portion, settle_portion
 from worldmock.simulation_engine.observation.wording.content_prerequisite import (
     content_units,
@@ -261,10 +262,13 @@ class InteractivityRuntime:
         activity: ActivityState,
         evidence: dict | None,
     ) -> tuple[WorldState, dict | None, list[dict]]:
-        """@brief 刚做完的地点内容写了 completion_effects 时，在这一秒共同身体结算之后结算一次完成效果与口味。"""
+        """@brief 刚做完的内容先触发内容线索蓄能，地点内容写了 completion_effects 时再结算完成效果与口味。"""
         if evidence is None or not evidence["completed"]:
             return state, evidence, []
-        effects = self.context.catalog.contents[evidence["content_id"]].completion_effects
+        content_item = self.context.catalog.contents[evidence["content_id"]]
+        pulsed = pulse_content_cues(state, self.context.inputs, activity.agent_id, content_item)
+        state = _put_agent(state, pulsed)
+        effects = content_item.completion_effects
         if effects is None:
             return state, evidence, []
         agent = state.agents[activity.agent_id]

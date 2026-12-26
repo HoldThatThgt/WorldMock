@@ -138,12 +138,13 @@ def test_republished_fixture_copy_with_a_distinct_unit_name_stays_valid(publishe
 
 
 @pytest.mark.parametrize("original,replacement,reason", [
-    (b"schema_version = 6\n", b"schema_version = 5\n", "schema_version: Input should be 6"),
+    (b"schema_version = 7\n", b"schema_version = 6\n", "schema_version: Input should be 7"),
     (b'coping = "\xe6\x8b\xbc\xe9\xab\x98\xe8\xbe\xbe\xe6\xa8\xa1\xe5\x9e\x8b"\n', b"",
      "psychology.adaptations.coping is required"),
     (b"social_need_growth_per_hour = 0.06\n", b"", "psychology.drives.social_need_growth_per_hour is required"),
     (b"age = 32\n", b"", "physiology.age is required"),
     (b'repeat_fatigue = "none"\n', b"", "psychology.drives.repeat_fatigue is required"),
+    (b'impulse_sensitivity = "none"\n', b"", "psychology.drives.impulse_sensitivity is required"),
     (b'familiar_attachment = "none"\n', b'familiar_attachment = "often"\n',
      "psychology.drives.familiar_attachment: Input should be 'none', 'low', 'medium' or 'high'"),
     (b'lunch_window = ["12:00", "13:00"]\n', b'lunch_window = ["13:00", "12:00"]\n',

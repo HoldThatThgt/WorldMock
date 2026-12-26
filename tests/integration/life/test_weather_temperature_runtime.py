@@ -229,7 +229,7 @@ def test_midnight_weather_events_and_weather_jsonl_export_roundtrip(engine_facto
 
     export_dir = tmp_path / "export-out"
     manifest = export_run(engine.context.store, point.last_event_seq, export_dir)
-    assert manifest["schema_version"] == EXPORT_SCHEMA_VERSION == 13
+    assert manifest["schema_version"] == EXPORT_SCHEMA_VERSION == 14
     assert "weather" in manifest["artifacts"]
     validate_export(export_dir)
 

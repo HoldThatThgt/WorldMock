@@ -1,14 +1,14 @@
 <a name="personas-编写-persona-toml"></a>
 # 编写 `personas/*.toml`
 
-写好一份数字人声明，关键不在于把故事写长，而在于**把每一条信息放到正确的运行通道里**。环境根的 `personas/` 目录按文件存放一位或多位人物（`personas/*.toml`，至少一份；不再接受根目录旧式 `persona.toml`），每个文件采用 `PersonaConfig` v6，沿横纵两轴切分清晰职责：
+写好一份数字人声明，关键不在于把故事写长，而在于**把每一条信息放到正确的运行通道里**。环境根的 `personas/` 目录按文件存放一位或多位人物（`personas/*.toml`，至少一份；不再接受根目录旧式 `persona.toml`），每个文件采用 `PersonaConfig` v7，沿横纵两轴切分清晰职责：
 
 - **时间轴（横切）**：把**跨时间不变的三维静态本体**（`[physiology]`、`[psychology]`、`[sociology]`）与**只在模拟起点 `t = start_time` 生效一次的起点快照**（`[initial_state]`）彻底分开。换一个月份、换一笔预算复跑同一个人，只需改 `[initial_state]`，静态本体一行不动。
 - **执行轴（纵切）**：数值与结构化字段只驱动物理、味觉、排班与白名单引擎，绝不裸写进静态提示词；定性文字字段确定性编译为一份不超过 `4000` 汉字的统一静态 `Role`，在 `生活决策`、`零点计划`、`日回顾` 与 `个人助手子会话` 四处逐字节共享。
 
 ```mermaid
 flowchart TD
-    FILE["personas/*.toml（schema_version = 6）"]
+    FILE["personas/*.toml（schema_version = 7）"]
 
     subgraph Profile["跨时间不变的三维静态本体（换月份或初值复跑一行不改）"]
         PHY["[physiology] 生理本体：age · constitution + 质量/睡眠/餐窗超参"]
@@ -32,8 +32,8 @@ flowchart TD
     FILE --> Init
     PHY -->|"mass_kg · chronotype_midsleep · sleep_need_hours · 餐窗"| HYPER
     PHY -->|"age · constitution"| ROLE
-    PSY -->|"drives（社交增长与口味半衰期）"| HYPER
-    PSY -->|"traits · adaptations · preferences · palate_style 两句"| ROLE
+    PSY -->|"drives（社交增长、口味与冲动敏感度）"| HYPER
+    PSY -->|"traits · adaptations · preferences · palate_style · impulse_style"| ROLE
     SOC -->|"occupation · living_arrangement · mobility · social_style · relationships"| ROLE
     SOC -->|"home_location · work_schedule · relationships[].person"| WORLD
     INIT_NUM --> HYPER
@@ -61,7 +61,7 @@ flowchart LR
 下面这份范例遵循**零重复、零虚假物理机制、全称对齐目录、预算宽裕**四项写作原则（经引擎实际编译后的统一静态 `Role` 为 `493` 个汉字，远低于 `4000` 汉字上限）：
 
 ```toml
-schema_version = 6
+schema_version = 7
 agent_id = 1
 name = "林奕聪"
 
@@ -75,11 +75,12 @@ lunch_window = ["12:00", "13:30"]
 dinner_window = ["19:00", "21:00"]
 constitution = "春季花粉季易过敏性鼻塞，用药前先查适应症；日常体力活动水平低，体育爱好以观赛为主、极少亲自上场。"
 
-# 心理本体：drives 管数值与口味档位，其余三张表各写一维定性特质，互不复读
+# 心理本体：drives 管数值、口味与冲动档位，其余三张表各写一维定性特质，互不复读
 [psychology.drives]
 social_need_growth_per_hour = 0.04
 repeat_fatigue = "low"
 familiar_attachment = "medium"
+impulse_sensitivity = "medium"
 
 [psychology.traits]
 openness = "高：热衷追踪自然语言处理前沿、时政财经长文与人像定焦镜头"
@@ -152,7 +153,7 @@ current_goals = "三月下旬推进毕设实验并准备大组会汇报，清明
 
 | 序号 | 字段路径 | 必填 | 类型与合法约束 | 运行去向 | 填写准则 |
 | :---: | --- | :---: | --- | --- | --- |
-| 1 | `schema_version` | 是 | 严格整数 `6` | 加载校验 | 固定写 `6`，不兼容旧版 |
+| 1 | `schema_version` | 是 | 严格整数 `7` | 加载校验 | 固定写 `7`，不兼容旧版 |
 | 2 | `agent_id`、`name` | 是 | 正严格整数、非空白文本 | 全程主键与静态 `Role` | 跨文件全局唯一（`name` 按去首尾空白判重） |
 | 3 | `[physiology].age` | 是 | 严格整数（不限范围） | 统一静态 `Role` | 写实际生理年龄，不参与物理方程 |
 | 4 | `[physiology].mass_kg` | 是 | `0 < 值 ≤ 300` 有限数 | 基础代谢与活动耗能 | 静息每小时耗 `mass_kg` 千卡，直接决定每日饭量 |
@@ -161,7 +162,7 @@ current_goals = "三月下旬推进毕设实验并准备大组会汇报，清明
 | 7 | `[physiology].lunch_window`、`dinner_window` | 是 | 两项 `"HH:MM"` 数组，`start < end`（终点允许 `"24:00"`） | 餐时饥饿加成（不进提示） | 窗口内且能量低于 `1200` 千卡时饥饿加 `0.15` |
 | 8 | `[physiology].constitution` | 否 | 非空白文本（禁钟点正则） | 统一静态 `Role` | 只写过敏、慢性体质与体力运动倾向，禁写钟点 |
 | 9 | `[psychology.drives].social_need_growth_per_hour` | 是 | `0.02 ≤ 值 ≤ 0.10` 有限数 | 清醒社交需要增长（不进提示） | `0.02` 极独处、`0.06` 居中、`0.10` 高社交 |
-| 10 | `[psychology.drives].repeat_fatigue`、`familiar_attachment` | 是 | `none \| low \| medium \| high` | 口味表半衰期与 `Role.palate_style` | 无缺省值；引擎同时转写为两句定性中文进 `Role` |
+| 10 | `[psychology.drives].repeat_fatigue`、`familiar_attachment`、`impulse_sensitivity` | 是 | `none \| low \| medium \| high` | 口味表、执念表与 `Role.palate_style`/`impulse_style` | 均无缺省值；引擎同步转写为定性中文进 `Role` |
 | 11 | `[psychology.traits]` 五因子 | 是 | `openness`、`conscientiousness`、`extraversion`、`agreeableness`、`neuroticism`，均非空白 | 统一静态 `Role` | 建议写成「档位：具体决策倾向」，忌空洞形容词 |
 | 12 | `[psychology.adaptations].values`、`coping` | 是 | 均为非空白文本 | 统一静态 `Role` | `values` 写权衡准则；`coping` 写减压动作（含媒体动词参与无内容告警） |
 | 13 | `[psychology.preferences].food`、`content`、`apps` | 是 | 非空白文本数组，各至多 `32` 项（允许 `[]`） | 统一静态 `Role` 与 `content_filter` 画像 | 写简短名词短语；`apps` 用目录全称且参与无内容告警 |
@@ -309,7 +310,7 @@ WorldMock 采用两过程睡眠模型（`sleep.py`）：清醒时睡眠压力持
 
 | 序号 | 错误码 / 报错特征 | 常见根因 | 直接改法 |
 | :---: | --- | --- | --- |
-| 1 | `PERSONA_INVALID`：`schema_version: Input should be 6` | 仍在沿用旧版 `schema_version = 5` 或缺失版本号 | 顶层写 `schema_version = 6` 并按 v6 四区块重排 |
+| 1 | `PERSONA_INVALID`：`schema_version: Input should be 7` | 仍在沿用旧版 `schema_version = 6` 或缺失版本号 | 顶层写 `schema_version = 7` 并补齐 `impulse_sensitivity` |
 | 2 | `PERSONA_INVALID`：`Extra inputs are not permitted` | 残留旧版平铺字段（如 `wake_window`、`background_story`、`health_habits`、`habits`、`tastes`、`body`、`identity`）或拼错键名 | 删除所有已退役旧键，对照全字段速查表核对拼写 |
 | 3 | `PERSONA_INVALID`：`Tuple should have ...` / `Input should be a valid tuple` | TOML 数组元素个数越界（如 `channels` 为空或超 `3` 项、`preferences.*` 超 `32` 项、`prior_facts` 超 `32` 项）或错写成标量字符串 | 在 TOML 中照常写合法数组并控制在条数上限内 |
 | 4 | `PERSONA_INVALID`：`constitution must not declare clock times or sleep-clock anchors` | `[physiology].constitution` 中写了 `07:30`、`23点`、`起床 8` 等作息钟点 | 删除钟点表述，改用 `chronotype_midsleep` 与 `sleep_need_hours` 调作息 |

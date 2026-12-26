@@ -2,7 +2,7 @@
 
 ## 世界与请求
 
-一个运行承载一名或多名数字人（由 `personas/*.toml` 声明）、一个全局离散时钟和一份唯一已提交世界 `WorldState`（结构版本 `WORLD_SCHEMA_VERSION = 22`）。加载完整环境并验证全部被 `[model_routing]` 引用的模型档案实际服务元数据后才创建运行资产。
+一个运行承载一名或多名数字人（由 `personas/*.toml` 声明）、一个全局离散时钟和一份唯一已提交世界 `WorldState`（结构版本 `WORLD_SCHEMA_VERSION = 23`）。加载完整环境并验证全部被 `[model_routing]` 引用的模型档案实际服务元数据后才创建运行资产。
 公开引擎创建入口 `LifeEngine.create` 与恢复入口 `LifeEngine.open` 逐项核对环境身份 `environment_identity`、配置摘要 `config_sha256`、多人物 `persona_sha256s` 以及运行清单 `RUN_MANIFEST_SCHEMA_VERSION = 11` 中冻结的模型档案与路由表（`ModelIdentity.profiles` 与 `routing`，含 `compact_trigger_tokens`、`content_filter_validation_max_retries`、`prompt_cache_key`、常驻五阶段中的 `content_filter` 及可选 `assistant`、`assistant_apps` 路由）；派生及核对完整 `ModelIdentity`（含恒定纳入 `"content_filter"` 且按个人助手启用状态条件冻结的提示指纹 `prompt_sha256s`、工具指纹 `tool_schema_sha256s`）与代码指纹 `code_sha256` 则在运行装配边界（`setup.py` 与 `runner.py`）执行，确保 `simulation_engine` 不反向导入 `agents`。
 结构合法但与实际输入不同的模型、端点、容量、预算、人物集合或提示工具身份同样拒绝；拒绝发生在创建任何运行文件之前。
 运行开始时的初始 `session_open` 唤醒仅提供正常决策：那一刻没有一段睡眠结束，不触发唤醒类别回调；`run_start` 回调只执行一次。
@@ -553,7 +553,7 @@ flowchart TD
     Save --> Wait{"搜索到期前是否被提前取消?"}
     Wait -->|"是（conclude_activity）"| Cancel["置为 cancelled 并立刻清空 suspended_loop，零子模型调用"]
     Wait -->|"否，到达 planned_end_at"| Eval["due_searches 绑定实时 SearchCatalogView 并运行 LLM Search Session"]
-    Eval --> Fact["complete_searches 执行 Fact Guard 投影、写胃口结论与 app_use 归属，置 concluded_at 释放副槽位"]
+    Eval --> Fact["complete_searches 执行 Fact Guard 投影、写执念浏览脉冲与胃口/执念标签、写 app_use 归属，置 concluded_at 释放副槽位"]
     Fact --> Resume["注入结构化结果与事件差量，唤醒原挂起上下文"]
 ```
 
@@ -768,7 +768,9 @@ stateDiagram-v2
 购买明细的每一行带 `channel`：下单 app 的完整名称，或「到店」；取自记录上的下单 app，不取人物写的 `prefer`；这次请求的受理与终结结果都带。已结算的购买句不写渠道。
 到店和外卖的购买明细另带实际卖出商铺的名称和评分。搜索和购买受理时尚未产生这份商品的品质。
 
-真实付款生成信封资金变化；真实收货应用[交换效果](02-exchange-engine.md)、回调状态重置（`reset_to_cap`）与收货累加（`gain_on_receipt`）和个人事务累计。一份收货依次结算：这一份原有的效果；品质（只到店与外卖）；口味（只食品、零食与饮料：胃口结论、放松需要的一笔、写口味表，到店与外卖写商品行与实际卖出商铺行，快递取件与即时电子履约只写商品行，规则见[交换引擎](02-exchange-engine.md)「吃腻与吃顺口」）；收货事件；回调状态重置与收货累加，重置的是食材包状态时同一刻记下人物的 `kit_resets`（见「出行、内容与搜索」）。
+真实付款生成信封资金变化；真实收货应用[交换效果](02-exchange-engine.md)、回调状态重置（`reset_to_cap`）与收货累加（`gain_on_receipt`）和个人事务累计。一份收货依次结算：这一份原有的效果（结算前记录收货前放松需要）；品质（只到店与外卖）；口味或执念（食品、零食与饮料结算口味：胃口结论、放松需要的一笔、写口味表，到店与外卖写商品行与实际卖出商铺行，快递取件与即时电子履约只写商品行，规则见[交换引擎](02-exchange-engine.md)「吃腻与吃顺口」；`category == "goods"` 且非食材包商品结算执念：用收货前放松需要与已付等效余额求圆梦结论、施加 `craving:fulfilled` 额外缓解并清零该商品执念存量，食材包商品 `craving` 恒为 `null`，规则见[交换引擎](02-exchange-engine.md)「心里惦记与心痒难耐」）；收货事件；回调状态重置与收货累加，重置的是食材包状态时同一刻记下人物的 `kit_resets`（见「出行、内容与搜索」）。
+声明了 `sale_window` 的商品在报价准入（`purchase_offers.quote_goods`）时按运行时区核验：早于 `starts` 或到达及晚于 `ends` 均以 `ACTIVITY_PRECONDITION_UNMET`（`unmet = ["sale_window"]`）拒绝；搜索目录投影（`search_catalog`）仍保留该商品可见并分别标注「`M月D日 HH:MM 开售`」或「`已截止售卖`」。
+执念表只在四类权威提交时刻写入（实现归属 `simulation_engine/body/craving.py`，只读投影绝不回写状态）：`complete_searches` 与 `complete_assistants` 在投影 `answer_goods_rows` 前为返回的去重非饮食非食材包商品叠加浏览脉冲 `CRAVING_SEARCH_PULSE`；`InteractivityRuntime.settle_completion` 在应用或地点内容完整播完时为标题或摘要不区分大小写命中 `cue_keywords` 的商品叠加 `CRAVING_CONTENT_PULSE`（`_push_preview_state` 丢弃式预览不写入）；`settle_receipt` 结算圆梦缓解并清零存量；共享时钟步长（`TimeAdvanceCoordinator._next_epoch` 纳入满足 `w(ends) >= 1.0` 的未购商品 `ends` 边界，并在 `advance` 结算）跨过 `sale_window.ends` 且该人物从未购买该商品、截止存量不低于 `1.0` 时清零存量、结算 `+0.15` 放松需要（`cause = "craving:missed"`）并写 `craving_expired` 环境事件（睡中不唤醒）。
 到店拿到或外卖送到时，每条商品履约记录在这次收货事件上登记一项品质，抽样依据是这份商品的实际卖出商铺评分。
 同款多份分别结算，后一份按前一份写进口味表之后的存量判断；重复处理已收货的记录直接返回原状态，不再写口味表，也不再结算放松需要的那一笔。快递到站、本人取件、即时电子履约与取消购买均不抽品质（即时电子履约既无 `store_id` 也无 `quality`，其收货起因指向该订单的 `purchase_payment` 事件）。
 在地点做完写了完成效果的事只结算完成效果（写了 `food` 的另结算一份口味，见「出行、内容与搜索」），不是收货，不重置回调状态，不累计个人事务。
@@ -868,7 +870,7 @@ B_D 只有时钟到达 D 日零点之后才确定，在那之前读取是完整�
 `AgentSandbox` 为每位就绪人物持有深拷贝沙盒世界（候选世界）：活动与已处理动作两个集合各换一个新容器，与当前世界共享没有变的条目，其余部分完整复制，并通过 `lookup_targets`、`compact_snapshot` 与 `finish_wakeup` 同步接口维护 `_loaded_target_keys` 与 `_delivered_layers`（仅在初始化、`lookup_targets`、非终结 `dispatch_world_tool` 与 Compaction 时更新，终结边界工具不覆盖）。沙盒派发开始调用时构造 `ToolInvocation(..., sandbox_preview=True)`：对非钉住推送的内容 app 打开仅完整执行请求校验、名称解析与 `app_prerequisite_refusal` 准入校验并以首个合格代表集生成丢弃式沙盒预览活动使边界退出 `AgentLoop`，绝不调用过滤模型也不向主模型回传该预览内容。
 候选世界改动条目一律换成新条目、从不原地修改（见[状态与序列化](09-io-formats.md)「世界、人物与活动」），所以沙盒尝试
 被丢弃、冲突回滚或正常提交，已提交世界都保持原样，推进与提交前后的比较（阈值回调、导航前台、购买前台区间、停留进出）总能看到真实的
-提交前世界。`ObservationBuilder.layer_changes(before, after)` 将内部观察键 `("environment_layer", "memory_layer", "todo_layer", "progress_layer", "tool_layer")` 映射为公开层键 `("环境层", "记忆层", "待办层", "进度层", "工具层")` 计算精细子键级差量（全等层完全省略）：`环境层` 逐键比对 `observed_at`、`body`（仅含发生分级变化的体感子键）、`palate`（变了整份输出）、`balance`、`location`、`weather`、`temperature_c`、`duty`、`tomorrow`；`记忆层` 比对 `可查`、`既往事实`、`近三天`（三者日内恒定不产生冗余差量）与 `今天`（严格前缀追加输出 `今天_append`，同日搜索或个人助手恢复尾部覆写输出 `今天_tail`）；`待办层` 逐键比对 `paused_activities`、`errands`、`orders`、`day_plan`；`进度层` 逐键比对 `session_started_at`、`events`（严格前缀追加输出 `events_append`）与 `rejected_today`（严格前缀追加输出 `rejected_today_append`）；`工具层` 比对 `gate`、`callable_index` 并按 `(kind, name)` 对比 `targets` 生成 `group_deltas`（对 `added`/`updated` 显式调用 `tool_groups.compact` 压缩并省去空列表键）。
+提交前世界。`ObservationBuilder.layer_changes(before, after)` 将内部观察键 `("environment_layer", "memory_layer", "todo_layer", "progress_layer", "tool_layer")` 映射为公开层键 `("环境层", "记忆层", "待办层", "进度层", "工具层")` 计算精细子键级差量（全等层完全省略）：`环境层` 逐键比对 `observed_at`、`body`（仅含发生分级变化的体感子键）、`palate`（变了整份输出）、`craving`（变了整份输出）、`balance`、`location`、`weather`、`temperature_c`、`duty`、`tomorrow`；`记忆层` 比对 `可查`、`既往事实`、`近三天`（三者日内恒定不产生冗余差量）与 `今天`（严格前缀追加输出 `今天_append`，同日搜索或个人助手恢复尾部覆写输出 `今天_tail`）；`待办层` 逐键比对 `paused_activities`、`errands`、`orders`、`day_plan`；`进度层` 逐键比对 `session_started_at`、`events`（严格前缀追加输出 `events_append`）与 `rejected_today`（严格前缀追加输出 `rejected_today_append`）；`工具层` 比对 `gate`、`callable_index` 并按 `(kind, name)` 对比 `targets` 生成 `group_deltas`（对 `added`/`updated` 显式调用 `tool_groups.compact` 压缩并省去空列表键）。
 
 各人物在 `AgentLoop` 内部仅把草稿缓存在私有沙盒 `AgentSandbox` 内，待并发协程全部退出后交由 `BarrierMerger` 处理：
 - `BarrierMerger._build_wakeup`：从只读存储预装配 `AgentWakeupInput`（含 `run_id`、`local_date`、`day_session`、`boundary_delta_payload`、`resume_result_payload` 与 `settled_day_events`），若检测到 `agent.day_session` 存在且 `local_date != 当前本地日期`，一律按过期会话丢弃置为 `None`。当 `"rejection_feedback" in obs.get("wake_reasons", ())` 时，`_regular_boundary_delta(context, agent_id, day_session, obs)` 从当前秒的已提交 `action_result(status="rejected")` 读取最新拒绝结果，构造 `{"ok": False, "result": public_result(...), "boundary": ..., "changes": ...}` 经配对 `role: "tool"` 交付主模型（成组开始拒绝时 `LifeAgent._boundary_tool_messages` 向组内全部挂起调用传递 `ok: False`）。

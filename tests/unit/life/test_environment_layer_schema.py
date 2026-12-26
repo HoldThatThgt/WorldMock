@@ -1,5 +1,5 @@
-"""环境层 Schema 里上班安排的说明 note、明天 tomorrow（docs/design/06-agent.md#agent-环境层-duty ）与胃口 palate：
-都是封闭对象里的必填键。"""
+"""环境层 Schema 里上班安排的说明 note、明天 tomorrow（docs/design/06-agent.md#agent-环境层-duty ）、胃口 palate
+与渴望 craving：都是封闭对象里的必填键。"""
 
 from __future__ import annotations
 
@@ -11,10 +11,11 @@ from worldmock.agents.prompt.prompt_schemas import BODY_LEVELS, validate_layer
 
 
 def _layer() -> dict:
-    """一份合格的环境层：胃口两张清单都空，工作日带 null 说明，明天是星期二上班。"""
+    """一份合格的环境层：胃口与渴望两张清单都空，工作日带 null 说明，明天是星期二上班。"""
     return {"layer": "环境层", "observed_at": "2026-01-05T08:00:00+08:00",
             "body": {key: levels[0] for key, levels in BODY_LEVELS.items()},
             "palate": {"fatigued": [], "familiar": []},
+            "craving": {"on_mind": [], "itching": []},
             "balance": "100 元",
             "location": {"session_kind": "stay", "name": "家"}, "weather": "晴", "temperature_c": 12,
             "duty": {"day": "工作日", "hours": "09:00–18:00", "place": "公司", "breaks": ["12:00–13:00"],
@@ -108,6 +109,52 @@ def _blank_name(layer):
 def _three_names_each(layer):
     """两张清单各列三个名称，不同的行同名时照列。"""
     layer["palate"] = {"fatigued": ["饭团", "饭团", "四季便利"], "familiar": ["柠檬茶", "吃饭", "程家小吃城"]}
+
+
+def _without_craving(layer):
+    """环境层缺 craving。"""
+    del layer["craving"]
+
+
+def _extra_craving_key(layer):
+    """craving 多一个键。"""
+    layer["craving"]["wishlist"] = []
+
+
+def _four_craving_names(layer):
+    """on_mind 列了四个名称，超过上限三个。"""
+    layer["craving"]["on_mind"] = ["吉他", "耳机", "门票", "相机"]
+
+
+def _craving_name_not_text(layer):
+    """itching 的一项不是文字。"""
+    layer["craving"]["itching"] = [3]
+
+
+def _blank_craving_name(layer):
+    """on_mind 的一项是空串。"""
+    layer["craving"]["on_mind"] = [""]
+
+
+def _three_craving_names_each(layer):
+    """渴望两张清单各列三个名称。"""
+    layer["craving"] = {"on_mind": ["吉他", "耳机", "相机"], "itching": ["门票", "周边", "盲盒"]}
+
+
+@pytest.mark.parametrize("change,accepted", [
+    (_without_craving, False), (_extra_craving_key, False), (_four_craving_names, False),
+    (_craving_name_not_text, False), (_blank_craving_name, False), (_three_craving_names_each, True),
+], ids=["without-craving", "extra-craving-key", "four-names", "name-not-text", "blank-name", "three-names-each"])
+def test_craving_is_required_closed_and_capped_at_three_names(change, accepted):
+    """craving 是环境层封闭 Schema 里的必填键，只有 on_mind、itching 两张名称清单且各至多三项。"""
+    layer = copy.deepcopy(_layer())
+    validate_layer(layer)
+    change(layer)
+    if accepted:
+        validate_layer(layer)
+    else:
+        with pytest.raises(ValueError, match="^Prompt layer 环境层 violates its schema"):
+            validate_layer(layer)
 
 
 @pytest.mark.parametrize("change,accepted", [

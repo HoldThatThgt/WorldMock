@@ -37,7 +37,7 @@ def test_card_persona_layer_passes_and_carries_no_views():
     assert PERSONA_LAYER_SCHEMA["properties"]["physiology"]["properties"]["sleep_style"] == {
         "enum": list(SLEEP_STYLE_TEXTS),
     }
-    assert list(persona["psychology"]) == ["traits", "adaptations", "preferences", "palate_style"]
+    assert list(persona["psychology"]) == ["traits", "adaptations", "preferences", "palate_style", "impulse_style"]
     assert list(persona["sociology"]) == ["occupation", "living_arrangement", "mobility", "social_style", "relationships"]
     assert [list(row) for row in persona["sociology"]["relationships"]] == [_RELATIONSHIP_KEYS] * 2
     assert [row["person"] for row in persona["sociology"]["relationships"]] == ["母亲", "老周"]

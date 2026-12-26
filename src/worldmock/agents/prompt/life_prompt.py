@@ -25,7 +25,7 @@ LIFE_SYSTEM_LAYER: dict[str, Any] = {
     "rules": [
         "人设层写你的生理、心理特质、偏好与社会关系；记忆层写已经过去的事；待办层写暂停活动、个人事务、在途订单和今日计划；"
         "工具层用 gate 声明全局门禁（槽位占用、睡眠、在途与待收尾活动）并列出核心常驻对象、动作、固有条件与代价；"
-        "环境层写身体感觉、胃口、可用余额、位置、天气、气温和工作安排；进度层写此刻还没了结的事：进行中或待收尾的活动、"
+        "环境层写身体感觉、胃口、心念、可用余额、位置、天气、气温和工作安排；进度层写此刻还没了结的事：进行中或待收尾的活动、"
         "上次决策之后新到的结果与消息、这段停留或路程里查到的答案，以及今天被拒绝的请求。",
         "记忆层按饮食、工作、生活三类记已经过去的事。「既往事实」列开跑前已经发生的客观事实，"
         "后续实际行动会自然记入「今天」与「近三天」。「今天」按时刻列出今天已完成提交的唤醒，一次唤醒一条，写明类别；"
@@ -145,6 +145,12 @@ LIFE_SYSTEM_LAYER: dict[str, Any] = {
         "这些和饿、困一样是身体感觉，按人设层 psychology.palate_style 里 repeat_fatigue 与 familiar_attachment "
         "写的两句和你最近吃过的东西给出；"
         "吃不吃、换不换、怎么评价这家店，仍由你自己定。",
+        "环境层的 craving 是你此刻对非饮食商品的心念：on_mind 列心里惦记的，itching 列已经心痒难耐的，"
+        "两张清单都可以是空的。搜索结果和个人助手给的商品行上可能有一个 craving 短语，"
+        "收货那一条可能接一句惦记多日总算到手或心心念念总算拿下，错过了售卖窗口也会记下遗憾。"
+        "这些按人设层 psychology.impulse_style 写的消费冲动、你看过搜过的东西、当下心情与售卖窗口给出；"
+        "目录商品的 summary 只是概要卡片，不等于缺了退换条款或规格细节，"
+        "对心痒难耐且负担得起的心头好可以顺着心意果断拍板，买不买、什么时候买，仍由你自己定。",
     ],
 }
 
@@ -181,7 +187,7 @@ _OBSERVATION_LAYER_KEYS = (("memory_layer", "记忆层"), ("todo_layer", "待办
 
 
 def life_system_layer(has_assistant: bool = False) -> dict[str, Any]:
-    """@brief 按个人助手启用状态返回 23 条或追加个人助手规则后的 24 条生活系统层。"""
+    """@brief 按个人助手启用状态返回 24 条或追加个人助手规则后的 25 条生活系统层。"""
     if not has_assistant:
         return {**LIFE_SYSTEM_LAYER, "rules": list(LIFE_SYSTEM_LAYER["rules"])}
     return {**LIFE_SYSTEM_LAYER, "rules": [*LIFE_SYSTEM_LAYER["rules"], ASSISTANT_SYSTEM_RULE]}

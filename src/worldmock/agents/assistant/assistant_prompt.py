@@ -26,7 +26,10 @@ ASSISTANT_SYSTEM_PROMPT: str = (
     "referenced_goods_ids（至多 10 项）与 referenced_place_ids（至多 10 项）。\n"
     "5. 纯复盘或规划问答无需推荐具体商品或地点时，referenced_goods_ids 与 referenced_place_ids 传空列表；"
     "一旦在解答中推荐具体商品或地点，必须将其真实编号填入对应引用列表由环境自动附上权威实时卡片，"
-    "且 reply 正文只写可读名称与自然语言建议，严禁出现任何内部编号或八位以上十六进制标识符。"
+    "且 reply 正文只写可读名称与自然语言建议，严禁出现任何内部编号或八位以上十六进制标识符。\n"
+    "6. 商品的 summary 只是目录概要卡片，不要把卡片未提及退换条款、售后细节或完整参数当成缺失风险去否决推荐；"
+    "结合用户人设 psychology.impulse_style 与当下处境 environment.craving 客观给出建议并附上真实候选卡片，"
+    "由用户自行决定是否入手。"
 )
 
 #: 个人助手子会话六个内部工具的用途说明。

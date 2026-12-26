@@ -26,9 +26,9 @@ from worldmock.simulation_engine.observation.layers.environment_layer import env
 from worldmock.simulation_engine.observation.layers.observe import ObservationBuilder
 from worldmock.state.world.agent import TasteRow, TasteTable
 
-#: 环境层的键序：palate 紧接 body，balance 紧接 palate，tomorrow 仍是最后一个键。
+#: 环境层的键序：palate 紧接 body，craving 紧接 palate，balance 紧接 craving，tomorrow 仍是最后一个键。
 ENVIRONMENT_KEYS = [
-    "layer", "observed_at", "body", "palate", "balance",
+    "layer", "observed_at", "body", "palate", "craving", "balance",
     "location", "weather", "temperature_c", "duty", "tomorrow",
 ]
 #: 四项体感的键。
@@ -180,9 +180,8 @@ def test_a_palate_change_is_delivered_whole(engine_factory):
     assert "环境层" not in ObservationBuilder.layer_changes(after, again)
 
 
-def test_the_assistant_environment_has_no_palate(engine_factory, tmp_path):
-    """口味表里饭团吃腻了、人物的环境层列着它时咨询个人助手：子会话首条消息的 environment 只有即时处境，没有 palate，
-    也不出现饭团。"""
+def test_the_assistant_environment_carries_palate_and_craving(engine_factory, tmp_path):
+    """口味表里饭团吃腻了、人物的环境层列着它时咨询个人助手：子会话首条消息的 environment 同步携带 palate 与 craving。"""
     engine = engine_factory(_assistant_environment(tmp_path / "assistant"))
     stage_taste_table(engine, _rows(engine.context.state.current_time))
     assert observe_only(engine)["environment_layer"]["palate"] == STAGED_PALATE
@@ -192,8 +191,8 @@ def test_the_assistant_environment_has_no_palate(engine_factory, tmp_path):
         advance_next(engine)
     [(task, _)] = engine.due_assistants()
     payload = json.loads(assistant_user_message(task)["content"])
-    assert "palate" not in payload["environment"]
-    assert "饭团" not in json.dumps(payload["environment"], ensure_ascii=False)
+    assert payload["environment"]["palate"] == STAGED_PALATE
+    assert payload["environment"]["craving"] == {"on_mind": [], "itching": []}
 
 
 def test_balance_is_shown_in_environment_layer_and_delivered_on_payment(engine_factory):

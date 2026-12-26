@@ -30,12 +30,21 @@ from worldmock.state.planning.schedule import INTENT_KINDS
 from worldmock.configuration.persona.role import (
     CLOSENESS_TEXTS,
     FAMILIAR_ATTACHMENT_TEXTS,
+    IMPULSE_SENSITIVITY_TEXTS,
     REPEAT_FATIGUE_TEXTS,
     SLEEP_STYLE_TEXTS,
 )
 from worldmock.configuration.persona.work_schedule import DUTY_DAYS, DUTY_STATUSES, WEEKDAY_NAMES
 from worldmock.state.model.memory import MEMORY_CATEGORIES, MEMORY_DIGEST_TEXT_LIMITS
-from worldmock.state.observation.labels import PALATE_LIST_LIMIT, PALATE_ROW_PHRASES, PALATE_TAILS, palate_variants
+from worldmock.state.observation.labels import (
+    CRAVING_LIST_LIMIT,
+    CRAVING_ROW_PHRASES,
+    CRAVING_TAILS,
+    PALATE_LIST_LIMIT,
+    PALATE_ROW_PHRASES,
+    PALATE_TAILS,
+    palate_variants,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -173,7 +182,7 @@ _PHYSIOLOGY = _object({
     "constitution": _NULLABLE_TEXT,
     "sleep_style": {"enum": list(SLEEP_STYLE_TEXTS)},
 })
-#: 统一静态 Role 心理层四子表（大五 OCEAN、价值观与应对、领域偏好与口味两档定性句）。
+#: 统一静态 Role 心理层五子表（大五 OCEAN、价值观与应对、领域偏好、口味两档与消费冲动定性句）。
 _PSYCHOLOGY = _object({
     "traits": _object({
         "openness": _TEXT,
@@ -188,6 +197,7 @@ _PSYCHOLOGY = _object({
         "repeat_fatigue": {"enum": list(REPEAT_FATIGUE_TEXTS.values())},
         "familiar_attachment": {"enum": list(FAMILIAR_ATTACHMENT_TEXTS.values())},
     }),
+    "impulse_style": {"enum": list(IMPULSE_SENSITIVITY_TEXTS.values())},
 })
 #: 统一静态 Role 关系行四键（Granovetter 三档语义枚举直接取自 CLOSENESS_TEXTS）。
 _RELATIONSHIP = _object({
@@ -303,6 +313,8 @@ _DUTY["else"] = {"properties": {"hours": _TEXT, "place": _TEXT, "status": {"enum
 _TOMORROW = _object({"date": _DATE, "weekday": {"enum": list(WEEKDAY_NAMES)}, "day": {"enum": [*DUTY_DAYS, None]}})
 #: 胃口：最近吃腻的与常吃顺口的名称清单，各至多 PALATE_LIST_LIMIT 个，可以为空。
 _PALATE_NAMES = {"type": "array", "maxItems": PALATE_LIST_LIMIT, "items": _TEXT}
+#: 心念：心里惦记与心痒难耐的非饮食商品名称清单，各至多 CRAVING_LIST_LIMIT 个，可以为空。
+_CRAVING_NAMES = {"type": "array", "maxItems": CRAVING_LIST_LIMIT, "items": _TEXT}
 #: 环境层可用余额：money_phrase 渲染的中文可读元字符串（不含内部 balance_fen 或 account_id）。
 _MONEY_BALANCE = {"type": "string", "pattern": r"^(0|[1-9][0-9]*)(\.[0-9]{1,2})? 元$"}
 ENVIRONMENT_LAYER_SCHEMA: dict[str, Any] = {
@@ -311,6 +323,7 @@ ENVIRONMENT_LAYER_SCHEMA: dict[str, Any] = {
         "layer": {"const": "环境层"}, "observed_at": _TIME,
         "body": _object({key: {"enum": list(levels)} for key, levels in BODY_LEVELS.items()}),
         "palate": _object({"fatigued": _PALATE_NAMES, "familiar": _PALATE_NAMES}),
+        "craving": _object({"on_mind": _CRAVING_NAMES, "itching": _CRAVING_NAMES}),
         "balance": _MONEY_BALANCE,
         "location": _object({"session_kind": {"enum": ["stay", "transit"]}, "name": _TEXT,
                              "travel_method": _TEXT}, optional=("travel_method",)),
@@ -339,19 +352,24 @@ _CONTENTS = {"type": "array", "minItems": 1, "maxItems": TITLE_LIST_LIMIT, "item
 #: contents 多于 TITLE_LIST_LIMIT 行时没写出的行数，至少一行时才写。
 _CONTENTS_OMITTED = {"type": "string", "pattern": r"^还有 [1-9][0-9]* 条没列$"}
 #: 搜索回答的一条商品报价行：指向商铺时同时告知评分；可以下单时 reason 为 null，否则是非空原因；
-#: 食品、零食、饮料与食材包的行可以在 product 之后带一个胃口短语 palate（七个写法之一）。
+#: 饮食与食材包行可带 palate，非饮食非食材包行可带 craving，两项互斥。
 _SEARCH_ROW = _reason_unless(_object({
     "product": _TEXT,
     "summary": {"type": "string", "minLength": 1, "maxLength": PUSH_SUMMARY_MAX_CHARS},
     "palate": {"enum": list(palate_variants(PALATE_ROW_PHRASES))},
+    "craving": {"enum": list(CRAVING_ROW_PHRASES.values())},
     "route": {"enum": [*ROUTE_NAMES.values(), None]}, "store": _NULLABLE_TEXT,
     "rating": _STORE_RATING,
     "apps": {"type": "array", "uniqueItems": True, "items": _TEXT}, "price": _TEXT,
     "delivery_fee": _NULLABLE_TEXT, "expected_at": {**_TIME, "type": ["string", "null"]},
-    "now": {"enum": ["可以下单", "不可下单"]}, "reason": _NULLABLE_TEXT}, optional=("rating", "palate", "summary")),
+    "now": {"enum": ["可以下单", "不可下单"]}, "reason": _NULLABLE_TEXT},
+    optional=("rating", "palate", "craving", "summary")),
     {"now": {"const": "可以下单"}})
-_SEARCH_ROW["allOf"] = [{"if": {"properties": {"store": _TEXT}}, "then": {"required": ["rating"]},
-                         "else": {"not": {"required": ["rating"]}}}]
+_SEARCH_ROW["allOf"] = [
+    {"if": {"properties": {"store": _TEXT}}, "then": {"required": ["rating"]},
+     "else": {"not": {"required": ["rating"]}}},
+    {"not": {"required": ["palate", "craving"]}},
+]
 #: 搜索回答的一条同城地点行：含展示名称、类别、营业状态、当日时段、评分、可用单元与出行方式。
 _PLACE_ROW = _object({
     "name": _TEXT, "kind": _TEXT, "open_now": {"type": "boolean"},
@@ -404,6 +422,21 @@ def _record(kind: str, fields: dict[str, Any], optional: tuple[str, ...] = ()) -
     return _object({"occurred_at": _TIME, "type": {"const": kind}, **fields}, optional=optional)
 
 
+#: 带品质的收货记录：可附带互斥的胃口或圆梦执念半句。
+_RECEIPT_QUALITY = _record(
+    "receipt",
+    {
+        "store": _TEXT, "product": _TEXT,
+        "quality": {"enum": list(get_args(GoodsQuality))},
+        "palate": {"enum": list(palate_variants(PALATE_TAILS))},
+        "craving": {"enum": list(CRAVING_TAILS.values())},
+    },
+    optional=("palate", "craving"),
+)
+_RECEIPT_QUALITY["not"] = {"required": ["palate", "craving"]}
+#: 无品质的圆梦收货记录（即时电子票与驿站快递）。
+_RECEIPT_CRAVING = _record("receipt", {"product": _TEXT, "craving": {"enum": list(CRAVING_TAILS.values())}})
+
 PROGRESS_LAYER_SCHEMA: dict[str, Any] = {
     "$schema": "https://json-schema.org/draft/2020-12/schema", "title": "进度层",
     **_object({
@@ -417,8 +450,9 @@ PROGRESS_LAYER_SCHEMA: dict[str, Any] = {
             _record("delivery", {"order": _TEXT,
                                  "status": {"enum": ["pending", "arrived", "ready_for_pickup", "delivered"]},
                                  "message": _TEXT}),
-            _record("receipt", {"store": _TEXT, "product": _TEXT, "quality": {"enum": list(get_args(GoodsQuality))},
-                                "palate": {"enum": list(palate_variants(PALATE_TAILS))}}, optional=("palate",)),
+            _RECEIPT_QUALITY,
+            _RECEIPT_CRAVING,
+            _record("craving_expired", {"product": _TEXT, "message": _TEXT}),
             _record("app_push", {"app": _TEXT, "title": _TEXT, "summary": _SUMMARY}),
             _record("callback_reminder", {"app": _TEXT, "text": _TEXT}),
             _record("balance_decreased", {"message": _TEXT}),

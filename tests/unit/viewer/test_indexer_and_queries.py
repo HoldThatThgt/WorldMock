@@ -100,7 +100,7 @@ def _write_export(root: Path, events: list[dict], run_id: str = "idx-run", days:
         "lineage": [],
     }
     export_manifest = {
-        "schema_version": 13,
+        "schema_version": 14,
         "run_id": run_id,
         "source_group_id": f"grp-{run_id}",
         "window": window,

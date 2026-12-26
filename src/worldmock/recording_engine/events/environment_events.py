@@ -1,10 +1,12 @@
 """@brief 当前环境事实的严格正文与可见性验证。"""
 
 import logging
+import math
 import re
 from datetime import date
 
-from worldmock.exchange_engine.definitions.constants import WEATHER_FACTORS
+from worldmock.exchange_engine.definitions.constants import CRAVING_MISSED_RELAXATION, WEATHER_FACTORS
+from worldmock.exchange_engine.ledger.ledger_models import FLOW_DICT_KEYS, SOURCE_DIRECTION
 from worldmock.exchange_engine.weather import check_weather_physics
 from worldmock.recording_engine.events.callback_contract import (
     ConsumeOnStartResult,
@@ -32,6 +34,8 @@ _DIGEST_FIELDS = frozenset({"kind", "tier", "period", "digests", "fallback"})
 _DIGEST_ITEM_FIELDS = frozenset({"text", "source_event_ids", "cited_event_ids"})
 #: 月回顾与年回顾的期写法（ASCII 数字，fullmatch 不接受末尾换行）。
 _PERIOD_PATTERNS = {"month": re.compile(r"[0-9]{4}-(0[1-9]|1[0-2])"), "year": re.compile(r"[0-9]{4}")}
+#: 错过售卖截止窗口事件 data 的键集。
+_CRAVING_EXPIRED_FIELDS = frozenset({"kind", "goods_id", "provided", "applied", "resource_flows"})
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -60,8 +64,43 @@ def validate_environment_event(event) -> None:
             _invalid("Callback reminder fields or source are invalid")
     elif kind in {"location_entered", "location_left"}:
         _location_stay(event)
+    elif kind == "craving_expired":
+        _craving_expired(event)
     elif kind == MEMORY_DIGEST_KIND:
         _memory_digest_generated(event)
+
+
+def _craving_expired(event) -> None:
+    """@brief 校验错过售卖窗口事件：固定五键、人物可见环境源、无资金变化、数额与放松需要分录一致。"""
+    data = event.data
+    if (set(data) != _CRAVING_EXPIRED_FIELDS or event.source_kind != "environment"
+            or event.visibility != "agent" or event.resource_changes
+            or event.agent_id is None or event.caused_by or not _text(data["goods_id"])):
+        _invalid("Craving expired event fields or source are invalid")
+    provided, applied = data["provided"], data["applied"]
+    if (isinstance(provided, bool) or isinstance(applied, bool)
+            or not isinstance(provided, (int, float)) or not isinstance(applied, (int, float))
+            or not math.isfinite(provided) or not math.isfinite(applied)
+            or not math.isclose(provided, CRAVING_MISSED_RELAXATION, rel_tol=0.0, abs_tol=1e-9)
+            or not (0.0 <= applied <= provided)):
+        _invalid("Craving expired event amounts are invalid")
+    flows = data["resource_flows"]
+    if not isinstance(flows, list):
+        _invalid("Craving expired event resource_flows must be a list")
+    if applied == 0.0:
+        if flows:
+            _invalid("Craving expired event with zero applied must have empty resource_flows")
+        return
+    if len(flows) != 1 or not isinstance(flows[0], dict) or set(flows[0]) != FLOW_DICT_KEYS:
+        _invalid("Craving expired event must carry exactly one relaxation resource flow")
+    flow = flows[0]
+    amount = flow["amount"]
+    if (flow["resource"] != "relaxation_need" or flow["owner"] != f"agent:{event.agent_id}"
+            or flow["direction"] != SOURCE_DIRECTION or flow["cause"] != "craving:missed"
+            or isinstance(amount, bool) or not isinstance(amount, (int, float))
+            or not math.isfinite(amount) or amount <= 0.0
+            or not math.isclose(amount, applied, rel_tol=0.0, abs_tol=1e-9)):
+        _invalid("Craving expired event resource flow disagrees with applied relaxation")
 
 
 def _memory_digest_generated(event) -> None:

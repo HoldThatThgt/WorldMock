@@ -10,8 +10,8 @@ import math
 from typing import Any, Literal, get_args
 from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from worldmock.exchange_engine.definitions.types import PalateVerdict
-from worldmock.exchange_engine.ledger.ledger_models import DRAIN_DIRECTION, SOURCE_DIRECTION
+from worldmock.exchange_engine.definitions.types import CravingVerdict, PalateVerdict
+from worldmock.exchange_engine.ledger.ledger_models import DRAIN_DIRECTION, FLOW_DICT_KEYS, SOURCE_DIRECTION
 
 
 
@@ -21,9 +21,6 @@ from worldmock.exchange_engine.ledger.ledger_models import DRAIN_DIRECTION, SOUR
 #: source/drain，amount 为有限正数，cause 引用触发动作/规则；时间戳与主体身份
 #: 由所在足迹事件自身（occurred_at/agent_id）承载，不在流水字典内重复。
 RESOURCE_FLOWS_FIELD = "resource_flows"
-
-
-_FLOW_DICT_KEYS = frozenset({"resource", "owner", "direction", "amount", "cause"})
 
 
 #: 决策节律增量字段（docs/design/04-simulation-engine.md「唤醒、日计划与个人事务」）
@@ -55,8 +52,8 @@ def validate_resource_flows(payload: Any) -> list[dict[str, Any]]:
     if not isinstance(payload, list):
         reject_value("resource_flows must be a list of flow dicts")
     for index, item in enumerate(payload):
-        if not isinstance(item, dict) or set(item) != _FLOW_DICT_KEYS:
-            reject_value(f"resource_flows[{index}] must contain exactly {sorted(_FLOW_DICT_KEYS)}")
+        if not isinstance(item, dict) or set(item) != FLOW_DICT_KEYS:
+            reject_value(f"resource_flows[{index}] must contain exactly {sorted(FLOW_DICT_KEYS)}")
         for field in ("resource", "owner", "cause"):
             if not isinstance(item[field], str) or not item[field]:
                 reject_value(f"resource_flows[{index}].{field} must be a non-empty string")
@@ -87,6 +84,23 @@ def valid_palate(value: Any, store_sold: bool) -> bool:
     return (value["verdict"] in get_args(PalateVerdict) and (store_sold or value["verdict"] != "store_fatigued")
             and value["provided"] > 0 and 0 <= value["applied"] <= value["provided"])
 
+
+
+def valid_craving(value: Any) -> bool:
+    """@brief 商品类收货的执念结论证据：null，或键恰为 verdict、provided、applied 且 verdict 在执念结论闭集内。"""
+    if value is None:
+        return True
+    if not isinstance(value, dict) or set(value) != _PALATE_FIELDS:
+        return False
+    numbers = (value["provided"], value["applied"])
+    if any(isinstance(number, bool) or not isinstance(number, (int, float)) or not math.isfinite(number)
+           for number in numbers):
+        return False
+    return (
+        value["verdict"] in get_args(CravingVerdict)
+        and value["provided"] > 0
+        and 0 <= value["applied"] <= value["provided"]
+    )
 
 
 def validate_decision_rhythm(data: dict[str, Any]) -> None:

@@ -34,6 +34,14 @@ FAMILIAR_ATTACHMENT_TEXTS: Mapping[str, str] = MappingProxyType({
     "high": "品质好的吃上两回就认准；连吃十天后停下，大约还记五十天",
 })
 
+#: 冲动敏感度四档定性中文句表（档位名与数值不进提示）。
+IMPULSE_SENSITIVITY_TEXTS: Mapping[str, str] = MappingProxyType({
+    "none": "买非刚需的东西一贯冷静克制，看再多相关内容也不会心头一热冲动拍板",
+    "low": "对喜欢的物件或活动会放在心上惦记，但花钱很克制，只有惦记很久又赶上快截止且花费不高时才会破例拿下",
+    "medium": "对长期喜欢的事物会越看越惦记；遇上大件仍会权衡预算缓一缓，但赶上心仪现场窗口或烦闷时碰到负担得起的心头好会爽快拿下",
+    "high": "容易被反复刷到的喜爱事物勾起心瘾，越看越心痒；兴头上来或烦闷想解压时，哪怕单价不低也常顺着心意果断拍板",
+})
+
 #: Granovetter 三档社会关系亲密度的中文映射表。
 CLOSENESS_TEXTS: Mapping[str, str] = MappingProxyType({
     "strong": "很亲近",
@@ -64,6 +72,7 @@ SLEEP_STYLE_TEXTS: tuple[str, ...] = tuple(
 __all__ = [
     "CLOSENESS_TEXTS",
     "FAMILIAR_ATTACHMENT_TEXTS",
+    "IMPULSE_SENSITIVITY_TEXTS",
     "PERSONA_ROLE_HANZI_BUDGET",
     "REPEAT_FATIGUE_TEXTS",
     "RenderBudgetExceededError",
@@ -116,6 +125,7 @@ def _compile_psychology(persona: PersonaConfig) -> dict[str, Any]:
             "repeat_fatigue": REPEAT_FATIGUE_TEXTS[psy.drives.repeat_fatigue],
             "familiar_attachment": FAMILIAR_ATTACHMENT_TEXTS[psy.drives.familiar_attachment],
         },
+        "impulse_style": IMPULSE_SENSITIVITY_TEXTS[psy.drives.impulse_sensitivity],
     }
 
 
@@ -243,6 +253,7 @@ def _preferences_line(psychology: Mapping[str, Any]) -> str:
     if prefs["apps"]:
         parts.append(f"常用{'、'.join(prefs['apps'])}")
     parts.append(f"口味习惯：{palate['repeat_fatigue']}；{palate['familiar_attachment']}")
+    parts.append(f"消费冲动：{psychology['impulse_style']}")
     return f"偏好与口味：{'；'.join(parts)}。"
 
 

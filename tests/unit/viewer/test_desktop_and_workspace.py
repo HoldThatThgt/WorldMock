@@ -83,7 +83,7 @@ def _write_export_dir(root: Path, run_id: str) -> Path:
         "lineage": [],
     }
     export_manifest = {
-        "schema_version": 13,
+        "schema_version": 14,
         "run_id": run_id,
         "source_group_id": f"grp-{run_id}",
         "window": window,

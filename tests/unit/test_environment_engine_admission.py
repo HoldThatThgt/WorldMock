@@ -267,7 +267,7 @@ def test_assistant_call_claims_second_slot_and_allows_in_transit_or_departure(en
     from worldmock.simulation_engine.actions.admission import assistant_refusal, present_location
     from worldmock.state.interaction.actions import ASSISTANT_TOOL
 
-    assert WORLD_SCHEMA_VERSION == 22
+    assert WORLD_SCHEMA_VERSION == 23
     assistant_call = Call(ASSISTANT_TOOL, "assistant")
     assert assistant_call.slot == "second"
 
@@ -321,8 +321,8 @@ def test_personal_assistant_dynamic_hiding_and_system_rule_toggle():
 
     hidden_rules = life_system_layer(False)["rules"]
     enabled_rules = life_system_layer(True)["rules"]
-    assert len(hidden_rules) == 23 and ASSISTANT_SYSTEM_RULE not in hidden_rules
-    assert len(enabled_rules) == 24 and enabled_rules[-1] == ASSISTANT_SYSTEM_RULE
+    assert len(hidden_rules) == 24 and ASSISTANT_SYSTEM_RULE not in hidden_rules
+    assert len(enabled_rules) == 25 and enabled_rules[-1] == ASSISTANT_SYSTEM_RULE
 
 
 def test_due_assistant_blocks_engine_clock_advance_and_host_step(engine_factory):

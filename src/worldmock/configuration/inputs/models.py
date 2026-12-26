@@ -121,7 +121,7 @@ class PhysiologyConfig(InputModel):
 
 
 class PsychologyDrivesConfig(InputModel):
-    """@brief 心理动力学与享乐适应超参：社交增长率、重样厌倦度与熟店依恋度。"""
+    """@brief 心理动力学、享乐适应与消费冲动超参：社交增长率、重样厌倦度、熟店依恋度与冲动敏感度。"""
 
     #: 清醒时社交需要每小时自然增长量。
     social_need_growth_per_hour: float = Field(ge=0.02, le=0.10, allow_inf_nan=False)
@@ -129,6 +129,8 @@ class PsychologyDrivesConfig(InputModel):
     repeat_fatigue: ReliefLevel
     #: 熟店依恋度四档枚举，驱动口味表半衰期与角色定性句。
     familiar_attachment: ReliefLevel
+    #: 消费冲动敏感度四档枚举，驱动执念表脉冲增益、预算阻力与角色定性句。
+    impulse_sensitivity: ReliefLevel
 
 
 class OceanTraitsConfig(InputModel):
@@ -317,10 +319,10 @@ class InitialStateConfig(InputModel):
 
 
 class PersonaConfig(InputModel):
-    """@brief 单个人物的声明表（schema_version = 6）：三维静态本体与模拟起点快照。"""
+    """@brief 单个人物的声明表（schema_version = 7）：三维静态本体与模拟起点快照。"""
 
     #: 人设配置文件结构版本号。
-    schema_version: Literal[6]
+    schema_version: Literal[7]
     #: 全局唯一正整数人物编号。
     agent_id: int = Field(gt=0)
     #: 去首尾空白后全局唯一的人物姓名。

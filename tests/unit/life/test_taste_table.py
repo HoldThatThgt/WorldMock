@@ -42,6 +42,7 @@ class Diner:
             social_need_growth_per_hour=0.05,
             repeat_fatigue=repeat_fatigue,
             familiar_attachment=familiar_attachment,
+            impulse_sensitivity="none",
         )
         body = BodyState(energy_kcal=1200.0, sleep_pressure=0.2, sleep_deficit_hours=0.0, sleep_need_hours=8.0,
                          chronotype_midsleep=3.5, social_need=0.3, relaxation_need=0.5,

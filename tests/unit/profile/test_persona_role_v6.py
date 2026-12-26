@@ -20,6 +20,7 @@ from worldmock.configuration.inputs.models import (
 from worldmock.configuration.persona.role import (
     CLOSENESS_TEXTS,
     FAMILIAR_ATTACHMENT_TEXTS,
+    IMPULSE_SENSITIVITY_TEXTS,
     PERSONA_ROLE_HANZI_BUDGET,
     REPEAT_FATIGUE_TEXTS,
     RenderBudgetExceededError,
@@ -185,7 +186,7 @@ def test_persona_v6_validates_optional_fields_duplicates_and_rejects_v5_keys() -
     minimal["initial_state"]["prior_facts"] = []
     minimal["initial_state"]["current_goals"] = None
     parsed = PersonaConfig.model_validate(minimal)
-    assert parsed.schema_version == 6
+    assert parsed.schema_version == 7
     assert parsed.physiology.constitution is None
     assert parsed.sociology.work_schedule is None
     assert parsed.sociology.relationships == ()
@@ -240,7 +241,7 @@ def test_compile_persona_role_structure_and_zero_numeric_leakage() -> None:
         persona.physiology.sleep_need_hours,
     )
     assert role["physiology"]["sleep_style"] in SLEEP_STYLE_TEXTS
-    assert list(role["psychology"]) == ["traits", "adaptations", "preferences", "palate_style"]
+    assert list(role["psychology"]) == ["traits", "adaptations", "preferences", "palate_style", "impulse_style"]
     assert list(role["psychology"]["traits"]) == [
         "openness", "conscientiousness", "extraversion", "agreeableness", "neuroticism",
     ]
@@ -250,6 +251,9 @@ def test_compile_persona_role_structure_and_zero_numeric_leakage() -> None:
         "repeat_fatigue": REPEAT_FATIGUE_TEXTS[persona.psychology.drives.repeat_fatigue],
         "familiar_attachment": FAMILIAR_ATTACHMENT_TEXTS[persona.psychology.drives.familiar_attachment],
     }
+    assert role["psychology"]["impulse_style"] == IMPULSE_SENSITIVITY_TEXTS[
+        persona.psychology.drives.impulse_sensitivity
+    ]
     assert list(role["sociology"]) == [
         "occupation", "living_arrangement", "mobility", "social_style", "relationships",
     ]

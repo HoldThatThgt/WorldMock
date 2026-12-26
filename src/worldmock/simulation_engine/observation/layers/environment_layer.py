@@ -1,9 +1,10 @@
-"""@brief 环境层只显示时钟、四项体感、胃口、可用余额、真实位置、天气、今天的工作安排与明天的日期、星期和上不上班；胃口只给名称。"""
+"""@brief 环境层只显示时钟、四项体感、胃口、心念、可用余额、真实位置、天气、今天的工作安排与明天的日期、星期和上不上班。"""
 
 from worldmock.configuration.persona.work_schedule import duty, tomorrow
 from worldmock.foundation.time.readable import iso_time, money_phrase
 from worldmock.resource_engine.catalog.travel_methods import travel_method
 from worldmock.simulation_engine.activities.lifecycle import sessions
+from worldmock.simulation_engine.body.craving import craving_lists
 from worldmock.simulation_engine.body.palate import palate_lists
 from worldmock.exchange_engine.definitions.constants import WEATHER_LABELS
 from worldmock.simulation_engine.scheduling.clock.weather import current_temperature_c, current_weather
@@ -18,6 +19,7 @@ def environment_layer(context, levels: dict[str, str]) -> dict:
     return {"layer": "环境层", "observed_at": iso_time(context.state.current_time, context.config.timezone),
             "body": {key: levels[key] for key in _BODY_KEYS},
             "palate": palate_lists(context.agent, context.catalog, context.state.current_time),
+            "craving": craving_lists(context.state, context.inputs, context.agent_id),
             "balance": money_phrase(context.state.accounts[context.agent.balance_account_id]),
             "location": _location(context),
             "weather": WEATHER_LABELS[current_weather(context.catalog, context.state, city_id)],

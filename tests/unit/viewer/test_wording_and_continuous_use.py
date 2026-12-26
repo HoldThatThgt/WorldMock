@@ -205,7 +205,7 @@ def test_wording_adapter_events_cases_via_indexer(tmp_path):
         encoding="utf-8",
     )
     export_manifest = {
-        "schema_version": 13,
+        "schema_version": 14,
         "run_id": "events-wording",
         "source_group_id": "events-wording",
         "window": run_manifest["window"],

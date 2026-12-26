@@ -32,6 +32,7 @@ def _tastes(repeat_fatigue: str, familiar_attachment: str) -> PsychologyDrivesCo
         social_need_growth_per_hour=0.05,
         repeat_fatigue=repeat_fatigue,
         familiar_attachment=familiar_attachment,
+        impulse_sensitivity="none",
     )
 
 

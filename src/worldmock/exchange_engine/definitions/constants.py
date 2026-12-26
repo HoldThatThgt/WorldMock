@@ -4,7 +4,7 @@ from types import MappingProxyType
 
 
 
-RULES_VERSION = 13
+RULES_VERSION = 14
 #: 引擎自带的步行：保留的身份与名称，数据集的出行方式行不得使用；其余出行方式的数值都来自数据集。
 WALKING_TRAVEL_METHOD_ID = "walking"
 WALKING_TRAVEL_METHOD_NAME = "步行"
@@ -40,6 +40,34 @@ TASTE_FAMILIAR_LINE = 1.0
 PALATE_FATIGUE_RELAXATION = 0.06
 #: 吃到顺口的一份减的放松需要。
 PALATE_FAMILIAR_RELAXATION = 0.05
+#: 执念存量的半衰期（秒）：10 天。
+CRAVING_HALF_LIFE_SECONDS = 10 * 86400
+#: 执念存量封顶：严格低于心痒线，确保平静无窗口时单靠累积不自动上头。
+CRAVING_MAX_STOCK = 1.85
+#: 心里惦记门槛线。
+CRAVING_MIND_LINE = 1.0
+#: 心痒难耐门槛线。
+CRAVING_ITCH_LINE = 2.0
+#: 临期售卖窗口激活视野（秒）：距截止不超过 7 天。
+CRAVING_WINDOW_HORIZON_SECONDS = 7 * 86400
+#: 线索脉冲增益系数 φ_i，按冲动敏感度四档。
+CRAVING_CUE_GAIN = MappingProxyType({"none": 0.0, "low": 0.55, "medium": 1.0, "high": 1.6})
+#: 预算阻力系数 λ_i，按冲动敏感度四档。
+CRAVING_BUDGET_RESISTANCE = MappingProxyType({"none": 5.5, "low": 5.5, "medium": 3.2, "high": 1.0})
+#: 单次搜索或个人助手浏览命中商品的线索脉冲。
+CRAVING_SEARCH_PULSE = 0.35
+#: 单次内容完播命中线索词的线索脉冲。
+CRAVING_CONTENT_PULSE = 0.12
+#: 烦闷情绪（放松需要）对执念存量的放大系数 β_r。
+CRAVING_RELAXATION_BOOST = 0.35
+#: 临期售卖窗口对执念存量的放大系数 β_u。
+CRAVING_WINDOW_BOOST = 0.50
+#: 心里惦记商品收货后的额外放松缓解。
+CRAVING_MIND_RELIEF = 0.12
+#: 心痒难耐商品收货后的额外放松缓解。
+CRAVING_ITCH_RELIEF = 0.25
+#: 错过售卖窗口截止时刻未购入时的一次性遗憾烦闷增量。
+CRAVING_MISSED_RELAXATION = 0.15
 MAP_MIN_NODES = 2
 MAP_EDGE_LENGTH_M = (200, 2000)
 #: 任何一次出行的用时上限，也是地图上任意两地在最差天气下必须走得到的时限。

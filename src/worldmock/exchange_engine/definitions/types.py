@@ -22,6 +22,12 @@ TasteFeeling = Literal["fatigued", "familiar"]
 #: 一份吃下去时的胃口结论：这样东西腻了、卖它的这家店腻了、这样东西吃顺口了。
 PalateVerdict = Literal["fatigued", "store_fatigued", "familiar"]
 
+#: 执念表一行此刻的感觉：心里惦记（跨过惦记线）、心痒难耐（跨过心痒线）。
+CravingFeeling = Literal["on_mind", "itching"]
+
+#: 非饮食非食材包商品真实收货时的执念圆梦结论。
+CravingVerdict = Literal["on_mind", "itching"]
+
 
 GOODS_CATEGORY_LABELS = MappingProxyType({
     "snack": "零食", "meal": "食品", "drink": "饮料", "goods": "商品",

@@ -11,7 +11,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from worldmock.configuration.inputs.environment import EnvironmentInputs
-from worldmock.exchange_engine.definitions.constants import WEATHER_LABELS
+from worldmock.exchange_engine.definitions.constants import CRAVING_SEARCH_PULSE, WEATHER_LABELS
 from worldmock.exchange_engine.definitions.types import GOODS_CATEGORY_LABELS
 from worldmock.foundation.errors import ProtocolError
 from worldmock.foundation.randomness import random_stream
@@ -30,6 +30,7 @@ from worldmock.simulation_engine.activities.search.search_catalog import (
     search_scope_counts,
     validate_fact_ids,
 )
+from worldmock.simulation_engine.body.craving import goods_craving, pulse_goods_cues
 from worldmock.simulation_engine.body.palate import goods_palate
 from worldmock.simulation_engine.commerce.purchase.order_apps import order_app_ids, preferred_app_id
 from worldmock.simulation_engine.evidence.actions import (
@@ -201,10 +202,18 @@ def match_due_outcomes(due: Sequence[ActivityState], outcomes: Sequence, label: 
 
 def answer_goods_rows(inputs: EnvironmentInputs, state: WorldState, origin: int | tuple[int, str],
                       goods_ids: Sequence[str], scoped_app_id: str | None) -> list[dict[str, Any]]:
-    """@brief 交还人物的商品行：逐件 project_goods_row，再按口味表只读写上胃口结论 palate；搜索完结与个人助手卡片共用。"""
-    agent = state.agents[origin if isinstance(origin, int) else origin[0]]
+    """@brief 交还人物的商品行：逐件 project_goods_row，再只读写上胃口结论 palate 与执念结论 craving。"""
+    agent_id = origin if isinstance(origin, int) else origin[0]
+    agent = state.agents[agent_id]
     rows = [project_goods_row(inputs, state, origin, goods_id, scoped_app_id) for goods_id in goods_ids]
-    return [{**row, "palate": goods_palate(agent, inputs.catalog, row, state.current_time)} for row in rows]
+    return [
+        {
+            **row,
+            "palate": goods_palate(agent, inputs.catalog, row, state.current_time),
+            "craving": goods_craving(state, inputs, agent_id, row["goods_id"]),
+        }
+        for row in rows
+    ]
 
 
 def _validate_outcome(context: EngineContext, activity: ActivityState, outcome: SearchSessionOutcome) -> None:
@@ -228,6 +237,9 @@ def _apply_one_search(context: EngineContext, staged: WorldState, activity: Acti
     """@brief 将单条经 Fact Guard 核验的搜索成果写入活动终态、生成证据并重设唤醒时间。"""
     now = staged.current_time
     require_origin_action(staged, activity)
+    staged.agents[activity.agent_id] = pulse_goods_cues(
+        staged, context.inputs, activity.agent_id, outcome.goods_ids, CRAVING_SEARCH_PULSE,
+    )
     goods_rows = answer_goods_rows(context.inputs, staged, activity.agent_id, outcome.goods_ids,
                                    activity.data.get("app_id"))
     place_rows = [project_place_row(context.inputs, staged, (activity.agent_id, activity.location_id), pid)

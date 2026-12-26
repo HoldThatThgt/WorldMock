@@ -461,7 +461,7 @@ def _build_wakeup_export(root: Path) -> Path:
         "lineage": [],
     }
     export_manifest = {
-        "schema_version": 13,
+        "schema_version": 14,
         "run_id": "wakeup-audit-run",
         "source_group_id": "wakeup-audit-group",
         "window": window,

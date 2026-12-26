@@ -346,7 +346,7 @@ def _write_stress_export(export_dir: Path, t0: int) -> int:
         "agent_ids": [1, 2, 3], "window": window, "environment_assets": assets, "lineage": [],
     }
     export_manifest = {
-        "schema_version": 13, "run_id": "stress-30d", "source_group_id": "stress-30d", "window": window,
+        "schema_version": 14, "run_id": "stress-30d", "source_group_id": "stress-30d", "window": window,
         "frozen_run_manifest": run_manifest,
         "artifacts": {"events": {"path": "events.jsonl", "rows": seq, "sha256": "0" * 64}}, "lineage": [],
     }

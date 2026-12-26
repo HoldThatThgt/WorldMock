@@ -1,4 +1,4 @@
-schema_version = 6
+schema_version = 7
 agent_id = 2
 name = "陈默"
 
@@ -15,6 +15,7 @@ constitution = "体质偏瘦，晚饭后习惯在社区散步放松。"
 social_need_growth_per_hour = 0.05
 repeat_fatigue = "none"
 familiar_attachment = "none"
+impulse_sensitivity = "none"
 
 [psychology.traits]
 openness = "中：关注科技资讯和效率方法，习惯记录日常"

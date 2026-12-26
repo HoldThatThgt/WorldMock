@@ -18,7 +18,7 @@ from worldmock.recording_engine.projections.presentation.display_wording import 
 from worldmock.recording_engine.events.models import Event
 from worldmock.simulation_engine.activities.lifecycle import activity_control
 from worldmock.recording_engine.projections.commerce.action_orders import placed_orders
-from worldmock.state.observation.labels import PALATE_TAILS, palate_words
+from worldmock.state.observation.labels import CRAVING_TAILS, PALATE_TAILS, palate_words
 from worldmock.state.world.kinds import ActivityKind
 from worldmock.state.world.activity import ActivityState, KitUse
 from worldmock.foundation.time.readable import (
@@ -64,6 +64,8 @@ def record_lines(context: LayerContext, record: dict, sources: list[Event]) -> l
         return [f"{_clock(context, record['occurred_at'])} {record['order']}：{record['message']}"]
     if kind == "receipt":
         return [f"{_clock(context, record['occurred_at'])} {receipt_phrase(record)}"]
+    if kind == "craving_expired":
+        return [f"{_clock(context, record['occurred_at'])} {record['message']}"]
     if kind == "errand_completed":
         return [f"{_clock(context, record['occurred_at'])} 办成「{record['errand']}」"]
     return []
@@ -177,9 +179,25 @@ def receipt_palate(data: Mapping[str, Any]) -> dict[str, str]:
     return {"palate": palate_words(PALATE_TAILS[data["palate"]["verdict"]], data["category"])}
 
 
+def receipt_craving(data: Mapping[str, Any]) -> dict[str, str]:
+    """@brief 一条收货事件的圆梦执念半句：商品类收货结论不为空时为 {"craving": 半句}，其余为空字典。"""
+    craving = data.get("craving")
+    if data["category"] in FOOD_GOODS_CATEGORIES or craving is None:
+        return {}
+    return {"craving": CRAVING_TAILS[craving["verdict"]]}
+
+
+def craving_expired_message(product: str) -> str:
+    """@brief 错过限时商品售卖截止窗口的统一中文遗憾短句。"""
+    return f"错过了{product}的购买窗口，心里有些遗憾"
+
+
 def receipt_phrase(fields: Mapping[str, str]) -> str:
-    """@brief 从同一份公开收货事实生成核验文字；带胃口半句时接在品质之后。"""
-    tail = f"，{fields['palate']}" if "palate" in fields else ""
+    """@brief 从同一份公开收货事实生成核验文字：带品质时接胃口或圆梦半句，无品质时写收到与圆梦半句。"""
+    if "quality" not in fields:
+        return f"收到{fields['product']}：{fields['craving']}"
+    extra = fields.get("palate") or fields.get("craving")
+    tail = f"，{extra}" if extra else ""
     return f"{fields['store']} · {fields['product']}：这份品质{fields['quality']}{tail}"
 
 

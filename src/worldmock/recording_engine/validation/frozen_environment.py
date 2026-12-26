@@ -9,6 +9,7 @@ import re
 import tomllib
 from pathlib import Path
 
+from worldmock.exchange_engine.definitions.types import FOOD_GOODS_CATEGORIES
 from worldmock.resource_engine.catalog.identity import OPTIONAL_CATALOG_FILES, REQUIRED_CATALOG_FILES, _update_frame
 from worldmock.resource_engine.catalog.loader import parse_catalog_lines
 from worldmock.resource_engine.catalog.models import App, Content, Goods, Location, TravelMethod
@@ -18,6 +19,7 @@ from worldmock.recording_engine.events.models import AssetRef
 from worldmock.foundation.serialization import canonical_json
 from worldmock.state.identity import check_persona_sha256s, validate_persona_sha256s_input
 
+_LOGGER = logging.getLogger(__name__)
 #: 冻结素材里除多个人设文件与目录文件外不随目录清单变化的三个固定名字。
 FIXED_ENVIRONMENT_ASSETS = frozenset({"config.toml", "map.json", "catalog/manifest.json"})
 _PERSONA_ASSET = re.compile(r"personas/[^/]+\.toml")
@@ -55,8 +57,10 @@ def validate_frozen_environment(root: Path, frozen: dict, activities: list[dict]
     _validate_catalog_digest(inputs, manifest)
     apps = {row["app_id"]: row for row in _rows(inputs["catalog/app-catalog.jsonl"])}
     methods = {row["activity_id"]: row["travel_method_id"] for row in activities}
-    rules = {row["rule_id"] for row in _rows(inputs.get("catalog/callbacks.jsonl", b"")) if "rule_id" in row}
+    callbacks = _rows(inputs.get("catalog/callbacks.jsonl", b""))
+    rules = {row["rule_id"] for row in callbacks if "rule_id" in row}
     _validate_app_sources(events, apps, methods, rules)
+    _validate_craving_events(events, inputs, callbacks)
 
 
 def _validate_persona_and_config(inputs: dict[str, bytes], frozen: dict) -> None:
@@ -120,7 +124,36 @@ def _rows(raw: bytes) -> list[dict]:
 
 def _invalid(message: str) -> None:
     """@brief 冻结身份故障阻止投影消费。"""
+    _LOGGER.error(message)
     raise IntegrityError(message)
+
+
+def _validate_craving_events(events: list[dict], inputs: dict[str, bytes], callbacks: list[dict]) -> None:
+    """@brief 核对冻结目录约束：食材包收货的 craving 恒为 null，craving_expired 指向声明截止窗口的执念商品。"""
+    goods_rows = parse_catalog_lines(inputs["catalog/merchant-catalog.jsonl"], "merchant-catalog.jsonl", Goods)
+    goods_by_id = {row.goods_id: row for row in goods_rows}
+    content_rows = parse_catalog_lines(inputs["catalog/content-catalog.jsonl"], "content-catalog.jsonl", Content)
+    food_states = {
+        row.consumes_state for row in content_rows
+        if row.consumes_state is not None and row.completion_effects is not None
+        and row.completion_effects.food is not None
+    }
+    kit_goods = {
+        goods_id for row in callbacks
+        if "state" in row and row["state"] in food_states for goods_id in row.get("reset_on_goods", ())
+    }
+    for event in events:
+        if event["event_type"] != "environment_event":
+            continue
+        data = event["data"]
+        kind = data.get("kind")
+        if kind == "goods_received" and data.get("goods_id") in kit_goods and data.get("craving") is not None:
+            _invalid("Goods receipt craving disagrees with its order or source")
+        if kind == "craving_expired":
+            item = goods_by_id.get(data.get("goods_id"))
+            if (item is None or item.category in FOOD_GOODS_CATEGORIES or item.goods_id in kit_goods
+                    or item.sale_window is None or item.sale_window.ends is None):
+                _invalid("Craving expired event disagrees with frozen catalog")
 
 
 def _validate_catalog_digest(inputs: dict, manifest: dict) -> None:

@@ -255,6 +255,15 @@ def _unavailable_reason(
     """@brief 将不可下单的商品状态映射为固定中文原因（含出行在途目的地门店状态说明）。"""
     agent_id, anchor_id = _unpack_origin(state, origin)
     catalog = inputs.catalog
+    goods = catalog.goods[goods_id]
+    if goods.sale_window is not None:
+        starts = goods.sale_window.starts_epoch(inputs.config.timezone)
+        if starts is not None and state.current_time < starts:
+            moment = datetime.fromtimestamp(starts, ZoneInfo(inputs.config.timezone))
+            return f"{moment.month}月{moment.day}日 {moment:%H:%M} 开售"
+        ends = goods.sale_window.ends_epoch(inputs.config.timezone)
+        if ends is not None and state.current_time >= ends:
+            return "已截止售卖"
     current_city = _anchor_city(catalog, anchor_id)
     sellers = local_selling_app_ids(catalog, goods_id, current_city)
     if scoped_app_id is not None and scoped_app_id not in sellers:
@@ -277,10 +286,19 @@ def _unavailable_reason(
 
 def _next_open_label(inputs: EnvironmentInputs, state: WorldState,
                      task: SearchTaskSpec, goods_id: str) -> str | None:
-    """@brief 为当前打烊商品找出作用域内锚定城市店铺当日接下来最早开放时刻。"""
+    """@brief 为当前不可售商品找出售卖开售时刻或作用域内锚定城市店铺当日接下来最早开放时刻。"""
     catalog = inputs.catalog
-    current_city = _anchor_city(catalog, task.current_location_id)
+    goods = catalog.goods[goods_id]
     local = datetime.fromtimestamp(state.current_time, ZoneInfo(inputs.config.timezone))
+    if goods.sale_window is not None:
+        ends = goods.sale_window.ends_epoch(inputs.config.timezone)
+        if ends is not None and state.current_time >= ends:
+            return None
+        starts = goods.sale_window.starts_epoch(inputs.config.timezone)
+        if starts is not None and state.current_time < starts:
+            moment = datetime.fromtimestamp(starts, ZoneInfo(inputs.config.timezone))
+            return moment.strftime("%H:%M") if moment.date() == local.date() else goods.sale_window.starts
+    current_city = _anchor_city(catalog, task.current_location_id)
     minute = local.hour * 60 + local.minute
     candidates: list[str] = []
     for sid in _local_stores(catalog, goods_id, current_city):

@@ -2,6 +2,7 @@
 
 
 from __future__ import annotations
+from worldmock.exchange_engine.definitions.constants import CRAVING_MAX_STOCK
 from worldmock.foundation.models import FrozenModel, StrictModel
 from typing import Any, Literal
 from pydantic import Field, field_serializer, field_validator, model_validator
@@ -68,6 +69,22 @@ class TasteTable(FrozenModel):
     contents: dict[str, TasteRow] = Field(default_factory=dict)
     #: 商铺行：键是实际卖出商铺的地点身份（到店与外卖）。
     stores: dict[str, TasteRow] = Field(default_factory=dict)
+
+
+class CravingRow(FrozenModel):
+    """@brief 执念表的一行：上次触动或清零后的执念存量与写入时刻。"""
+
+    #: 执念存量，限幅在 [0.0, CRAVING_MAX_STOCK]。
+    craving_stock: float = Field(ge=0.0, le=CRAVING_MAX_STOCK, allow_inf_nan=False)
+    #: 上次写入或清零时刻（UTC 纪元秒）。
+    last_cued_at: int = Field(ge=0)
+
+
+class CravingTable(FrozenModel):
+    """@brief 执念表：按非饮食非食材包商品身份稀疏记录执念存量与上次触动时刻。"""
+
+    #: 商品身份到执念行的稀疏映射。
+    rows: dict[str, CravingRow] = Field(default_factory=dict)
 
 
 
@@ -190,6 +207,8 @@ class AgentState(StrictModel):
     kit_resets: dict[str, KitUse] = Field(default_factory=dict)
     #: 口味表（docs/design/09-io-formats.md「世界、人物与活动」）。
     taste_table: TasteTable = Field(default_factory=TasteTable)
+    #: 执念表（docs/design/09-io-formats.md「世界、人物与活动」）。
+    craving_table: CravingTable = Field(default_factory=CravingTable)
 
     @field_validator("lodging_stays", mode="before")
     @classmethod

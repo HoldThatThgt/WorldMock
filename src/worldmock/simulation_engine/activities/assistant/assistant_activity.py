@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from worldmock.configuration.inputs.models import resolve_assistant_profile_id
 from worldmock.configuration.persona.role import compile_persona_role
 from worldmock.configuration.persona.work_schedule import duty, tomorrow
-from worldmock.exchange_engine.definitions.constants import WEATHER_LABELS
+from worldmock.exchange_engine.definitions.constants import CRAVING_SEARCH_PULSE, WEATHER_LABELS
 from worldmock.exchange_engine.definitions.types import GOODS_CATEGORY_LABELS
 from worldmock.foundation.errors import ProtocolError
 from worldmock.foundation.randomness import random_stream
@@ -37,6 +37,8 @@ from worldmock.simulation_engine.activities.search.search_catalog import (
 )
 from worldmock.simulation_engine.activities.travel.navigation_foreground import settle_navigation
 from worldmock.simulation_engine.body import felt
+from worldmock.simulation_engine.body.craving import craving_lists, pulse_goods_cues
+from worldmock.simulation_engine.body.palate import palate_lists
 from worldmock.simulation_engine.commerce.purchase.order_apps import order_app_ids
 from worldmock.simulation_engine.evidence.actions import _activity_terminal_draft, require_origin_action
 from worldmock.simulation_engine.observation.layers import projection
@@ -326,6 +328,8 @@ def _environment_snapshot(
         "duty": None if schedule is None else duty(schedule, state.current_time, tz, places),
         "tomorrow": tomorrow(schedule, state.current_time, tz, places),
         "body": {key: levels[key] for key in _BODY_KEYS},
+        "palate": palate_lists(agent, catalog, state.current_time),
+        "craving": craving_lists(state, context.inputs, agent_id),
         "balance": money_phrase(state.accounts[agent.balance_account_id]),
     }
 
@@ -498,6 +502,9 @@ def _apply_one_assistant(
     outcome, reply_text, anchor_id = verified
     now = staged.current_time
     require_origin_action(staged, activity)
+    staged.agents[activity.agent_id] = pulse_goods_cues(
+        staged, context.inputs, activity.agent_id, outcome.referenced_goods_ids, CRAVING_SEARCH_PULSE,
+    )
     goods_rows = answer_goods_rows(
         context.inputs, staged, (activity.agent_id, anchor_id), outcome.referenced_goods_ids, None,
     )

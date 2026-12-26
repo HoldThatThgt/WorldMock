@@ -33,6 +33,12 @@ PALATE_TAILS = MappingProxyType({"fatigued": "连着吃有些腻了", "store_fat
                                  "familiar": "还是吃惯的老味道"})
 #: 环境层胃口两张名称清单各自的上限。
 PALATE_LIST_LIMIT = 3
+#: 执念结论 → 搜索结果行与个人助手商品卡片上的短语。
+CRAVING_ROW_PHRASES = MappingProxyType({"on_mind": "心里惦记", "itching": "心痒难耐"})
+#: 执念结论 → 收货句末尾或无品质收货行的圆梦半句，不含前导「，」。
+CRAVING_TAILS = MappingProxyType({"on_mind": "惦记多日，总算到手了", "itching": "心心念念好久，总算拿下了"})
+#: 环境层心念两张名称清单各自的上限。
+CRAVING_LIST_LIMIT = 3
 
 
 def prompt_summary(text: str, limit: int = PROMPT_SUMMARY_LIMIT) -> str:

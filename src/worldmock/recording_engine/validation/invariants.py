@@ -11,7 +11,7 @@ from pydantic import ValidationError
 from worldmock.foundation.errors import IntegrityError
 from worldmock.exchange_engine.definitions.body_constants import RESOURCE_METAS
 from worldmock.exchange_engine.definitions.types import FOOD_GOODS_CATEGORIES, GoodsQuality
-from worldmock.recording_engine.events.models import valid_palate
+from worldmock.recording_engine.events.models import valid_craving, valid_palate
 from worldmock.recording_engine.projections.activities.app_usage import _app_binding
 from worldmock.recording_engine.projections.commerce.purchases import event_orders, orders_by_id
 from worldmock.exchange_engine.conditions.activity_rules import APP_BOUND_ACTIONS
@@ -252,6 +252,7 @@ def _receipt_invariants(order: dict, receipts: list[dict], received: list[dict],
         raise IntegrityError("Goods receipt cannot occur while recipient is asleep")
     _receipt_quality(order, data, receipt)
     _receipt_palate(order, data, receipt)
+    _receipt_craving(order, data, receipt)
     _receipt_cause(order, event, sources)
 
 
@@ -279,6 +280,18 @@ def _receipt_palate(order: dict, data: dict, receipt: dict) -> None:
     if not valid:
         _LOGGER.error("Goods receipt palate disagrees with its order or source")
         raise IntegrityError("Goods receipt palate disagrees with its order or source")
+
+
+def _receipt_craving(order: dict, data: dict, receipt: dict) -> None:
+    """@brief 商品类的收货事件与导出行带同一份合法执念结论，饮食三类都不带。"""
+    if order["category"] not in FOOD_GOODS_CATEGORIES:
+        valid = ("craving" in data and "craving" in receipt and data["craving"] == receipt["craving"]
+                 and valid_craving(data["craving"]))
+    else:
+        valid = "craving" not in data and "craving" not in receipt
+    if not valid:
+        _LOGGER.error("Goods receipt craving disagrees with its order or source")
+        raise IntegrityError("Goods receipt craving disagrees with its order or source")
 
 
 def _receipt_cause(order: dict, event: dict, sources: dict[str, dict]) -> None:

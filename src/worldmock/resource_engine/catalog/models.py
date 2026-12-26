@@ -6,9 +6,11 @@ from dataclasses import dataclass
 from datetime import date, datetime
 import logging
 from pathlib import Path
+import re
 from typing import TYPE_CHECKING, Annotated, Literal, Mapping
+from zoneinfo import ZoneInfo
 
-from pydantic import Field, StrictBool, StrictInt, field_validator
+from pydantic import Field, StrictBool, StrictInt, field_validator, model_validator
 
 from worldmock.foundation.models import DeepFrozenModel, require_finite_number
 from worldmock.foundation.time.calendar import ISO_WEEKDAYS as WEEKDAYS
@@ -19,7 +21,7 @@ from worldmock.exchange_engine.definitions.constants import (
     WEATHER_MAX_TEMP_C,
     WEATHER_MIN_TEMP_C,
 )
-from worldmock.exchange_engine.definitions.types import GoodsCategory, ReliefLevel
+from worldmock.exchange_engine.definitions.types import FOOD_GOODS_CATEGORIES, GoodsCategory, ReliefLevel
 from worldmock.exchange_engine.weather import DailyWeather, synthetic_daily_weather
 from worldmock.state.model.memory import MemoryCategory
 
@@ -64,7 +66,7 @@ class CatalogManifest(DeepFrozenModel):
     """@brief 目录版本、规则版本和完整文件集合的发布身份。"""
 
     #: 目录文件格式版本号。
-    format_version: Literal[9]
+    format_version: Literal[10]
     #: 环境包唯一身份。
     environment_id: NonEmptyString
     #: 环境包发布版本号。
@@ -89,6 +91,86 @@ def _require_declared_summary(value):
     if value is None:
         reject_value("A declared goods summary must be a non-empty string.")
     return value
+
+
+#: 售卖窗口本地时间戳的规范分钟格式。
+_SALE_WINDOW_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d$")
+#: 单件商品允许声明的内容线索词上限。
+_CUE_KEYWORDS_MAX = 12
+#: 单条内容线索词的最短字符数。
+_CUE_KEYWORD_MIN_LEN = 2
+
+
+def _require_declared_sale_window(value):
+    """@brief 显式售卖窗口必须是对象；无时效限制只有省略这一种写法。"""
+    if value is None:
+        _LOGGER.error("Declared sale_window on Goods must not be null")
+        reject_value("A declared sale_window must be an object.")
+    return value
+
+
+def _require_declared_cue_keywords(value):
+    """@brief 显式线索词必须是字符串数组；不声明只有省略这一种写法。"""
+    if value is None:
+        _LOGGER.error("Declared cue_keywords on Goods must not be null")
+        reject_value("A declared cue_keywords must be an array of strings.")
+    return value
+
+
+def _validate_sale_timestamp(value: object, field_name: str) -> str:
+    """@brief 核对售卖窗口端点为合法公历日期加 HH:MM 分钟串，拒绝显式 null。"""
+    if value is None:
+        _LOGGER.error("SaleWindow.%s must not be null", field_name)
+        reject_value(f"SaleWindow.{field_name} must be a local YYYY-MM-DDTHH:MM timestamp.")
+    if not isinstance(value, str) or _SALE_WINDOW_PATTERN.fullmatch(value) is None:
+        _LOGGER.error("Invalid SaleWindow.%s format: %r", field_name, value)
+        reject_value(f"SaleWindow.{field_name} must use canonical YYYY-MM-DDTHH:MM format.")
+    try:
+        valid_date = date.fromisoformat(value[:10]).isoformat() == value[:10]
+    except ValueError:
+        valid_date = False
+    if not valid_date:
+        _LOGGER.error("Invalid calendar date in SaleWindow.%s: %r", field_name, value)
+        reject_value(f"SaleWindow.{field_name} must use a valid calendar date.")
+    return value
+
+
+class SaleWindow(DeepFrozenModel):
+    """@brief 非饮食非食材包商品的可选售卖时效窗口（按运行时区求值）。"""
+
+    #: 开售本地时刻（YYYY-MM-DDTHH:MM）；省略表示不限开售起点。
+    starts: NonEmptyString | None = None
+    #: 停售本地时刻（YYYY-MM-DDTHH:MM）；省略表示不限停售终点。
+    ends: NonEmptyString | None = None
+
+    @field_validator("starts", "ends", mode="before")
+    @classmethod
+    def check_timestamp(cls, value, info):
+        """@brief 校验两端点为规范本地分钟串，拒绝 null 与非法日期。"""
+        return _validate_sale_timestamp(value, info.field_name)
+
+    @model_validator(mode="after")
+    def check_bounds(self) -> SaleWindow:
+        """@brief 至少声明一端；两端同时声明时严格要求 starts < ends。"""
+        if self.starts is None and self.ends is None:
+            _LOGGER.error("SaleWindow must declare at least one of starts or ends")
+            reject_value("SaleWindow must declare at least one of starts or ends.")
+        if self.starts is not None and self.ends is not None and self.starts >= self.ends:
+            _LOGGER.error("SaleWindow starts %s must precede ends %s", self.starts, self.ends)
+            reject_value("SaleWindow starts must be strictly earlier than ends.")
+        return self
+
+    def starts_epoch(self, timezone_name: str) -> int | None:
+        """@brief 将开售本地时刻换算为 UTC 纪元秒；未声明起点返回 None。"""
+        if self.starts is None:
+            return None
+        return int(datetime.fromisoformat(self.starts).replace(tzinfo=ZoneInfo(timezone_name)).timestamp())
+
+    def ends_epoch(self, timezone_name: str) -> int | None:
+        """@brief 将停售本地时刻换算为 UTC 纪元秒；未声明终点返回 None。"""
+        if self.ends is None:
+            return None
+        return int(datetime.fromisoformat(self.ends).replace(tzinfo=ZoneInfo(timezone_name)).timestamp())
 
 
 class App(DeepFrozenModel):
@@ -254,9 +336,36 @@ class Goods(DeepFrozenModel):
     instant: StrictBool = False
     #: 可选商品客观规格、场次、场馆或补充说明（省略表示无补充说明）。
     summary: GoodsSummary | None = None
+    #: 非饮食非食材包商品的可选售卖时效窗口（省略表示常驻可售）。
+    sale_window: SaleWindow | None = None
+    #: 非饮食非食材包商品的可选内容完播线索词元组（省略表示无内容跨源蓄能）。
+    cue_keywords: tuple[NonEmptyString, ...] = ()
 
     #: 显式商品摘要不得为 null，缺省才表示无补充说明。
     _declared_summary = field_validator("summary", mode="before")(_require_declared_summary)
+    #: 显式售卖窗口不得为 null，缺省才表示常驻可售。
+    _declared_sale_window = field_validator("sale_window", mode="before")(_require_declared_sale_window)
+    #: 显式线索词不得为 null，缺省才表示无内容线索词。
+    _declared_cue_keywords = field_validator("cue_keywords", mode="before")(_require_declared_cue_keywords)
+
+    @field_validator("cue_keywords", mode="after")
+    @classmethod
+    def check_cue_keywords(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        """@brief 校验线索词数量不超过十二项、每项无首尾空白且长度至少两字、忽略大小写无重复。"""
+        if len(value) > _CUE_KEYWORDS_MAX:
+            _LOGGER.error("Goods cue_keywords exceeds maximum %d items", _CUE_KEYWORDS_MAX)
+            reject_value(f"Goods cue_keywords may contain at most {_CUE_KEYWORDS_MAX} items.")
+        seen: set[str] = set()
+        for item in value:
+            if item != item.strip() or len(item) < _CUE_KEYWORD_MIN_LEN:
+                _LOGGER.error("Invalid Goods cue_keyword %r", item)
+                reject_value("Each cue_keyword must be trimmed and at least 2 characters long.")
+            folded = item.casefold()
+            if folded in seen:
+                _LOGGER.error("Duplicate Goods cue_keyword %r", item)
+                reject_value("Goods cue_keywords must not contain case-insensitive duplicates.")
+            seen.add(folded)
+        return value
 
 
 class SummarySource(DeepFrozenModel):
@@ -543,6 +652,22 @@ class Catalog:
         """@brief 食材包商品：重置某个食材包状态的商品。"""
         return frozenset(goods_id for name in self.kit_states()
                          for goods_id in self.callback_states[name].reset_on_goods)
+
+    def craving_goods(self) -> frozenset[str]:
+        """@brief 执念表管辖商品：非饮食三类且不属于食材包的商品身份集合。"""
+        kits = self.kit_goods()
+        return frozenset(
+            goods_id for goods_id, item in self.goods.items()
+            if item.category not in FOOD_GOODS_CATEGORIES and goods_id not in kits
+        )
+
+    def gain_states_by_goods(self) -> dict[str, tuple[str, ...]]:
+        """@brief 按商品身份索引全部在 gain_on_goods 中引用它的回调状态名（升序去重）。"""
+        mapping: dict[str, list[str]] = {}
+        for state_name in sorted(self.callback_states):
+            for goods_id in self.callback_states[state_name].gain_on_goods:
+                mapping.setdefault(goods_id, []).append(state_name)
+        return {goods_id: tuple(names) for goods_id, names in mapping.items()}
 
     def shortest_m(self, origin: str, destination: str) -> int:
         """@brief 全部登记地点参与寻路的最短距离。"""

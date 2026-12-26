@@ -13,6 +13,7 @@ from worldmock.configuration.inputs.models import PersonaConfig
 from worldmock.configuration.persona.role import (
     CLOSENESS_TEXTS,
     FAMILIAR_ATTACHMENT_TEXTS,
+    IMPULSE_SENSITIVITY_TEXTS,
     REPEAT_FATIGUE_TEXTS,
     SLEEP_STYLE_TEXTS,
     compile_persona_role,
@@ -37,7 +38,7 @@ def test_role_is_compiled_from_three_dimensions_with_fixed_key_order():
         ),
     }
     assert role["physiology"]["sleep_style"] in SLEEP_STYLE_TEXTS
-    assert list(role["psychology"]) == ["traits", "adaptations", "preferences", "palate_style"]
+    assert list(role["psychology"]) == ["traits", "adaptations", "preferences", "palate_style", "impulse_style"]
     assert role["psychology"]["traits"] == document["psychology"]["traits"]
     assert role["psychology"]["adaptations"] == document["psychology"]["adaptations"]
     assert role["psychology"]["preferences"] == document["psychology"]["preferences"]
@@ -45,6 +46,9 @@ def test_role_is_compiled_from_three_dimensions_with_fixed_key_order():
         "repeat_fatigue": REPEAT_FATIGUE_TEXTS[document["psychology"]["drives"]["repeat_fatigue"]],
         "familiar_attachment": FAMILIAR_ATTACHMENT_TEXTS[document["psychology"]["drives"]["familiar_attachment"]],
     }
+    assert role["psychology"]["impulse_style"] == IMPULSE_SENSITIVITY_TEXTS[
+        document["psychology"]["drives"]["impulse_sensitivity"]
+    ]
     assert list(role["sociology"]) == ["occupation", "living_arrangement", "mobility", "social_style", "relationships"]
     assert role["sociology"]["occupation"] == document["sociology"]["occupation"]
     assert role["sociology"]["living_arrangement"] == document["sociology"]["living_arrangement"]

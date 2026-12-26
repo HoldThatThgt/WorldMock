@@ -149,7 +149,7 @@ def test_assistant_tools_and_sha256_fingerprints_react_to_changes(monkeypatch) -
 
     base_prompt_sha = assistant_prompt_sha256()
     base_tools_sha = assistant_tool_schema_sha256()
-    assert base_prompt_sha == "a970ad4c7dd4bff24e50477541ffbf54774cf96dbf2d9efca0728103f5989257"
+    assert base_prompt_sha == "9ac1e1178f932061690c67fb476fb81cde22671ac5c743c3b17b8f4ad6f0e070"
     assert base_tools_sha == "408d16ba800f4cc56f2d3be9ae365d13e6fad5145e02fb25233f8d9b52825e28"
 
     monkeypatch.setattr(assistant_prompt, "ASSISTANT_SYSTEM_PROMPT", ASSISTANT_SYSTEM_PROMPT + "补充。")
@@ -167,8 +167,8 @@ def test_life_prompt_and_layer_schemas_support_dynamic_assistant_surface() -> No
     """@brief 主决策在无/有个人助手两种模式下准确切换第 24 条系统规则、工具集、指纹及工具层与进度层 Schema。"""
     layer_off = life_system_layer(False)
     layer_on = life_system_layer(True)
-    assert len(layer_off["rules"]) == 23 and ASSISTANT_SYSTEM_RULE not in layer_off["rules"]
-    assert len(layer_on["rules"]) == 24 and layer_on["rules"] == [*LIFE_SYSTEM_LAYER["rules"], ASSISTANT_SYSTEM_RULE]
+    assert len(layer_off["rules"]) == 24 and ASSISTANT_SYSTEM_RULE not in layer_off["rules"]
+    assert len(layer_on["rules"]) == 25 and layer_on["rules"] == [*LIFE_SYSTEM_LAYER["rules"], ASSISTANT_SYSTEM_RULE]
     validate_layer(layer_off)
     validate_layer(layer_on)
     assert life_prompt_sha256(False) != life_prompt_sha256(True)

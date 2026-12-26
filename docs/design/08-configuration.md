@@ -19,7 +19,7 @@ flowchart LR
 ```
 
 环境包根目录下允许的条目为严格闭集 `{"catalog", "personas", "config.toml"}`：根目录下存在旧式 `persona.toml` 或未知文件、或 `personas/` 下包含非 `.toml` 文件及子目录时均以 `ENVIRONMENT_STALE_FILE` 拒绝；出现符号链接时以 `ENVIRONMENT_IDENTITY_MISMATCH` 拒绝。
-`personas/*.toml` 的 `schema_version` 为严格整数 `6`，`config.toml` 的 `schema_version` 为严格整数 `6`；
+`personas/*.toml` 的 `schema_version` 为严格整数 `7`，`config.toml` 的 `schema_version` 为严格整数 `6`；
 写其他值的文件直接拒绝，没有读取旧格式的分支。所有声明文件都须采用 UTF-8 无 BOM、只用 LF。
 文件、编码、解析、类型、未知字段、范围与静态 `Role` 汉字超限的失败在创建世界和运行资产前拒绝。
 输入按原字节冻结 SHA-256（全员人物各自登记于 `persona_sha256s`），不规范化后计算。纯加载不请求生成模型、不创建资产。
@@ -29,12 +29,12 @@ flowchart LR
 <a name="configuration-人物声明"></a>
 ## 人物声明
 
-`personas/` 目录按 ASCII 文件名升序存放 `*.toml` 人物文件（至少一个文件，缺目录或无 `.toml` 文件均以 `PERSONA_INVALID` 拒绝）。每个 `.toml` 是一份严格按**跨时间不变的三维静态本体**（`[physiology]`、`[psychology]`、`[sociology]`）与**模拟起点快照**（`[initial_state]`）正交建表的人物声明（`PersonaConfig` v6）。
+`personas/` 目录按 ASCII 文件名升序存放 `*.toml` 人物文件（至少一个文件，缺目录或无 `.toml` 文件均以 `PERSONA_INVALID` 拒绝）。每个 `.toml` 是一份严格按**跨时间不变的三维静态本体**（`[physiology]`、`[psychology]`、`[sociology]`）与**模拟起点快照**（`[initial_state]`）正交建表的人物声明（`PersonaConfig` v7）。
 所有子模型继承 `InputModel`（`extra="forbid"`、`frozen=True`、`strict=True`），严格拒绝未知字段与隐式类型转换；标「必填」的键缺一个即拒绝加载。全员的 `agent_id` 以及去除首尾空白后的 `name.strip()` 必须全局唯一，出现重复则在重复声明所在文件报 `PERSONA_INVALID`。
 
 | 字段 | 必填 | 规则 |
 | --- | --- | --- |
-| `schema_version` | 必填 | 严格整数 `6` |
+| `schema_version` | 必填 | 严格整数 `7` |
 | `agent_id`、`name` | 必填 | 全局唯一正严格整数身份与去除首尾空白后全局唯一的非空白姓名 |
 | `[physiology].age` | 必填 | 严格整数，不设范围，仅进统一静态 `Role`，不参与数值计算 |
 | `[physiology].mass_kg` | 必填 | 有限数，`0 < 值 ≤ 300`，驱动基础代谢与活动消耗 |
@@ -44,6 +44,7 @@ flowchart LR
 | `[physiology].constitution` | 可省略 | 非空白文字（默认 `None`）；仅写躯体过敏/慢性特征与日常体力活动倾向；经三条钟点禁令正则守卫，禁止声明显式钟点或睡眠钟点锚句 |
 | `[psychology.drives].social_need_growth_per_hour` | 必填 | 有限数，`[0.02, 0.10]`；清醒时社交需要每小时的自然增长 |
 | `[psychology.drives].repeat_fatigue`、`familiar_attachment` | 必填 | 枚举 `none`、`low`、`medium`、`high` 之一（无缺省值）；驱动口味表半衰期与统一 `Role` 的 `psychology.palate_style` 定性句，数值归[交换引擎](02-exchange-engine.md)「吃腻与吃顺口」，文字归[人物](06-agent.md)「人物身份与画像」 |
+| `[psychology.drives].impulse_sensitivity` | 必填 | 枚举 `none`、`low`、`medium`、`high` 之一（无缺省值）；驱动执念表脉冲增益、预算阻力与统一 `Role` 的 `psychology.impulse_style` 定性句，数值归[交换引擎](02-exchange-engine.md)「心里惦记与心痒难耐」，文字归[人物](06-agent.md)「人物身份与画像」 |
 | `[psychology.traits]` 五因子 | 必填 | 大五 OCEAN：`openness`、`conscientiousness`、`extraversion`、`agreeableness`、`neuroticism`，均为非空白文字，整体进统一静态 `Role` |
 | `[psychology.adaptations].values`、`coping` | 必填 | 消费与生活价值观、压力应对方式，均为非空白文字，进统一静态 `Role` |
 | `[psychology.preferences].food`、`content`、`apps` | 必填 | 非空白文字数组，各自至多 `32` 项（允许显式空数组 `[]`），进统一静态 `Role` |
@@ -76,7 +77,7 @@ flowchart LR
 | `constitution` 含钟点或睡眠锚句 | `physiology.constitution: constitution must not declare clock times or sleep-clock anchors; use physiology sleep parameters instead` |
 | 班次星期键越界 | `sociology.work_schedule: work_schedule weekly contains an invalid weekday` |
 | 关系人名重复 | `sociology: sociology.relationships contains duplicate person names` |
-| 其余类型或取值错误 | `<字段>: <英文说明>`；写非 `6` 的版本号得到 `schema_version: Input should be 6`，`psychology.drives.repeat_fatigue = "mid"` 得到 `psychology.drives.repeat_fatigue: Input should be 'none', 'low', 'medium' or 'high'` |
+| 其余类型或取值错误 | `<字段>: <英文说明>`；写非 `7` 的版本号得到 `schema_version: Input should be 7`，`psychology.drives.repeat_fatigue = "mid"` 得到 `psychology.drives.repeat_fatigue: Input should be 'none', 'low', 'medium' or 'high'` |
 | `prior_facts` 各条总长超过 `2400` 字符 | `initial_state.prior_facts: prior_facts total length exceeds 2400 characters: <字符数> > 2400` |
 | 初始能量超过系统上限 | `initial energy exceeds maximum energy` |
 | 统一静态 `Role` 超过 `4000` 汉字 | `persona role render exceeds budget: <汉字数> hanzi > 4000 (input-side problem, not truncated)`，不带字段路径 |

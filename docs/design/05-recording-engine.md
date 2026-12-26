@@ -92,6 +92,10 @@ SHA-256，存储的正文是它的 zlib 流（见「冻结输入、检查点与�
 
 收到食品、零食或饮料时，`goods_received` 的 `data` 在原有字段上恒带胃口结论 `palate`，四种履约都带；商品类的收货不带这个键。值为 null（这一份没有胃口结论，没有那一笔），或恰为 `{verdict, provided, applied}`：`verdict` 是 `fatigued`（这件东西腻了）、`store_fatigued`（卖它的这家店腻了，只在到店与外卖上出现）、`familiar`（吃顺口了）之一；`provided` 是这一笔的定额，`applied` 是到 1 或到 0 为止后实际改变的量，可以为 0；方向由结论定，判定与数额见[交换引擎](02-exchange-engine.md)「吃腻与吃顺口」，本文不复写数值。`applied` 不为 0 时写一条分录：资源 `relaxation_need`，`owner` 为 `agent:{agent_id}`，`fatigued` 与 `store_fatigued` 是 `source`、`familiar` 是 `drain`，数额等于 `applied`，`cause` 为 `palate:verdict`，排在这一份原有效果的分录之后；为 0 时不写分录。结论与分录只在结算那一刻写一次；重复处理已收货的记录不再写。这一笔从不写在 `action_result` 上，所以不会被当作业务拒绝的放松脉冲。
 
+收到商品类（`category == "goods"`）时，`goods_received` 的 `data` 与 `purchases.jsonl` 的 `receipt` 行在原有字段上恒带执念结论 `craving`（饮食三类收货不带这个键；`verified-experiences.jsonl` 的 `received` 经历行不带）：值为 `null`（未达惦记线，或该商品为食材包 `Catalog.kit_goods()`）或恰为 `{verdict, provided, applied}`，其中 `verdict` 为 `on_mind` 或 `itching`，`provided` 为对应圆梦定额，`applied` 为实际减少的放松需要（可为 `0`）；`applied > 0` 时写一条 `relaxation_need` 的 `drain` 分录（`owner = agent:{agent_id}`，`cause = "craving:fulfilled"`），排在该份基础 `goods:receipt` 分录之后。
+
+非饮食非食材包商品跨过 `sale_window.ends` 仍未购入且截止存量不低于惦记线时，写入一条 `environment_event`（来源 `environment`、可见性 `agent`、无资金变化、`caused_by` 为空），`data` 恰为 `{kind: "craving_expired", goods_id, provided, applied, resource_flows}`：`goods_id` 是冻结目录中已登记的非饮食非食材包商品且声明了 `sale_window.ends`，`provided` 等于 `CRAVING_MISSED_RELAXATION`（`0.15`），`applied` 在 `[0, provided]` 内，`applied > 0` 时 `resource_flows` 恰含一条 `relaxation_need` 的 `source` 分录（`owner = agent:{agent_id}`，`amount = applied`，`cause = "craving:missed"`），`applied == 0` 时为空数组。
+
 地点内容的完成效果（`completion_effects`，见[资源引擎](03-resource-engine.md)「app、内容与候选呈现」）证据记在这条内容做完的那条 `activity_progress` 上，不新增事件种类：
 内容证据 `data.content` 的字段闭集含 `completion_effects`。这次推进没有做完内容、做完的内容没写 `completion_effects` 或是 app 内容时，它为 null；
 做完了一条写了 `completion_effects` 的地点内容时，它是恰含 `food`、`relaxation_relief`、`social_relief`、`palate` 四个键的对象，没有声明的成员为 null，`food` 为 null 时 `palate` 也为 null。
@@ -245,7 +249,7 @@ app_touch、payment_notification 和 order_notification 是系统点事实，不
 
 购买投影保存实际订单商品、门店、平台、付款 app、数量、价格与履约事实。人物写的 `prefer` 原文只在 `action_requested` 事件的请求里，购买工件不为它加字段。
 付款、到站与收货分开；收到的经历只能来自已提交的本人真实收货事件。地点内容的完成效果（含 `food` 补的能量）不是收货，不进购买投影，也不是「收到」这种已核验经历。
-到店与外卖每条 `goods_received` 事件在原有字段上记录实际卖出商铺 `store_id` 与该份商品的 `quality`（好、中、坏）。导出的购买事实中，每条 `receipt` 收货行与 `verified-experiences.jsonl` 中的 `received` 经历行沿用来源事件的这两个字段。即时电子收货（`instant`）与快递取件（`station_pickup`）既不写 `store_id` 也不写 `quality`；食品、零食与饮料的这两种收货照样带胃口结论 `palate`（见「事件与来源」）。核验按 `order_id` 对应已履约订单，检查商铺一致、品质合法、来源事件一致，每份只有一条收货。食品、零食与饮料的收货另带胃口结论 `palate`（见「事件与来源」），`receipt` 收货行沿用来源事件的 `palate`，`received` 经历行不带。核验另查：`palate` 恰出现在这三类的收货事件与收货行上、行与事件的值相等、形状合法、`store_fatigued` 只出现在到店与外卖上；不按分录重算、不复核定额。任一条不成立先写英文错误日志，再报 `Goods receipt palate disagrees with its order or source`。
+到店与外卖每条 `goods_received` 事件在原有字段上记录实际卖出商铺 `store_id` 与该份商品的 `quality`（好、中、坏）。导出的购买事实中，每条 `receipt` 收货行与 `verified-experiences.jsonl` 中的 `received` 经历行沿用来源事件的这两个字段。即时电子收货（`instant`）与快递取件（`station_pickup`）既不写 `store_id` 也不写 `quality`；食品、零食与饮料的这两种收货照样带胃口结论 `palate`（见「事件与来源」）。核验按 `order_id` 对应已履约订单，检查商铺一致、品质合法、来源事件一致，每份只有一条收货。食品、零食与饮料的收货另带胃口结论 `palate`（见「事件与来源」），`receipt` 收货行沿用来源事件的 `palate`，`received` 经历行不带。核验另查：`palate` 恰出现在这三类的收货事件与收货行上、行与事件的值相等、形状合法、`store_fatigued` 只出现在到店与外卖上；不按分录重算、不复核定额。任一条不成立先写英文错误日志，再报 `Goods receipt palate disagrees with its order or source`。商品类（`category == "goods"`）收货另带执念结论 `craving`，`receipt` 收货行沿用来源事件的 `craving`，核验查 `craving` 恰出现在商品类收货事件与收货行上、行与事件值相等且通过 `valid_craving`（且冻结目录核对食材包商品恒为 `null`、`craving_expired` 指向声明了 `sale_window.ends` 的非饮食非食材包商品），任一条不成立先写英文错误日志再报 `Goods receipt craving disagrees with its order or source`。
 有延误的外卖在一趟配送的 `delivery_arrival` 事件顶层记录天气总延长 `weather_delay_seconds` 和实际比下单预计晚的 `late_by_seconds`。这两项是已经发生的秒数。该趟「订单已送达」通知用同一到达事实解释延误一次。外卖的购买与在途订单事件快照只公开下单预计；快递到站沿用原有正文。
 对象的显示名一律取自这次运行冻结的环境目录，不从观察记录里取；日时间线的写法见「显示写法与检查工具」。
 
@@ -531,7 +535,7 @@ flowchart LR
 冻结清单的文件表必须包含全部必需文件、且不含必需与可选文件名以外的路径，目录摘要按文件表里的全部文件重算。
 清单保存原始字节摘要（含多人物 `persona_sha256s`）、五项环境身份、多模型档 `ModelIdentity` 元数据与非密模型参数。凭据正文不进入清单、事件或报告。
 
-检查点绑定准确事件前缀、共同世界（含 `AgentState.assistant_threads` 个人助手会话历史、`AgentState.suspended_loop` 无栈挂起载荷、`AgentState.day_session` 日会话状态与内容活动 `ActivityState.approved_queue` / `autoplay_enabled`，`WORLD_SCHEMA_VERSION = 22`）和全体人物工作区素材。
+检查点绑定准确事件前缀、共同世界（含 `AgentState.assistant_threads` 个人助手会话历史、`AgentState.suspended_loop` 无栈挂起载荷、`AgentState.day_session` 日会话状态、`AgentState.craving_table` 执念表与内容活动 `ActivityState.approved_queue` / `autoplay_enabled`，`WORLD_SCHEMA_VERSION = 23`）和全体人物工作区素材。
 运行宿主的每一步之后写一个共同检查点，只推进不唤醒的步也写（见[运行装配与决策循环](10-runtime.md)「时钟屏障与并发唤醒循环」）；检查点不更新、不删除，每一步都能恢复，恢复从失败的那一秒继续；反事实分支干预清空全部人物 `suspended_loop` 与 `day_session`（保留检查点前已提交的 `assistant_threads`）。
 检查点表的一行是 `(checkpoint_id, body, record_sha256)`：`body` 是 zlib 流（RFC 1950，压缩级别 1，头两字节 `78 01`），
 解压后恰为检查点载荷的规范 JSON 字节；`record_sha256` 是这些未压缩字节的 SHA-256。检查点记录、恢复分支写出的
@@ -566,7 +570,7 @@ gzip 头部固定为 `1f 8b 08 00 00 00 00 00 00 ff`：修改时刻为 0、不�
 ## 完整导出认证
 
 导出固定事件截止、摘要素材、活动、app 使用、购买、已核验经历、地点停留、分城气象、日时间线及质量报告。
-导出清单的结构号 `EXPORT_SCHEMA_VERSION` 是 13（`artifacts` 新增分城气象投影 `weather`，其余维持 `purchases.jsonl` 胃口结论 `palate` 与 `activities.jsonl` 食材包 `kit`）。`artifacts` 的键恰为 `events`、`activities`、`verified_experiences`、`purchases`、`app_usage`、`location_stays`、`weather`，
+导出清单的结构号 `EXPORT_SCHEMA_VERSION` 是 14（`purchases.jsonl` 与收货事件新增商品类执念结论 `craving`，环境事件闭集新增 `craving_expired`）。`artifacts` 的键恰为 `events`、`activities`、`verified_experiences`、`purchases`、`app_usage`、`location_stays`、`weather`，
 每个值是 `{path, rows, sha256}`，`location_stays` 的 `path` 是 `location-stays.jsonl`、`weather` 的 `path` 是 `weather.jsonl`（覆盖 `[daily_coverage[0] - 1 day, daily_coverage[-1] + 1 day]` 全城逐日气象，含 `{city_id, local_date, condition, weather_label, speed_factor, min_temp_c, max_temp_c}`，按 `(city_id, local_date)` 升序，由导出包内冻结环境资产投影）；
 结构号不符报 `Export manifest is not a committed supported version`，键集不符报 `Export artifact set is invalid`。
 app 的开关、订单通知和地点停留只进事件与这些工件，不进质量报告。

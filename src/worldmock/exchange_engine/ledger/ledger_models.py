@@ -32,6 +32,8 @@ SOURCE_DIRECTION = "source"
 DRAIN_DIRECTION = "drain"
 
 AMOUNT_TYPES = (int, float)
+#: 足迹事件 resource_flows 单条分录字典的键闭集。
+FLOW_DICT_KEYS = frozenset({"resource", "owner", "direction", "amount", "cause"})
 
 
 class ResourceLedgerError(Exception):

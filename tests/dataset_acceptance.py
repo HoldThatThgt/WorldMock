@@ -249,18 +249,18 @@ MUTATIONS = (
         ("tests/integration/footprints/test_acs_export.py"
          "::test_location_stays_artifact_is_compared_with_the_projection_of_the_events",)),
     SourceMutation("rules_version_still_five", 'worldmock.exchange_engine.definitions.constants::RULES_VERSION',
-        "RULES_VERSION = 13", "RULES_VERSION = 12",
+        "RULES_VERSION = 14", "RULES_VERSION = 13",
         ("tests/unit/exchange/test_constants.py::test_fixed_travel_delivery_map_and_push_constants",)),
     SourceMutation("catalog_format_version_still_five", 'worldmock.resource_engine.catalog.models::CatalogManifest',
-        "format_version: Literal[9]", "format_version: Literal[8]",
+        "format_version: Literal[10]", "format_version: Literal[9]",
         ("tests/unit/catalog/test_manifest_version.py"
          "::test_otherwise_complete_package_with_an_old_version_number_is_refused",)),
     SourceMutation("world_schema_version_still_fifteen", 'worldmock.state.world.world::WORLD_SCHEMA_VERSION',
-        "WORLD_SCHEMA_VERSION = 22", "WORLD_SCHEMA_VERSION = 21",
+        "WORLD_SCHEMA_VERSION = 23", "WORLD_SCHEMA_VERSION = 22",
         ("tests/unit/test_environment_engine_admission.py"
          "::test_assistant_call_claims_second_slot_and_allows_in_transit_or_departure",)),
     SourceMutation("export_schema_version_still_seven", 'worldmock.recording_engine.export.export::EXPORT_SCHEMA_VERSION',
-        "EXPORT_SCHEMA_VERSION = 13", "EXPORT_SCHEMA_VERSION = 12",
+        "EXPORT_SCHEMA_VERSION = 14", "EXPORT_SCHEMA_VERSION = 13",
         ("tests/integration/footprints/test_acs_export.py"
          "::test_actual_purchase_content_and_current_artifacts_are_authenticated",)),
     SourceMutation("result_details_schema_refuses_query", 'worldmock.agents.prompt.prompt_schemas::_RESULT_DETAILS',
@@ -1771,14 +1771,14 @@ MUTATIONS = (
         ("tests/integration/life/test_palate_layer.py::test_the_palate_is_shown_when_not_hungry",)),
     SourceMutation("palate_changes_not_delivered",
         'worldmock.simulation_engine.observation.layers.observe::_environment_changes',
-        '("observed_at", "body", "palate", "balance", "location", "weather", "temperature_c", "duty", "tomorrow")',
-        '("observed_at", "body", "balance", "location", "weather", "temperature_c", "duty", "tomorrow")',
+        '"observed_at", "body", "palate", "craving", "balance", "location", "weather", "temperature_c", "duty",',
+        '"observed_at", "body", "craving", "balance", "location", "weather", "temperature_c", "duty",',
         ("tests/integration/life/test_palate_layer.py::test_a_palate_change_is_delivered_whole",
          "tests/unit/life/test_lookup_targets_and_gate.py"
          "::test_layer_changes_write_the_palate_whole_only_when_it_changed")),
     SourceMutation("receipt_tail_dropped",
         'worldmock.simulation_engine.observation.wording.settled_text::receipt_phrase',
-        'tail = f"，{fields[\'palate\']}" if "palate" in fields else ""', 'tail = ""',
+        'tail = f"，{extra}" if extra else ""', 'tail = ""',
         ("tests/integration/life/test_diet_repetition.py"
          "::test_one_portion_flows_from_the_palate_to_the_day_digest_input",
          "tests/unit/life/test_palate_wording.py::test_receipt_phrase_appends_the_half_sentence")),
@@ -1795,7 +1795,7 @@ MUTATIONS = (
         '"medium": "天天吃也不腻",',
         ("tests/unit/profile/test_textgen.py::test_every_tier_pair_renders_its_two_sentences",)),
     SourceMutation("previous_persona_version_accepted", 'worldmock.configuration.inputs.models::PersonaConfig',
-        "schema_version: Literal[6]", "schema_version: Literal[5, 6]",
+        "schema_version: Literal[7]", "schema_version: Literal[6, 7]",
         ("tests/unit/test_environment_inputs.py"
          "::test_old_schema_versions_are_rejected_without_an_old_format_reader",)),
     SourceMutation("taste_level_gets_a_default", 'worldmock.configuration.inputs.models::PsychologyDrivesConfig',
@@ -1827,14 +1827,14 @@ MUTATIONS = (
          "::test_assistant_goods_query_orders_candidates_by_the_ask_assistant_action",)),
     SourceMutation("answer_rows_without_palate",
         'worldmock.simulation_engine.activities.search.search_activity::answer_goods_rows',
-        'return [{**row, "palate": goods_palate(agent, inputs.catalog, row, state.current_time)} for row in rows]',
-        'return [{**row, "palate": None} for row in rows]',
+        '"palate": goods_palate(agent, inputs.catalog, row, state.current_time),',
+        '"palate": None,',
         ("tests/integration/life/test_diet_repetition.py"
          "::test_one_portion_flows_from_the_palate_to_the_day_digest_input",
          "tests/integration/life/test_diet_repetition.py::test_assistant_cards_carry_the_same_phrase")),
     SourceMutation("receipt_row_drops_palate",
         'worldmock.recording_engine.projections.commerce.purchases::_receipt',
-        '("store_id", "quality", "palate")', '("store_id", "quality")',
+        '("store_id", "quality", "palate", "craving")', '("store_id", "quality", "craving")',
         ("tests/unit/footprints/test_purchases.py::test_food_receipt_rows_carry_the_palate_of_their_source",)),
     SourceMutation("receipt_palate_not_certified",
         'worldmock.recording_engine.validation.invariants::_receipt_invariants',
@@ -1871,8 +1871,8 @@ MUTATIONS = (
          "::test_interpolate_temperature_anchors_continuity_and_cross_midnight_boundaries",)),
     SourceMutation("temperature_changes_not_delivered",
         'worldmock.simulation_engine.observation.layers.observe::_environment_changes',
-        '("observed_at", "body", "palate", "balance", "location", "weather", "temperature_c", "duty", "tomorrow")',
-        '("observed_at", "body", "palate", "balance", "location", "weather", "duty", "tomorrow")',
+        '"observed_at", "body", "palate", "craving", "balance", "location", "weather", "temperature_c", "duty",',
+        '"observed_at", "body", "palate", "craving", "balance", "location", "weather", "duty",',
         ("tests/integration/life/test_weather_temperature_runtime.py"
          "::test_declared_temperature_updates_environment_layer_delta_without_altering_body",)),
     SourceMutation("weather_artifact_not_compared",
@@ -1975,8 +1975,8 @@ MUTATIONS = (
     # ---- Issue #27 拒绝摩擦与标签假阳性消除开始 ----
     SourceMutation("balance_changes_not_delivered",
         'worldmock.simulation_engine.observation.layers.observe::_environment_changes',
-        '("observed_at", "body", "palate", "balance", "location", "weather", "temperature_c", "duty", "tomorrow")',
-        '("observed_at", "body", "palate", "location", "weather", "temperature_c", "duty", "tomorrow")',
+        '"observed_at", "body", "palate", "craving", "balance", "location", "weather", "temperature_c", "duty",',
+        '"observed_at", "body", "palate", "craving", "location", "weather", "temperature_c", "duty",',
         ("tests/integration/life/test_palate_layer.py"
          "::test_balance_is_shown_in_environment_layer_and_delivered_on_payment",
          "tests/unit/life/test_lookup_targets_and_gate.py"
@@ -2004,4 +2004,45 @@ MUTATIONS = (
         ("tests/unit/footprints/test_quality.py"
          "::test_timeline_labels_exempt_assistant_prompt_and_search_query_free_text_while_catching_leaks",)),
     # ---- Issue #27 拒绝摩擦与标签假阳性消除结束 ----
+    # ---- Issue #28 正向渴望蓄能与冲动破例机制（规则版本 14）开始 ----
+    SourceMutation("craving_half_life_ignored",
+        'worldmock.exchange_engine.commerce.craving::decayed_craving',
+        "return stock * (2.0 ** (-elapsed_seconds / CRAVING_HALF_LIFE_SECONDS))", "return stock",
+        ("tests/unit/exchange/test_craving.py::test_decayed_craving_halves_every_ten_days",)),
+    SourceMutation("craving_presale_allows_itching",
+        'worldmock.exchange_engine.commerce.craving::craving_feeling',
+        "if gate.before_sale:", "if False:",
+        ("tests/unit/exchange/test_craving.py::test_craving_feeling_enforces_three_gates_and_thresholds",)),
+    SourceMutation("food_goods_allows_craving_declarations",
+        'worldmock.resource_engine.registration.admission::_check_craving_goods_declarations',
+        "if goods.category in FOOD_GOODS_CATEGORIES or goods.goods_id in kit_goods:", "if False:",
+        ("tests/unit/catalog/test_goods_craving_fields.py"
+         "::test_food_goods_cannot_declare_sale_window_or_cue_keywords",)),
+    SourceMutation("sale_window_not_enforced_in_quote",
+        'worldmock.simulation_engine.commerce.purchase.purchase_offers::quote_goods',
+        "_require_sale_window(goods, state.current_time, inputs.config.timezone)", "pass",
+        ("tests/integration/life/test_craving_runtime.py"
+         "::test_sale_window_admission_search_reasons_and_presale_on_mind_cap",)),
+    SourceMutation("content_completion_skips_cue_pulse",
+        'worldmock.simulation_engine.activities.content.interact::InteractivityRuntime.settle_completion',
+        "pulsed = pulse_content_cues(state, self.context.inputs, activity.agent_id, content_item)",
+        "pulsed = state.agents[activity.agent_id]",
+        ("tests/integration/life/test_craving_runtime.py"
+         "::test_content_completion_pulses_matching_cue_keywords_once_and_partial_does_not",)),
+    SourceMutation("craving_receipt_not_cleared",
+        'worldmock.simulation_engine.body.craving::settle_craving_receipt',
+        "if order.goods_id in table.rows:", "if False:",
+        ("tests/integration/life/test_craving_runtime.py"
+         "::test_fulfilled_instant_and_pickup_receipts_apply_bonus_relief_and_render_progress_and_memory",)),
+    SourceMutation("expired_cravings_not_settled",
+        'worldmock.simulation_engine.scheduling.clock.time_advance::TimeAdvanceCoordinator.advance',
+        "staged, expired_cravings = settle_expired_cravings(staged, self.context.inputs, prev_time, target_epoch)",
+        "expired_cravings = []",
+        ("tests/integration/life/test_craving_runtime.py"
+         "::test_missed_sale_window_emits_craving_expired_and_does_not_wake_sleeper",)),
+    SourceMutation("receipt_craving_not_certified",
+        'worldmock.recording_engine.validation.invariants::_receipt_invariants',
+        "_receipt_craving(order, data, receipt)", "None",
+        ("tests/integration/footprints/test_craving_export.py::test_craving_export_roundtrip_and_tamper_rejection",)),
+    # ---- Issue #28 正向渴望蓄能与冲动破例机制（规则版本 14）结束 ----
 )

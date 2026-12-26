@@ -8,7 +8,7 @@ import tomlkit
 
 from tests.data_paths import ENVIRONMENT_ROOT
 
-#: 没有缺省值、缺了就拒绝加载的 PersonaConfig v6 必填字段（点分路径）；数组里的字段取第一项。
+#: 没有缺省值、缺了就拒绝加载的 PersonaConfig v7 必填字段（点分路径）；数组里的字段取第一项。
 REQUIRED_PERSONA_FIELDS = (
     "schema_version", "agent_id", "name",
     "physiology", "physiology.age", "physiology.mass_kg", "physiology.chronotype_midsleep",
@@ -16,6 +16,7 @@ REQUIRED_PERSONA_FIELDS = (
     "psychology",
     "psychology.drives", "psychology.drives.social_need_growth_per_hour",
     "psychology.drives.repeat_fatigue", "psychology.drives.familiar_attachment",
+    "psychology.drives.impulse_sensitivity",
     "psychology.traits", "psychology.traits.openness", "psychology.traits.conscientiousness",
     "psychology.traits.extraversion", "psychology.traits.agreeableness", "psychology.traits.neuroticism",
     "psychology.adaptations", "psychology.adaptations.values", "psychology.adaptations.coping",

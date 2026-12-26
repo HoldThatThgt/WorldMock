@@ -36,6 +36,7 @@ from worldmock.simulation_engine.body.body import (
     next_shared_body_boundary_seconds,
     settle_shared_body,
 )
+from worldmock.simulation_engine.body.craving import settle_expired_cravings, upcoming_craving_expiry_times
 from worldmock.simulation_engine.body.sleep import AWAKE_NAP_MAX_MINUTES, is_naturally_awake
 from worldmock.simulation_engine.commerce.fulfillment.receipt import settle_receipt
 from worldmock.simulation_engine.commerce.purchase.purchase_phases import (
@@ -231,7 +232,8 @@ class TimeAdvanceCoordinator:
             ):
                 _LOGGER.error("World advance target disagrees with next scheduling boundary")
                 raise ProtocolError("World advance must match the next scheduling boundary")
-            interval = target_epoch - self.context.state.current_time
+            prev_time = self.context.state.current_time
+            interval = target_epoch - prev_time
             self.context.callback_causes.clear()
             staged = self.context.state.model_copy(update={"current_time": target_epoch}, deep=True)
             staged = prune_processed_actions(staged)
@@ -242,6 +244,8 @@ class TimeAdvanceCoordinator:
             drafts.extend(deferred)
             staged, credited = errands.settle(staged, drafts)
             drafts.extend(credited)
+            staged, expired_cravings = settle_expired_cravings(staged, self.context.inputs, prev_time, target_epoch)
+            drafts.extend(expired_cravings)
             boundary = RhythmBoundary(target_epoch, interval, arrivals, drafts)
             staged, drafts = self._settle_rhythm(staged, target_epoch, boundary, drafts)
             for agent_id in expired_plan_agent_ids(staged):
@@ -582,6 +586,7 @@ class TimeAdvanceCoordinator:
         candidates = [self.context.state.end_time,
                       *reminders.boundary_candidates(self.context.state, self.context.config.timezone)]
         candidates.extend(awake_duty_edge_times(self.context.state, self.context.inputs))
+        candidates.extend(upcoming_craving_expiry_times(self.context.state, self.context.inputs))
         candidates.extend(item.due_at for item in self.context.state.pending_events
                           if item.due_at > self.context.state.current_time)
         candidates.extend(agent.next_decision_at for agent in self.context.state.agents.values()

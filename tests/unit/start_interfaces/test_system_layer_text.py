@@ -1,4 +1,4 @@
-"""系统层恰二十三条，逐字、按序钉住；记忆规则与搜索规则的现行文字按组核对；旧文字与已删除的机制不再出现；用途句恰十一个键；唤醒表每一行都有系统层的措辞说出；规则引用的记忆层键都在 Schema 里；提示指纹只绑定生活系统层与七层 Schema，随文字改变；核对系统层正文与工具指纹。"""
+"""系统层恰二十四条，逐字、按序钉住；记忆规则与搜索规则的现行文字按组核对；旧文字与已删除的机制不再出现；用途句恰十二个键；唤醒表每一行都有系统层的措辞说出；规则引用的记忆层键都在 Schema 里；提示指纹只绑定生活系统层与七层 Schema，随文字改变；核对系统层正文与工具指纹。"""
 
 from __future__ import annotations
 
@@ -21,11 +21,11 @@ from worldmock.agents.prompt.prompt_schemas import LAYER_SCHEMAS, MEMORY_LAYER_S
 from worldmock.state.interaction.requests import QUERY_MODELS, AskAssistantRequest
 from worldmock.state.planning.schedule import WAKE_TRIGGERS
 
-#: 系统层二十三条的逐字定稿，次序即下标。
+#: 系统层二十四条的逐字定稿，次序即下标。
 _RULES = (
     ("人设层写你的生理、心理特质、偏好与社会关系；记忆层写已经过去的事；待办层写暂停活动、个人事务、在途订单和今日计划；"
      "工具层用 gate 声明全局门禁（槽位占用、睡眠、在途与待收尾活动）并列出核心常驻对象、动作、固有条件与代价；"
-     "环境层写身体感觉、胃口、可用余额、位置、天气、气温和工作安排；进度层写此刻还没了结的事：进行中或待收尾的活动、"
+     "环境层写身体感觉、胃口、心念、可用余额、位置、天气、气温和工作安排；进度层写此刻还没了结的事：进行中或待收尾的活动、"
      "上次决策之后新到的结果与消息、这段停留或路程里查到的答案，以及今天被拒绝的请求。"),
     ("记忆层按饮食、工作、生活三类记已经过去的事。「既往事实」列开跑前已经发生的客观事实，"
      "后续实际行动会自然记入「今天」与「近三天」。「今天」按时刻列出今天已完成提交的唤醒，一次唤醒一条，写明类别；"
@@ -145,17 +145,24 @@ _RULES = (
      "这些和饿、困一样是身体感觉，按人设层 psychology.palate_style 里 repeat_fatigue 与 familiar_attachment "
      "写的两句和你最近吃过的东西给出；"
      "吃不吃、换不换、怎么评价这家店，仍由你自己定。"),
+    ("环境层的 craving 是你此刻对非饮食商品的心念：on_mind 列心里惦记的，itching 列已经心痒难耐的，"
+     "两张清单都可以是空的。搜索结果和个人助手给的商品行上可能有一个 craving 短语，"
+     "收货那一条可能接一句惦记多日总算到手或心心念念总算拿下，错过了售卖窗口也会记下遗憾。"
+     "这些按人设层 psychology.impulse_style 写的消费冲动、你看过搜过的东西、当下心情与售卖窗口给出；"
+     "目录商品的 summary 只是概要卡片，不等于缺了退换条款或规格细节，"
+     "对心痒难耐且负担得起的心头好可以顺着心意果断拍板，买不买、什么时候买，仍由你自己定。"),
 )
 
-#: 记忆与日会话核心条目、讲胃口的第二十三条的 len 与 UTF-8 编码 SHA-256。
+#: 记忆与日会话核心条目、讲胃口的第二十三条与讲心念的第二十四条的 len 与 UTF-8 编码 SHA-256。
 _NEW_RULE_DIGESTS = {
-    0: (207, "e69ddc4d59ed5741ab0a0c21c94600844e810345e7a612fa77145689acb136af"),
+    0: (210, "b5b68f3c5d1649b6b158bcd59f4a2a5b987a238109579fa2e7ac8d54b932c6f0"),
     1: (838, "1c52b06b5f28904ce8342d79c9643985634f7c247967be87c1f35fe7c017aeea"),
     2: (173, "8419f1716bb9d3c50c94914b42da324b613590b2157a75ec6e0b5ea1f63cbb05"),
     3: (33, "55c16bfba3c919e5e7d9479ca0815597db64421ea9653c392fd268a091fbb400"),
     15: (141, "c9536d64fe6dc081e4a33d4ff9844c88c0914d23b70cd39faf79c305b316e923"),
     21: (131, "4c197d20aa4ef911c9bedf65f9c520d3e53d366084cae0bfca7ead9afec6793d"),
     22: (299, "ce93b7f78e60ac6769ca100a66d79d54d378d207f4c5ca870b9db8b4bee4001f"),
+    23: (282, "758fb40272c8b0b9dcdd2a1608ef9a3174d22f1e5d9ff0ac2c2b62e665a0247c"),
 }
 
 #: 唤醒表每一行由系统层哪一条（下标）的哪段措辞说出；唤醒表增删行或改名时，这里与措辞一起改。
@@ -195,10 +202,10 @@ def _property_keys(node) -> set[str]:
     return keys | {key for value in node.values() for key in _property_keys(value)}
 
 
-def test_system_layer_is_the_twenty_three_rules_verbatim_in_order():
-    """二十三条整表相等、互不相同；layer 与 role 不变；整层通过系统层 Schema。"""
+def test_system_layer_is_the_twenty_four_rules_verbatim_in_order():
+    """二十四条整表相等、互不相同；layer 与 role 不变；整层通过系统层 Schema。"""
     assert LIFE_SYSTEM_LAYER["rules"] == list(_RULES)
-    assert len(_RULES) == 23 and len(set(_RULES)) == 23
+    assert len(_RULES) == 24 and len(set(_RULES)) == 24
     assert LIFE_SYSTEM_LAYER["layer"] == "系统层"
     assert LIFE_SYSTEM_LAYER["role"] == "你是模拟世界中的一个人物，依据人设层选择下一步行动；世界的时间、状态与结算由环境负责。"
     validate_layer(LIFE_SYSTEM_LAYER)
@@ -216,20 +223,24 @@ def test_action_rules_and_the_whole_list_match_their_digests():
     """行动规则与整表摘要与现行定稿一致。"""
     rules = LIFE_SYSTEM_LAYER["rules"]
     assert _digest([*rules[3:15], *rules[16:21]]) == "b8ae8db834448e9de8e38ba3ebfff04f4d3711c3c7a0a307ef3e2fcc325e2cf7"
-    assert _digest(rules) == "a29c33ef1e4f3d2ced71357f90634740aa71c9d53db08189a0037b0402064fe3"
+    assert _digest(rules) == "e6a3a700c87db89ac009c590ce96ecd2c9cb2f3ad6a1786a8a7abb62df515418"
 
 
-def test_the_palate_rule_is_appended_last_without_numbers_or_retired_words():
-    """讲胃口的第二十三条追加在原有二十二条之后（原下标都不动，个人助手规则顺延为第二十四条）；它点名环境层 palate 的
-    两张清单与人设层 psychology.palate_style 的两个键，不含任何数字，也不含已删除机制的说法。"""
+def test_the_palate_and_craving_rules_are_appended_last_without_numbers_or_retired_words():
+    """讲胃口的第二十三条与讲心念的第二十四条追加在原有二十二条之后（个人助手规则顺延为第二十五条）；
+    两条均不含任何数字与已删除机制说法。"""
     rules = LIFE_SYSTEM_LAYER["rules"]
-    palate_rule = rules[22]
-    assert rules[-1] == palate_rule and life_system_layer(True)["rules"][22:] == [palate_rule, ASSISTANT_SYSTEM_RULE]
+    palate_rule, craving_rule = rules[22], rules[23]
+    assert rules[-2:] == [palate_rule, craving_rule]
+    assert life_system_layer(True)["rules"][22:] == [palate_rule, craving_rule, ASSISTANT_SYSTEM_RULE]
     for name in ("palate", "fatigued", "familiar", "psychology.palate_style", "repeat_fatigue", "familiar_attachment"):
         assert name in palate_rule, name
-    assert re.search(r"\d", palate_rule) is None
-    for retired in _RETIRED_MECHANISMS:
-        assert retired not in palate_rule, retired
+    for name in ("craving", "on_mind", "itching", "psychology.impulse_style", "summary"):
+        assert name in craving_rule, name
+    for appended in (palate_rule, craving_rule):
+        assert re.search(r"\d", appended) is None
+        for retired in _RETIRED_MECHANISMS:
+            assert retired not in appended, retired
 
 
 def test_wake_sentence_names_every_wake_trigger():
@@ -281,19 +292,19 @@ def test_prompt_fingerprint_is_recomputable_and_follows_the_sleep_rule(monkeypat
 
 
 def test_prompt_fingerprint_binds_only_the_life_system_layer_and_the_layer_schemas():
-    """提示指纹是只含 life 与 layer_schemas 两个键的模板的摘要，并按是否有个人助手区分 23 条与 24 条系统层。"""
+    """提示指纹是只含 life 与 layer_schemas 两个键的模板的摘要，并按是否有个人助手区分 24 条与 25 条系统层。"""
     assert life_system_layer(False) == LIFE_SYSTEM_LAYER
     with_assistant = life_system_layer(True)
-    assert with_assistant["rules"] == [*_RULES, ASSISTANT_SYSTEM_RULE] and len(with_assistant["rules"]) == 24
+    assert with_assistant["rules"] == [*_RULES, ASSISTANT_SYSTEM_RULE] and len(with_assistant["rules"]) == 25
     validate_layer(with_assistant)
     template = {"life": LIFE_SYSTEM_LAYER, "layer_schemas": LAYER_SCHEMAS}
     encoded = json.dumps(template, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
     assert life_prompt_sha256() == hashlib.sha256(encoded).hexdigest() == (
-        "1ea2b67241398a06b3e2fb5ecf8967e0f6452b22cc7f725d3976093527039cc4")
+        "4468d99b7ad13e68c9a3acec0f81906fe6bf56b7a3949205561f77647b3000ae")
     template_on = {"life": with_assistant, "layer_schemas": LAYER_SCHEMAS}
     encoded_on = json.dumps(template_on, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
     assert life_prompt_sha256(True) == hashlib.sha256(encoded_on).hexdigest() == (
-        "d50b01a1b5dd5e8b8ef9c646fa6263ebdac3a16bd4d1fccef5550ef27127cec9")
+        "ac49e0c999489dfb108b67053ca9ca99938365e6bf1c172922f80dbecb868d15")
     assert life_prompt_sha256() != life_prompt_sha256(True)
 
 
@@ -301,9 +312,9 @@ def test_the_life_system_layer_bytes_and_the_tool_fingerprint_are_unchanged():
     """生活决策无助手默认模式的 system 消息正文摘要与 11 工具指纹稳定，启用助手模式产出独立摘要与 12 工具指纹。"""
     content = system_message()["content"]
     assert hashlib.sha256(content.encode()).hexdigest() == (
-        "6453350bdedab34ca2ff0433f4e1ae2e854ff0e3157834c54a2178246030ba21")
+        "d91344ae308f6d09a1007f28fdb4cd66388a75429c1f3a6ce254d6484492490a")
     assert hashlib.sha256(system_message(True)["content"].encode()).hexdigest() == (
-        "7c49be5bb539fac28c0481524901a978a0b4743c314a1443bbc6473909e30aab")
+        "689fddb29f028cbca48e9090e3613dbca151cc259f5ed1d3801dc060ee8fe8f5")
     assert life_tool_schema_sha256() == (
         "244f0f976944c0898f55c080595464c937182140898676da5d9a289bbc63679d")
     assert life_tool_schema_sha256(True) == (

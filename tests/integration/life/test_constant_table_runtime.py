@@ -233,6 +233,7 @@ def test_taste_rules_read_the_constant_table(monkeypatch):
                        body_settled_at=0, next_decision_at=0)
     drives = PsychologyDrivesConfig(
         social_need_growth_per_hour=0.05, repeat_fatigue="medium", familiar_attachment="none",
+        impulse_sensitivity="none",
     )
     portion, now = Portion(kind="goods", key="lemon-tea", store_id=None, quality=None), 1_767_268_800
     fed, evidence, flows = settle_portion(agent, drives, portion, now)

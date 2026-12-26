@@ -36,6 +36,7 @@ from worldmock.exchange_engine.definitions.constants import (
     WALKING_TRAVEL_METHOD_NAME,
     WEATHER_FACTORS,
 )
+from worldmock.exchange_engine.definitions.types import FOOD_GOODS_CATEGORIES
 from worldmock.exchange_engine.weather import check_weather_physics
 from worldmock.exchange_engine.commerce.operators import travel_seconds
 
@@ -157,6 +158,7 @@ def validate_registration(rows: dict) -> None:
     _check_contents(rows, apps, kinds, cities, states)
     _check_apps(rows, methods)
     _check_callbacks(rows, apps, methods)
+    _check_craving_goods_declarations(rows)
     _check_map_edges(rows["map_edges"], rows["locations"], methods, states)
     _check_weather(rows.get("weather", ()), cities)
 
@@ -234,6 +236,31 @@ def _check_goods(rows, apps, kinds) -> None:
                                     f"merchant-catalog.jsonl:{number} Store goods may not declare instant.")
         _check_content_apps(goods.app_ids, apps)
         _check_bindings(goods.store_kinds, kinds, "GOODS_BINDING_DANGLING")
+
+
+def _check_craving_goods_declarations(rows: dict) -> None:
+    """@brief 饮食三类与食材包商品归口味表管辖，严禁声明 sale_window 或 cue_keywords。"""
+    food_states = {
+        content.consumes_state for content in rows["contents"]
+        if content.consumes_state is not None and content.completion_effects is not None
+        and content.completion_effects.food is not None
+    }
+    kit_goods = {
+        goods_id for state in rows["callback_states"]
+        if state.state in food_states for goods_id in state.reset_on_goods
+    }
+    for number, goods in enumerate(rows["goods"], start=1):
+        has_craving_fields = (
+            goods.sale_window is not None or bool(goods.cue_keywords)
+            or bool({"sale_window", "cue_keywords"} & goods.model_fields_set)
+        )
+        if not has_craving_fields:
+            continue
+        if goods.category in FOOD_GOODS_CATEGORIES or goods.goods_id in kit_goods:
+            _LOGGER.error("Food or kit goods %s declares sale_window or cue_keywords", goods.goods_id)
+            raise RegistrationError(
+                "ENVIRONMENT_KIND_INVALID",
+                f"merchant-catalog.jsonl:{number} Food or kit goods may not declare sale_window or cue_keywords.")
 
 
 def _check_store_ratings(rows: dict) -> None:

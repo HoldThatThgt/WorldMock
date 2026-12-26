@@ -27,7 +27,7 @@ from worldmock.agents.prompt.prompt_schemas import validate_layer
 
 #: 环境层的键次序：明天是最后一个键。
 _ENVIRONMENT_KEYS = [
-    "layer", "observed_at", "body", "palate", "balance",
+    "layer", "observed_at", "body", "palate", "craving", "balance",
     "location", "weather", "temperature_c", "duty", "tomorrow",
 ]
 #: 运行开始那一刻（2026-01-05 星期一 08:00）观察到的明天：样例环境星期二照常上班。

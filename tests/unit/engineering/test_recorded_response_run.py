@@ -39,7 +39,7 @@ CONFIG = ('schema_version = 6\nseed = 7\n\n[models.reasoner]\nprovider = "openai
           'compact_trigger_tokens = 80000\nprompt_cache_key = true\n\n'
           '[model_routing]\naction = "reasoner"\nsearch = "reasoner"\n'
           'plan_day = "reasoner"\ndigest = "reasoner"\ncontent_filter = "reasoner"\n')
-PERSONA = 'schema_version = 6\nagent_id = 1\nname = "林舟"\n'
+PERSONA = 'schema_version = 7\nagent_id = 1\nname = "林舟"\n'
 CHAT = "/beta/chat/completions"
 TOOL_NAMES = ("start_main_activity", "start_side_activity", "report_status", "conclude_activity")
 #: 已删除的项目根参数，由片段拼出。

@@ -35,9 +35,9 @@ from worldmock.recording_engine.projections.weather import project_frozen_weathe
 from worldmock.recording_engine.reports.quality import build_quality_report
 from worldmock.recording_engine.storage.store import FootprintStore
 
-#: 导出清单的结构号：工件是七份，新增分城扩窗气象表 weather.jsonl；其余维持地点停留、胃口结论 palate 与食材包 kit；
-#: 模型响应与失败事件的 request 为 null；顶层带 lineage；结构号不符直接拒绝，不迁移。
-EXPORT_SCHEMA_VERSION = 13
+#: 导出清单的结构号：工件是七份，新增商品类收货执念结论 craving 与 craving_expired 事件；其余维持地点停留、胃口结论 palate、
+#: 分城扩窗气象表 weather.jsonl 与食材包 kit；模型响应与失败事件的 request 为 null；顶层带 lineage；结构号不符直接拒绝，不迁移。
+EXPORT_SCHEMA_VERSION = 14
 #: 导出清单 artifacts 的键集。
 EXPORT_ARTIFACTS = frozenset({"events", "activities", "verified_experiences", "purchases", "app_usage",
                               "location_stays", "weather"})
